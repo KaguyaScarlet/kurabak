@@ -1,0 +1,94 @@
+description = "Google Drive（經 rclone），文件／原始碼／資料庫傾印"
+kind = "rclone"
+min-rustic-version = "0.11.4"
+
+default-excludes = ["common", "dev-artifacts"]
+
+doc = [
+  "與 gdrive-media 的差別只在 chunk 與壓縮等級：這類資料重壓縮有實際收益，",
+  "且檔案內部的小幅變動多，切小 chunk 換得到去重。",
+]
+
+[init.chunk-size]
+value = "1MiB"
+why = """
+rustic 的預設值。文字與資料庫傾印的變動集中在檔案中段，
+chunk 越小，一次小改動要重傳的資料越少。"""
+
+[init.pack-size]
+value = "128MiB"
+why = "同 gdrive-media：Drive 對請求數比對位元組數敏感，pack 越大請求越少。"
+
+[init.pack-growfactor]
+value = 32
+why = "rustic 的預設值。"
+
+[init.compression]
+value = 6
+why = """
+zstd 預設等級。文字類資料通常能壓到三成以下，上傳量的節省遠大於 CPU 成本。"""
+
+[[env]]
+name = "RCLONE_DRIVE_CHUNK_SIZE"
+value = "64M"
+why = "單次上傳的分塊大小。每個並行 transfer 各自持有一塊在記憶體裡。"
+
+[[env]]
+name = "RCLONE_DRIVE_UPLOAD_CUTOFF"
+value = "64M"
+why = "小於此值的檔案走單次上傳。與 CHUNK_SIZE 取同值。"
+
+[[env]]
+name = "RCLONE_DRIVE_PACER_MIN_SLEEP"
+value = "10ms"
+why = "Drive API 每秒請求上限是每個專案 10 次／秒，這個值是退避的下界。"
+
+[[env]]
+name = "RCLONE_DRIVE_PACER_BURST"
+value = "200"
+why = "允許先發這麼多次請求才開始套用 MIN_SLEEP。"
+
+[[env]]
+name = "RCLONE_DRIVE_USE_TRASH"
+value = "false"
+why = "垃圾桶仍佔用配額，prune 刪掉的 pack 若進垃圾桶，Drive 上的用量不會下降。"
+
+[[env]]
+name = "RCLONE_DRIVE_ACKNOWLEDGE_ABUSE"
+value = "true"
+why = "Drive 可能把加密後的 pack 誤判為有害而拒絕下載，沒有這一項還原會卡住。"
+
+[[env]]
+name = "RCLONE_DRIVE_STOP_ON_UPLOAD_LIMIT"
+value = "true"
+why = "撞到 750 GB/日配額時直接停止，seed 的重試迴圈靠這個行為判斷該等到明天。"
+
+[[env]]
+name = "RCLONE_DRIVE_SKIP_GDOCS"
+value = "true"
+why = "Google 文件的匯出結果每次都不同，會讓每次備份都判定為變更。"
+
+[[env]]
+name = "RCLONE_TRANSFERS"
+value = "4"
+why = "並行上傳數。與 RCLONE_DRIVE_CHUNK_SIZE 相乘決定 rclone 的常駐記憶體。"
+
+[[env]]
+name = "RCLONE_CHECKERS"
+value = "8"
+why = "並行列目錄／比對數。不佔頻寬，但算進 API 每秒請求上限。"
+
+[[env]]
+name = "RCLONE_RETRIES"
+value = "5"
+why = "整體重試次數。"
+
+[[env]]
+name = "RCLONE_LOW_LEVEL_RETRIES"
+value = "20"
+why = "單一 HTTP 請求的重試次數。"
+
+[[env]]
+name = "RCLONE_TIMEOUT"
+value = "5m"
+why = "閒置逾時。"

@@ -1,0 +1,4 @@
+# iglobs 清單庫的行尾由產生器明確控制（DESIGN.md §13 防護 6）。
+# 交給 git 做 CRLF 轉換會讓 apply 的 diff 每一行都變成差異。
+templates/excludes/*.iglobs -text
+templates/*.tmpl -text

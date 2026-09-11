@@ -1,0 +1,20 @@
+description = "外接硬碟或 NAS 上的本機路徑"
+kind = "local"
+min-rustic-version = "0.11.4"
+
+default-excludes = ["common"]
+
+doc = [
+  "repository 寫成本機路徑時必須用反斜線（或加 local: 前綴）：rustic 取第一個",
+  "冒號之前的字串當 scheme，C:/rustic/repo 會被判成 scheme 'C' 而失敗。",
+  "產生器已對這個欄位做過處理，手改時請留意。",
+]
+
+[init.chunk-size]
+value = "1MiB"
+why = "rustic 的預設值。本機沒有 API 請求數的壓力，沒有調大的理由。"
+
+[init.compression]
+value = 6
+why = """
+zstd 預設等級。本機備份的瓶頸通常是磁碟頻寬而非 CPU，壓縮換得到實際的寫入量下降。"""

@@ -1,0 +1,22 @@
+# games —— 遊戲平台的安裝目錄。預設不繼承，要用請寫進 job.toml 的 excludes。
+#
+# 共通判準：重新下載得回來，且單一標題動輒數十 GB。
+# 存檔通常不在這些目錄下（Steam 雲端存檔在 userdata、其餘多在 Documents 或
+# AppData），所以排除安裝目錄不會連帶排除存檔 —— 但套用前請自行確認一次。
+# 每一行都必須以 '!' 開頭，理由見 common.iglobs 的標頭。
+
+!**/SteamLibrary/steamapps/common
+!**/Steam/steamapps/common
+!**/Steam/steamapps/downloading
+!**/Steam/steamapps/shadercache
+!**/Steam/steamapps/workshop
+!**/Epic Games
+!**/EpicGamesLauncher
+!**/Origin Games
+!**/EA Games
+!**/GOG Galaxy/Games
+!**/Battle.net
+!**/Riot Games
+!**/Ubisoft/Ubisoft Game Launcher/games
+!**/Xbox Games
+!**/WindowsApps

@@ -1,0 +1,119 @@
+description = "Google Drive（經 rclone），媒體／已壓縮檔為主"
+kind = "rclone"
+
+# 這份模板的欄位名在此版本的 rustic 上驗證過（tests/templates.rs）。
+min-rustic-version = "0.11.4"
+
+default-excludes = ["common"]
+
+doc = [
+  "來源以媒體與已壓縮檔為主：壓縮等級調到最低、chunk 與 pack 調大。",
+  "撞到 Drive 的 750 GB/日上傳配額時，rclone 會直接停止而不是無止境重試，",
+  "詳見下方 RCLONE_DRIVE_STOP_ON_UPLOAD_LIMIT。",
+]
+
+# ── init 參數：只在 init 時生效，之後改了只影響新資料 ──────────────
+
+[init.chunk-size]
+value = "2MiB"
+why = """
+媒體檔案內部變動少，切小 chunk 換不到去重收益，只換來更多索引項目。
+10 TB ÷ 2 MiB ≈ 500 萬個 chunk；用預設的 1 MiB 會是 1000 萬個，
+索引記憶體與 prune 時間約兩倍。"""
+
+[init.pack-size]
+value = "128MiB"
+why = """
+每個 pack 是一次 Drive API 上傳。Drive 對請求數比對位元組數敏感，
+pack 越大請求越少。代價是 prune 時重寫一個 pack 要搬動的資料更多。"""
+
+[init.pack-growfactor]
+value = 32
+why = "rustic 的預設值。repo 變大時 pack 尺寸隨總量平方根成長，避免 pack 數量線性膨脹。"
+
+[init.compression]
+value = 1
+why = """
+zstd 最低等級。媒體與已壓縮檔再壓一次幾乎不會變小，把 CPU 留給雜湊與加密。
+0 表示完全不壓縮，但保留等級 1 讓 rustic 自己的 metadata 與 tree 仍然被壓。"""
+
+# ── 後端環境變數 ──────────────────────────────────────────────
+# 這些會寫進產生物的 [global.env]，由 rustic 設進自己的行程環境；
+# rclone 子行程完整繼承（DESIGN.md §3.3）。
+
+[[env]]
+name = "RCLONE_DRIVE_CHUNK_SIZE"
+value = "64M"
+why = """
+單次上傳的分塊大小。每個並行 transfer 各自持有一塊在記憶體裡，
+所以常駐記憶體約為此值 × RCLONE_TRANSFERS。"""
+
+[[env]]
+name = "RCLONE_DRIVE_UPLOAD_CUTOFF"
+value = "64M"
+why = "小於此值的檔案走單次上傳，不走分塊協定。與 CHUNK_SIZE 取同值。"
+
+[[env]]
+name = "RCLONE_DRIVE_PACER_MIN_SLEEP"
+value = "10ms"
+why = """
+Drive API 的每秒請求上限是每個專案 10 次／秒。pacer 撞到 429 會自行退避加倍，
+這個值只是退避的下界。"""
+
+[[env]]
+name = "RCLONE_DRIVE_PACER_BURST"
+value = "200"
+why = "允許先發這麼多次請求才開始套用 MIN_SLEEP。備份開頭的列目錄階段靠它加速。"
+
+[[env]]
+name = "RCLONE_DRIVE_USE_TRASH"
+value = "false"
+why = """
+必要，不是偏好：預設刪除是移進垃圾桶，而垃圾桶仍佔用配額。
+prune 刪掉的 pack 若進垃圾桶，Drive 上的用量不會下降。"""
+
+[[env]]
+name = "RCLONE_DRIVE_ACKNOWLEDGE_ABUSE"
+value = "true"
+why = """
+Drive 對某些檔案內容會標記為可能有害並拒絕下載，加密後的 pack 也可能被誤判。
+沒有這一項，還原時會在該 pack 卡住。"""
+
+[[env]]
+name = "RCLONE_DRIVE_STOP_ON_UPLOAD_LIMIT"
+value = "true"
+why = """
+撞到 750 GB/日配額時直接停止，而不是持續重試到隔天配額重置。
+seed 的重試迴圈靠這個行為判斷「該等到明天」而不是「這次失敗了再試一次」。"""
+
+[[env]]
+name = "RCLONE_DRIVE_SKIP_GDOCS"
+value = "true"
+why = """
+Google 文件／試算表沒有可下載的原始位元組，rclone 只能匯出成別的格式。
+匯出結果每次匯出都不同，會讓每次備份都判定為變更。"""
+
+[[env]]
+name = "RCLONE_TRANSFERS"
+value = "4"
+why = "並行上傳數。與 RCLONE_DRIVE_CHUNK_SIZE 相乘決定 rclone 的常駐記憶體。"
+
+[[env]]
+name = "RCLONE_CHECKERS"
+value = "8"
+why = "並行列目錄／比對數。這些請求不佔頻寬，但算進 API 每秒請求上限。"
+
+[[env]]
+name = "RCLONE_RETRIES"
+value = "5"
+why = "整體重試次數。低階重試（RCLONE_LOW_LEVEL_RETRIES）耗盡後才算一次。"
+
+[[env]]
+name = "RCLONE_LOW_LEVEL_RETRIES"
+value = "20"
+why = "單一 HTTP 請求的重試次數。Drive 的 5xx 與 429 大多在這一層就被吸收掉。"
+
+[[env]]
+name = "RCLONE_TIMEOUT"
+value = "5m"
+why = "閒置逾時。大 pack 上傳期間不應觸發，設得比單一 pack 的預期上傳時間寬鬆。"

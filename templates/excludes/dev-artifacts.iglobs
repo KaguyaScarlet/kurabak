@@ -1,0 +1,58 @@
+# dev-artifacts —— 套件管理器與建置工具的產物。
+#
+# 共通判準：由 lockfile 或原始碼重建得回來，且體積與變動頻率都高。
+# 每一行都必須以 '!' 開頭，理由見 common.iglobs 的標頭。
+
+# ── 套件目錄 ──
+!**/node_modules
+!**/bower_components
+!**/vendor/bundle
+!**/.pnpm-store
+!**/.yarn/cache
+!**/.yarn/unplugged
+
+# ── 建置輸出 ──
+!**/target/debug
+!**/target/release
+!**/build/intermediates
+!**/.next
+!**/.nuxt
+!**/.svelte-kit
+!**/.turbo
+!**/.parcel-cache
+!**/.angular/cache
+
+# ── Python ──
+!**/__pycache__
+!**/*.pyc
+!**/*.pyo
+!**/.venv
+!**/venv
+!**/.tox
+!**/.pytest_cache
+!**/.mypy_cache
+!**/.ruff_cache
+!**/*.egg-info
+
+# ── JVM ──
+!**/.gradle
+!**/.m2/repository
+!**/*.class
+
+# ── .NET ──
+!**/bin/Debug
+!**/bin/Release
+!**/obj/Debug
+!**/obj/Release
+!**/packages/*/lib
+
+# ── 工具鏈快取 ──
+!**/.cargo/registry
+!**/.cargo/git
+!**/.rustup/toolchains
+!**/go/pkg/mod
+!**/.gem
+!**/.npm/_cacache
+!**/.cache/pip
+!**/.terraform
+!**/.vagrant

@@ -1,0 +1,31 @@
+# vm-images —— 虛擬機與容器的磁碟映像。預設不繼承。
+#
+# 共通判準：單檔數十到數百 GB，內容每次開機都變，而且 rustic 的 chunk 去重
+# 對稀疏的磁碟映像收益很低 —— 每次備份都會上傳大量新 chunk。
+# 需要備份虛擬機的話，在來賓系統內裝一個 job 會有效得多。
+# 每一行都必須以 '!' 開頭，理由見 common.iglobs 的標頭。
+
+# ── 磁碟映像檔 ──
+!**/*.vmdk
+!**/*.vdi
+!**/*.vhd
+!**/*.vhdx
+!**/*.qcow2
+!**/*.hdd
+!**/*.ova
+!**/*.ovf
+!**/*.vmem
+!**/*.vswp
+!**/*.nvram
+
+# ── 各家的虛擬機目錄 ──
+!**/VirtualBox VMs
+!**/Virtual Machines
+!**/Hyper-V
+!**/Parallels
+!**/Documents/Virtual Machines
+
+# ── 容器與 WSL ──
+!**/AppData/Local/Docker/wsl
+!**/AppData/Local/Packages/*/LocalState/ext4.vhdx
+!**/.docker/desktop

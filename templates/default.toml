@@ -1,0 +1,11 @@
+description = "其他 rclone remote，參數全部沿用 rustic 原生預設"
+kind = "rclone"
+min-rustic-version = "0.11.4"
+
+default-excludes = ["common"]
+
+doc = [
+  "這份模板不設定任何後端環境變數，也不覆寫 init 參數。",
+  "要針對特定 remote 調校，用 `rustic-helper template export default` 匯出一份",
+  "改成自己的模板，或在 job.toml 的 [extra-env] 逐項加。",
+]

@@ -1,0 +1,64 @@
+# common —— 所有 job 預設繼承的系統層級排除。
+#
+# 每一行都必須以 '!' 開頭。不以 '!' 開頭的一行會讓整份清單翻轉成白名單，
+# 其餘檔案全部被排除（ignore crate 的 Override::num_whitelists() 回傳的是
+# 不帶 '!' 的 glob 數量，只要它 > 0，未匹配的檔案就判定為 ignore）。
+# 行首的 '#' 與空行會被跳過，但縮排過的 '#' 不會 —— 註解必須頂格寫。
+#
+# pattern 比對的是走訪到的完整路徑（含碟符），所以錨定式的 '/foo' 匹配不到任何東西，
+# 一律用 '**/foo'。
+
+# ── Windows 系統檔 ──
+!**/$RECYCLE.BIN
+!**/$Recycle.Bin
+!**/System Volume Information
+!**/pagefile.sys
+!**/swapfile.sys
+!**/hiberfil.sys
+!**/DumpStack.log
+!**/DumpStack.log.tmp
+!**/Config.Msi
+!**/$WinREAgent
+!**/$SysReset
+!**/Recovery
+!**/Windows/CSC
+!**/Windows/Temp
+!**/Windows/SoftwareDistribution/Download
+!**/Windows/Prefetch
+
+# ── 每個目錄都可能出現的殼層產物 ──
+!**/Thumbs.db
+!**/ehthumbs.db
+!**/desktop.ini
+!**/.DS_Store
+
+# ── 暫存與當機傾印 ──
+!**/*.tmp
+!**/*.temp
+!**/*.crdownload
+!**/*.partial
+!**/~$*
+!**/*.stackdump
+!**/Crash Dumps
+!**/CrashDumps
+!**/*.dmp
+
+# ── 使用者層級的快取 ──
+!**/AppData/Local/Temp
+!**/AppData/Local/CrashDumps
+!**/AppData/Local/Microsoft/Windows/INetCache
+!**/AppData/Local/Microsoft/Windows/WebCache
+!**/AppData/Local/Microsoft/Windows/Explorer
+!**/AppData/Local/Packages/*/LocalCache
+!**/AppData/Local/Google/Chrome/User Data/*/Cache
+!**/AppData/Local/Microsoft/Edge/User Data/*/Cache
+!**/AppData/Roaming/Mozilla/Firefox/Profiles/*/cache2
+
+# ── 雲端同步用戶端的本機狀態（重建得回來，且一直在變）──
+!**/.dropbox.cache
+!**/OneDriveTemp
+!**/.tmp.drivedownload
+!**/.tmp.driveupload
+
+# ── 本工具自己的快取（備份 C: 時才會撞到）──
+!**/rustic/jobs/*/cache

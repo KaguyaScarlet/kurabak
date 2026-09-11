@@ -1,0 +1,396 @@
+//! 呼叫 `rustic.exe` 的封裝（DESIGN.md 決策 10）。
+//!
+//! 不直接用 `rustic_core`：保留 `rustic -P d-drive snapshots` 這條手動逃生口，
+//! 而且 `rustic_core` 自述 API 仍在 early stage。
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
+
+use crate::job::Job;
+use crate::paths::{JobPaths, Layout};
+
+/// 覆寫 rustic 執行檔位置。未設定時走 PATH。
+pub const RUSTIC_EXE_ENV: &str = "RUSTIC_HELPER_RUSTIC_EXE";
+
+pub struct Rustic {
+    exe: PathBuf,
+    profile: PathBuf,
+    paths: JobPaths,
+}
+
+/// 一次子行程執行的結果。
+#[derive(Debug)]
+pub struct Run {
+    pub status: std::process::ExitStatus,
+    /// 子行程的 stderr 原文。進度輸出也在裡面 —— 有內容不代表失敗。
+    pub stderr: String,
+    pub stdout: String,
+    /// stderr 原文落地的位置。
+    pub log: Option<PathBuf>,
+}
+
+/// stdout 是原始位元組時的結果。
+#[derive(Debug)]
+pub struct RunBytes {
+    pub status: std::process::ExitStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: String,
+}
+
+impl Run {
+    pub fn ok(&self) -> bool {
+        self.status.success()
+    }
+
+    /// 以 exit code 判定成敗（DESIGN.md §13 防護 10）。
+    pub fn require_success(&self, what: &str) -> Result<()> {
+        if self.ok() {
+            return Ok(());
+        }
+        let tail: Vec<&str> = self.stderr.lines().rev().take(12).collect();
+        let tail: Vec<&str> = tail.into_iter().rev().collect();
+        let where_ = match &self.log {
+            Some(p) => format!("\n完整輸出：{}", p.display()),
+            None => String::new(),
+        };
+        bail!(
+            "{what} 失敗（exit code {}）。\n{}{where_}",
+            self.status.code().unwrap_or(-1),
+            tail.join("\n")
+        )
+    }
+}
+
+impl Rustic {
+    pub fn for_job(job: &Job, layout: &Layout) -> Result<Self> {
+        Ok(Self {
+            exe: exe_path(),
+            profile: layout.rustic_profile(job.profile()),
+            paths: layout.job(&job.name),
+        })
+    }
+
+    pub fn profile_path(&self) -> &Path {
+        &self.profile
+    }
+
+    /// `-P` 指到不存在的檔案時，rustic 只在 `Warn` 等級記一行
+    /// `using no config file, none of these exist: ...` 然後帶著預設值繼續跑
+    /// （DESIGN.md §3.1）。排程裡打錯一個字的症狀因此是「看起來有跑但行為完全不對」。
+    /// 每個動詞在呼叫 rustic 前都必須先過這一關。
+    pub fn ensure_profile_exists(&self) -> Result<()> {
+        if !self.profile.is_file() {
+            bail!(
+                "rustic 設定檔 {} 不存在。\n\
+                 rustic 不會因此報錯，它會帶著預設值繼續跑，備份到完全不同的地方。\n\
+                 先執行 `rustic-helper apply` 產生它。",
+                self.profile.display()
+            );
+        }
+        Ok(())
+    }
+
+    /// 執行一個 rustic 子命令，把 stderr 即時轉發給使用者，同時原文落地到 `state\`。
+    pub fn run(&self, verb: &str, args: &[&str]) -> Result<Run> {
+        self.ensure_profile_exists()?;
+        self.spawn(verb, args, true)
+    }
+
+    /// 執行並擷取 stdout，不轉發（供 `--json` 這類查詢用）。
+    pub fn capture(&self, verb: &str, args: &[&str]) -> Result<Run> {
+        self.ensure_profile_exists()?;
+        self.spawn(verb, args, false)
+    }
+
+    /// 擷取原始位元組的 stdout（`dump` 出來的是檔案內容，不是文字）。
+    pub fn capture_bytes(&self, verb: &str, args: &[&str]) -> Result<RunBytes> {
+        self.ensure_profile_exists()?;
+        let out = Command::new(&self.exe)
+            .arg("-P")
+            .arg(&self.profile)
+            .args(args)
+            .output()
+            .with_context(|| format!("執行 {} 失敗", self.exe.display()))?;
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        let _ = self.write_log(verb, &stderr);
+        Ok(RunBytes {
+            status: out.status,
+            stdout: out.stdout,
+            stderr,
+        })
+    }
+
+    /// `stream_to_terminal` 同時控制 stdout 與 stderr 的即時轉發：備份要看得到進度，
+    /// 查詢類指令則只要拿到結果。兩股輸出無論如何都會被收集起來。
+    fn spawn(&self, verb: &str, args: &[&str], stream_to_terminal: bool) -> Result<Run> {
+        let mut cmd = Command::new(&self.exe);
+        cmd.arg("-P").arg(&self.profile).args(args);
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+
+        let mut child = cmd.spawn().with_context(|| {
+            format!(
+                "啟動 {} 失敗。設定 {RUSTIC_EXE_ENV} 或把 rustic 放進 PATH。",
+                self.exe.display()
+            )
+        })?;
+
+        let stderr_handle = {
+            let stderr = child.stderr.take().expect("已要求 piped");
+            std::thread::spawn(move || {
+                let mut collected = String::new();
+                let reader = BufReader::new(stderr);
+                for line in reader.lines() {
+                    let Ok(line) = line else { break };
+                    if stream_to_terminal {
+                        let mut err = std::io::stderr();
+                        let _ = writeln!(err, "{line}");
+                    }
+                    collected.push_str(&line);
+                    collected.push('\n');
+                }
+                collected
+            })
+        };
+
+        let stdout_handle = {
+            let stdout = child.stdout.take().expect("已要求 piped");
+            std::thread::spawn(move || {
+                let mut collected = String::new();
+                let reader = BufReader::new(stdout);
+                for line in reader.lines() {
+                    let Ok(line) = line else { break };
+                    if stream_to_terminal {
+                        println!("{line}");
+                    }
+                    collected.push_str(&line);
+                    collected.push('\n');
+                }
+                collected
+            })
+        };
+
+        let status = child.wait().context("等待 rustic 結束失敗")?;
+        let stderr = stderr_handle.join().unwrap_or_default();
+        let stdout = stdout_handle.join().unwrap_or_default();
+
+        let log = self.write_log(verb, &stderr).ok();
+        Ok(Run {
+            status,
+            stderr,
+            stdout,
+            log,
+        })
+    }
+
+    fn write_log(&self, verb: &str, stderr: &str) -> Result<PathBuf> {
+        let dir = self.paths.state_dir();
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join(format!("{verb}-{}.log", timestamp_for_filename()));
+        crate::generate::write_text(&path, stderr)?;
+        Ok(path)
+    }
+
+    /// `rustic --version` 的輸出，例如 `rustic 0.11.4`。
+    pub fn version(&self) -> Result<String> {
+        let out = Command::new(&self.exe)
+            .arg("--version")
+            .output()
+            .with_context(|| format!("執行 {} --version 失敗", self.exe.display()))?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        text.split_whitespace()
+            .nth(1)
+            .map(str::to_string)
+            .ok_or_else(|| anyhow!("看不懂 rustic --version 的輸出：{text:?}"))
+    }
+
+    /// 版本低於模板宣告的需求就警告（DESIGN.md §13 防護 3）。
+    ///
+    /// 只警告不中止：版本字串的形式由 rustic 決定，比對失敗不該讓備份停擺。
+    pub fn warn_if_too_old(&self, min: &str) -> Result<()> {
+        let found = match self.version() {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("⚠ 無法取得 rustic 版本：{e:#}");
+                return Ok(());
+            }
+        };
+        if version_lt(&found, min) {
+            eprintln!(
+                "⚠ rustic {found} 低於這份模板需要的 {min}。\n\
+                 rustic 的設定檔是 deny_unknown_fields，舊版不認得新選項會直接啟動失敗。"
+            );
+        }
+        Ok(())
+    }
+}
+
+/// 純數字比較，看不懂的部分一律當成「不低於」，寧可不警告也不要誤報。
+fn version_lt(found: &str, min: &str) -> bool {
+    let parse = |s: &str| -> Vec<u32> {
+        s.split(['.', '-', '+'])
+            .map_while(|p| p.parse::<u32>().ok())
+            .collect()
+    };
+    let (a, b) = (parse(found), parse(min));
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    for i in 0..a.len().max(b.len()) {
+        let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
+        if x != y {
+            return x < y;
+        }
+    }
+    false
+}
+
+pub fn exe_path() -> PathBuf {
+    if let Some(v) = std::env::var_os(RUSTIC_EXE_ENV) {
+        return PathBuf::from(v);
+    }
+    PathBuf::from("rustic")
+}
+
+/// 該不該重試，以及等多久。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Retry {
+    /// 撞到每日上傳配額。等待數小時後重試，重試間隔見 `verbs::seed`。
+    AfterQuotaReset,
+    /// 暫時性故障（網路、5xx、逾時），短暫等待後重試。
+    Soon,
+    /// 重試不會有幫助（密碼錯、remote 不存在、來源路徑不對）。
+    Never,
+}
+
+/// 從 rustic／rclone 的輸出判斷失敗性質（供 `seed` 的重試迴圈用）。
+///
+/// 判斷依據是 rclone 印出的 Google API 錯誤原因字串。認錯了的後果是多等幾小時
+/// 或多試一次，所以這裡寧可保守：認不出來的一律當成可短暫重試。
+pub fn classify_failure(stderr: &str) -> Retry {
+    let lower = stderr.to_lowercase();
+
+    const FATAL: &[&str] = &[
+        "wrong password",
+        "no repository config file found",
+        "didn't find section in config file",
+        "couldn't find section in config file",
+        "password is required",
+        "is not a directory",
+        "access_denied",
+        "invalid_grant",
+    ];
+    if FATAL.iter().any(|m| lower.contains(m)) {
+        return Retry::Never;
+    }
+
+    const QUOTA: &[&str] = &[
+        "quotaexceeded",
+        "userratelimitexceeded",
+        "storagequotaexceeded",
+        "upload limit",
+        "daily limit",
+        "403: the user's drive storage quota has been exceeded",
+    ];
+    if QUOTA.iter().any(|m| lower.contains(m)) {
+        return Retry::AfterQuotaReset;
+    }
+
+    Retry::Soon
+}
+
+/// 本工具自己的執行紀錄，供 `list` 顯示每個 job 的最近狀態。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Status {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub last: std::collections::BTreeMap<String, RunRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct RunRecord {
+    pub finished: String,
+    pub exit_code: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<String>,
+}
+
+impl Status {
+    fn path(paths: &JobPaths) -> PathBuf {
+        paths.state_dir().join("status.toml")
+    }
+
+    pub fn load(paths: &JobPaths) -> Self {
+        std::fs::read_to_string(Self::path(paths))
+            .ok()
+            .and_then(|t| toml::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn record(paths: &JobPaths, verb: &str, run: &Run) -> Result<()> {
+        let mut status = Self::load(paths);
+        status.last.insert(
+            verb.to_string(),
+            RunRecord {
+                finished: now_string(),
+                exit_code: run.status.code().unwrap_or(-1),
+                log: run
+                    .log
+                    .as_ref()
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned()),
+            },
+        );
+        std::fs::create_dir_all(paths.state_dir())?;
+        let text = toml::to_string_pretty(&status)?;
+        crate::generate::write_text(&Self::path(paths), &text)
+    }
+}
+
+pub fn now_string() -> String {
+    jiff::Zoned::now().strftime("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+fn timestamp_for_filename() -> String {
+    jiff::Zoned::now().strftime("%Y%m%d-%H%M%S").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_comparison() {
+        assert!(version_lt("0.11.0", "0.11.4"));
+        assert!(version_lt("0.9.9", "0.11.4"));
+        assert!(!version_lt("0.11.4", "0.11.4"));
+        assert!(!version_lt("0.12.0", "0.11.4"));
+        assert!(!version_lt("1.0.0", "0.11.4"));
+        // 看不懂的版本字串不該觸發警告。
+        assert!(!version_lt("nightly", "0.11.4"));
+    }
+
+    /// 認錯 quota 會讓 seed 在密碼錯誤時每天重試一次，認錯 fatal 會讓它放棄一個
+    /// 只要等待就能完成的備份。
+    #[test]
+    fn failure_classification() {
+        assert_eq!(
+            classify_failure("Failed to copy: googleapi: Error 403: quotaExceeded"),
+            Retry::AfterQuotaReset
+        );
+        assert_eq!(
+            classify_failure("error: wrong password given"),
+            Retry::Never
+        );
+        assert_eq!(
+            classify_failure("connection reset by peer"),
+            Retry::Soon
+        );
+        // 進度輸出不該被當成失敗訊息的一部分而誤判。
+        assert_eq!(classify_failure(""), Retry::Soon);
+    }
+}
