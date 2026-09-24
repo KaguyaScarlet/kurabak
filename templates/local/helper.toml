@@ -1,0 +1,21 @@
+# rustic-helper 的排程與 init 參數。rustic 本身的設定在 {{profile}}。
+# 打錯的 key 會直接報錯而不是被忽略。
+
+# 每日增量備份時間。
+backup-at = '{{backup_at}}'
+
+# ⚠ 以下都是 TOML table。table 標頭之後的裸 key 都屬於那個 table，
+#   所以新增頂層設定要加在這一行之上。
+
+# 每週 forget + prune + check。
+[maintain-at]
+day = 'Sunday'
+time = '04:00'
+
+# init 參數：只在 `rustic-helper init` 時生效。之後改了只影響新資料 ——
+# 舊 pack 要全量 repack，等於重傳整個 repo。已經 init 過的 repo 改這裡沒有作用。
+[init]
+# rustic 的預設值。本機沒有 API 請求數的壓力，沒有調大的理由。
+chunk-size = '1MiB'
+# zstd 預設等級。本機備份的瓶頸通常是磁碟頻寬而非 CPU，壓縮換得到實際的寫入量下降。
+compression = 6

@@ -1,0 +1,98 @@
+# 模板 gdrive-general：Google Drive（經 rclone），文件／原始碼／資料庫傾印
+#
+# 這是 rustic 自己的設定檔，由 `rustic-helper new` 從模板複製而來，之後直接修改即可生效。
+# 手動操作：rustic -P {{name}} snapshots
+# 改完執行 `rustic-helper doctor --job {{name}}` 檢查。
+# 排程時間與 init 參數不在這裡，在 {{job_dir}}/helper.toml。
+#
+# 撞到 Drive 的 750 GB/日上傳配額時，rclone 會直接停止而不是無止境重試，
+# 詳見下方 RCLONE_DRIVE_STOP_ON_UPLOAD_LIMIT。
+
+[global]
+log-file = '{{job_dir}}/logs/rustic.log'
+log-level = "warn"
+log-level-logfile = "info"
+
+# 由 rustic 設進自己的行程環境，rclone 子行程完整繼承（DESIGN.md §3.3）。
+[global.env]
+# rclone 設定檔的絕對路徑。RCLONE_CONFIG 是取代預設搜尋，不是追加。
+RCLONE_CONFIG = '{{rclone_config}}'
+# 單次上傳的分塊大小。每個並行 transfer 各自持有一塊在記憶體裡，
+# 所以常駐記憶體約為此值 × RCLONE_TRANSFERS。
+RCLONE_DRIVE_CHUNK_SIZE = '64M'
+# 小於此值的檔案走單次上傳，不走分塊協定。與 CHUNK_SIZE 取同值。
+RCLONE_DRIVE_UPLOAD_CUTOFF = '64M'
+# Drive API 的每秒請求上限是每個專案 10 次／秒。pacer 撞到 429 會自行退避加倍，
+# 這個值只是退避的下界。
+RCLONE_DRIVE_PACER_MIN_SLEEP = '10ms'
+# 允許先發這麼多次請求才開始套用 MIN_SLEEP。備份開頭的列目錄階段靠它加速。
+RCLONE_DRIVE_PACER_BURST = '200'
+# 必要，不是偏好：預設刪除是移進垃圾桶，而垃圾桶仍佔用配額。
+# prune 刪掉的 pack 若進垃圾桶，Drive 上的用量不會下降。
+RCLONE_DRIVE_USE_TRASH = 'false'
+# Drive 對某些檔案內容會標記為可能有害並拒絕下載，加密後的 pack 也可能被誤判。
+# 沒有這一項，還原時會在該 pack 卡住。
+RCLONE_DRIVE_ACKNOWLEDGE_ABUSE = 'true'
+# 撞到 750 GB/日配額時直接停止，而不是持續重試到隔天配額重置。
+# seed 的重試迴圈靠這個行為判斷「該等到明天」而不是「這次失敗了再試一次」。
+RCLONE_DRIVE_STOP_ON_UPLOAD_LIMIT = 'true'
+# Google 文件／試算表沒有可下載的原始位元組，rclone 只能匯出成別的格式。
+# 匯出結果每次匯出都不同，會讓每次備份都判定為變更。
+RCLONE_DRIVE_SKIP_GDOCS = 'true'
+# 並行上傳數。與 RCLONE_DRIVE_CHUNK_SIZE 相乘決定 rclone 的常駐記憶體。
+RCLONE_TRANSFERS = '4'
+# 並行列目錄／比對數。這些請求不佔頻寬，但算進 API 每秒請求上限。
+RCLONE_CHECKERS = '8'
+# 整體重試次數。低階重試（RCLONE_LOW_LEVEL_RETRIES）耗盡後才算一次。
+RCLONE_RETRIES = '5'
+# 單一 HTTP 請求的重試次數。Drive 的 5xx 與 429 大多在這一層就被吸收掉。
+RCLONE_LOW_LEVEL_RETRIES = '20'
+# 閒置逾時。大 pack 上傳期間不應觸發，設得比單一 pack 的預期上傳時間寬鬆。
+RCLONE_TIMEOUT = '5m'
+# 上行頻寬上限，需要時取消註解。
+# RCLONE_BWLIMIT = '8M'
+
+[repository]
+repository = 'rclone:{{remote}}:{{repo_path}}'
+# 不得指到 job 目錄以外：init 在這裡產生密碼、export 打包這一份。
+password-file = '{{job_dir}}/secrets/repo-password.txt'
+cache-dir = '{{job_dir}}/cache'
+
+[backup]
+# label 與 [forget] 的 filter-labels 都必須是 job 名稱，forget 靠它只動這個 job 的快照。
+# 兩者對不上時 maintain 會拒絕執行。
+label = '{{name}}'
+# 排除清單庫，改一份影響所有引用它的 job。每一行都必須以 '!' 開頭。
+iglob-files = [
+  '{{excludes_dir}}/common.iglobs',
+  '{{excludes_dir}}/dev-artifacts.iglobs',
+  # '{{excludes_dir}}/games.iglobs',
+  # '{{excludes_dir}}/vm-images.iglobs',
+]
+
+# 以下四項決定父快照比對的行為。改動任一項會讓下一次備份找不到可比對的父快照，
+# 而必須重讀全部來源（DESIGN.md §15 階段 4）。
+#
+# ignore-inode：Windows 的檔案索引在磁碟重組或複製後會變，拿它判斷檔案未變更會誤判。
+ignore-inode = true
+# ignore-ctime：ctime 變了就重讀。保留這道檢查，它抓得到只改 metadata 的情況。
+ignore-ctime = false
+# set-devid = "hardlink"：只有硬連結才記錄 device id。rustic 的預設值，寫出來是為了
+# 讓這份設定自我描述 —— 它與父快照比對有關，不該靠預設值沉默生效。
+set-devid = "hardlink"
+# set-ctime = "yes"：把 ctime 存進快照。
+set-ctime = "yes"
+
+# 來源不可放在 [backup] 頂層，rustic 會拒絕。反斜線結尾的路徑必須用單引號。
+[[backup.snapshots]]
+sources = [{{sources}}]
+
+[forget]
+filter-labels = ['{{name}}']
+keep-last = 3
+keep-daily = 14
+keep-weekly = 8
+keep-monthly = 12
+keep-yearly = 5
+# 帶這些 tag 的快照永久保留：`rustic -P {{name}} tag --add keep <id>`
+keep-tags = ['keep', 'archive']

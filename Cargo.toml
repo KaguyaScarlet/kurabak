@@ -3,7 +3,7 @@ name = "rustic-helper"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
-description = "由單一 job.toml 描述檔驅動的 rustic 備份工作管理工具"
+description = "圍繞 rustic 自己的 profile 運作的備份工作管理工具"
 license = "MIT"
 
 [lib]
@@ -19,8 +19,6 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
-minijinja = "2"
-similar = "2"
 inquire = "0.7"
 directories = "6"
 age = "0.11"
@@ -40,7 +38,7 @@ windows = { version = "0.61", features = [
     "Win32_System_TaskScheduler",
 ] }
 
-# rustic-rs 只用於測試：把產生的 toml 餵給 rustic 真正的 RusticConfig 反序列化。
+# rustic-rs 只用於測試：把模板代換後的 profile 餵給 rustic 真正的 RusticConfig 反序列化。
 # 放 dev-dependency 的理由見 DESIGN.md §14。
 [dev-dependencies]
 rustic-rs = "0.11.4"

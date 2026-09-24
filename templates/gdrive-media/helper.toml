@@ -1,0 +1,29 @@
+# rustic-helper 的排程與 init 參數。rustic 本身的設定在 {{profile}}。
+# 打錯的 key 會直接報錯而不是被忽略。
+
+# 每日增量備份時間。
+backup-at = '{{backup_at}}'
+
+# ⚠ 以下都是 TOML table。table 標頭之後的裸 key 都屬於那個 table，
+#   所以新增頂層設定要加在這一行之上。
+
+# 每週 forget + prune + check。
+[maintain-at]
+day = 'Sunday'
+time = '04:00'
+
+# init 參數：只在 `rustic-helper init` 時生效。之後改了只影響新資料 ——
+# 舊 pack 要全量 repack，等於重傳整個 repo。已經 init 過的 repo 改這裡沒有作用。
+[init]
+# 媒體檔案內部變動少，切小 chunk 換不到去重收益，只換來更多索引項目。
+# 10 TB ÷ 2 MiB ≈ 500 萬個 chunk；用預設的 1 MiB 會是 1000 萬個，
+# 索引記憶體與 prune 時間約兩倍。
+chunk-size = '2MiB'
+# 每個 pack 是一次 Drive API 上傳。Drive 對請求數比對位元組數敏感，
+# pack 越大請求越少。代價是 prune 時重寫一個 pack 要搬動的資料更多。
+pack-size = '128MiB'
+# rustic 的預設值。repo 變大時 pack 尺寸隨總量平方根成長，避免 pack 數量線性膨脹。
+pack-growfactor = 32
+# zstd 最低等級。媒體與已壓縮檔再壓一次幾乎不會變小，把 CPU 留給雜湊與加密。
+# 0 表示完全不壓縮，但保留等級 1 讓 rustic 自己的 metadata 與 tree 仍然被壓。
+compression = 1

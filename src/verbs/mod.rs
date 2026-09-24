@@ -1,6 +1,6 @@
 //! 各動詞的實作（DESIGN.md §8）。
 
-pub mod apply;
+pub mod doctor;
 pub mod manage;
 pub mod new;
 pub mod portable;
@@ -10,35 +10,31 @@ use anyhow::{Context, Result, bail};
 
 use crate::job::Job;
 use crate::paths::Layout;
-use crate::template::Template;
+use crate::profile::Profile;
 
-/// 一個 job 連同它的模板。
-pub struct Loaded {
-    pub job: Job,
-    pub template: Template,
-}
-
-/// 讀取 job 及其模板。
-pub fn load(layout: &Layout, name: &str) -> Result<Loaded> {
-    let path = layout.job(name).descriptor();
+/// 讀取 job 的 `helper.toml`。
+pub fn load_job(layout: &Layout, name: &str) -> Result<Job> {
+    let path = layout.job(name).helper_file();
     if !path.is_file() {
         bail!(
             "找不到 job {name:?}（{} 不存在）。\n用 `rustic-helper list` 看現有的 job。",
             path.display()
         );
     }
-    let job = Job::load(&path)?;
-    if job.name != name {
+    Job::load(&path, name)
+}
+
+/// 讀取 job 的 rustic profile。
+pub fn load_profile(layout: &Layout, name: &str) -> Result<Profile> {
+    let path = layout.rustic_profile(name);
+    if !path.is_file() {
         bail!(
-            "{} 裡的 name 是 {:?}，與目錄名 {name:?} 不符。\n\
-             name 推導了設定檔名、label 與排程工作名，兩者必須一致。",
-            path.display(),
-            job.name
+            "rustic profile {} 不存在。\n\
+             rustic 不會因此報錯，它會帶著預設值繼續跑，備份到完全不同的地方。",
+            path.display()
         );
     }
-    let template = Template::load(&job.backend, layout)
-        .with_context(|| format!("job {name} 指定的 backend"))?;
-    Ok(Loaded { job, template })
+    Profile::load(&path).with_context(|| format!("job {name}"))
 }
 
 /// 解析 `--job`。只有一個 job 時可以省略。
@@ -77,7 +73,7 @@ pub fn each(layout: &Layout, only: Option<&str>) -> Result<Vec<String>> {
 /// rclone 現在認得哪些 remote。
 ///
 /// `rclone_config` 指定要讀哪一份 rclone.conf；`None` 讓 rclone 自己搜。`doctor` 一定
-/// 要傳產生物裡的那個值，否則驗到的是另一個檔案（DESIGN.md §3.3）。
+/// 要傳 profile 裡的那個值，否則驗到的是另一個檔案（DESIGN.md §3.3）。
 pub fn rclone_remotes(rclone_config: Option<&str>) -> Result<Vec<String>> {
     let mut cmd = std::process::Command::new("rclone");
     cmd.arg("listremotes");

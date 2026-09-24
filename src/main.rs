@@ -7,15 +7,15 @@ use clap::{Parser, Subcommand};
 
 use rustic_helper::paths::Layout;
 use rustic_helper::schedule::LogonType;
-use rustic_helper::verbs::{self, apply, manage, new, portable, run};
+use rustic_helper::verbs::{self, doctor, manage, new, portable, run};
 
 #[derive(Parser)]
 #[command(
     name = "rustic-helper",
     version,
-    about = "由單一 job.toml 描述檔驅動的 rustic 備份工作管理工具",
-    long_about = "每個 job 一份 job.toml，rustic 的設定檔與排除清單都由它產生。\n\
-                  設計決策記在 DESIGN.md。"
+    about = "圍繞 rustic 自己的 profile 運作的備份工作管理工具",
+    long_about = "每個 job 是一份 rustic profile（直接編輯）加一份 helper.toml（排程與 init 參數）。\n\
+                  查詢快照等操作直接用 rustic -P <job>。設計決策記在 DESIGN.md。"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -24,22 +24,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// 互動 wizard：產生一份 job.toml（不動遠端）
+    /// 互動 wizard：從模板建立 rustic profile 與 helper.toml（不動遠端）
     New {
         #[arg(long)]
         job: Option<String>,
-        /// 模板名稱，省略則在 wizard 裡選
+        /// 模板名稱（gdrive-media、gdrive-general、local、default），省略則在 wizard 裡選
         #[arg(long)]
         template: Option<String>,
-    },
-    /// 由 job.toml 產生 rustic 設定檔與合併後的排除清單
-    Apply {
-        /// 省略時對所有 job 執行
-        #[arg(long)]
-        job: Option<String>,
-        /// 不詢問直接覆寫
-        #[arg(long)]
-        yes: bool,
     },
     /// 建立 repository（chunk／pack／compression 只能在這一步決定）
     Init {
@@ -90,7 +81,7 @@ enum Command {
     },
     /// 列出所有 job 及其最近狀態
     List,
-    /// 檢查所有 job：產生物是否與描述檔一致、密碼檔、remote、路徑
+    /// 檢查所有 job：label、密碼檔、repository、排除清單、來源、remote、rustic 是否接受 profile
     Doctor {
         /// 省略時檢查所有 job
         #[arg(long)]
@@ -118,31 +109,6 @@ enum Command {
     },
     /// 鎖定 jobs 目錄的 ACL（裡面有 repo 密碼）
     LockAcl,
-    /// 列出或匯出內建模板
-    #[command(subcommand)]
-    Template(TemplateCommand),
-    /// 把任意指令轉發給 rustic，例：rustic-helper rustic --job d-drive -- snapshots
-    Rustic {
-        #[arg(long)]
-        job: Option<String>,
-        /// 傳給 rustic 的參數，放在 -- 之後
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-}
-
-#[derive(Subcommand)]
-enum TemplateCommand {
-    /// 列出可用的模板與排除清單
-    List,
-    /// 把內建模板或排除清單寫出來當自訂的起點
-    Export {
-        /// 模板或排除清單的名稱
-        name: String,
-        /// 寫到哪裡。省略時寫進工作根目錄的 templates\ 下。
-        #[arg(long)]
-        to: Option<PathBuf>,
-    },
 }
 
 fn main() {
@@ -158,7 +124,6 @@ fn real_main() -> Result<()> {
 
     match cli.command {
         Command::New { job, template } => new::new(&layout, job.as_deref(), template.as_deref()),
-        Command::Apply { job, yes } => apply::apply(&layout, job.as_deref(), yes),
         Command::Init { job } => {
             let name = verbs::resolve_name(&layout, job.as_deref())?;
             run::init(&layout, &name)
@@ -188,7 +153,7 @@ fn real_main() -> Result<()> {
             manage::unschedule_job(&layout, &name)
         }
         Command::List => manage::list(&layout),
-        Command::Doctor { job } => apply::doctor(&layout, job.as_deref()),
+        Command::Doctor { job } => doctor::doctor(&layout, job.as_deref()),
         Command::Export { job, to } => {
             let name = verbs::resolve_name(&layout, job.as_deref())?;
             portable::export(&layout, &name, &to)
@@ -199,13 +164,5 @@ fn real_main() -> Result<()> {
             run::remove(&layout, &name, yes)
         }
         Command::LockAcl => manage::lock_acl(&layout),
-        Command::Template(TemplateCommand::List) => manage::template_list(&layout),
-        Command::Template(TemplateCommand::Export { name, to }) => {
-            manage::template_export(&layout, &name, to.as_deref())
-        }
-        Command::Rustic { job, args } => {
-            let name = verbs::resolve_name(&layout, job.as_deref())?;
-            run::forward(&layout, &name, &args)
-        }
     }
 }

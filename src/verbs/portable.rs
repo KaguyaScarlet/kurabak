@@ -1,28 +1,33 @@
 //! `export` / `import`：把離線保存必要的檔案加密打包（DESIGN.md §4）。
 //!
-//! 手動複製這三個檔案的風險不是「檔案在兩個目錄」，是「以為備份了但少一個，
+//! 手動複製這些檔案的風險不是「檔案在兩個目錄」，是「以為備份了但少一個，
 //! 要到還原那天才發現」。所以 export 除了打包還要驗證完整性。
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 
-use crate::paths::Layout;
+use crate::paths::{Layout, rclone_config_path};
+use crate::profile::Profile;
 
-use super::{Loaded, load};
+use super::{load_job, load_profile};
 
-/// tar 裡的檔名，import 靠它辨識每個成員。
-const NAME_DESCRIPTOR: &str = "job.toml";
-const NAME_PASSWORD: &str = "secrets/repo-password.txt";
+/// tar 裡的檔名（`<job>/` 之後的部分），import 靠它辨識每個成員。
+const NAME_HELPER: &str = "helper.toml";
+const NAME_PROFILE: &str = "rustic-profile.toml";
+const NAME_PASSWORD: &str = "repo-password.txt";
 const NAME_RCLONE: &str = "rclone.conf";
-const NAME_CUSTOM: &str = "custom.iglobs";
+const DIR_IGLOBS: &str = "iglobs/";
 
 pub fn export(layout: &Layout, name: &str, to: &Path) -> Result<()> {
-    let Loaded { job, .. } = load(layout, name)?;
+    load_job(layout, name)?;
+    let profile = load_profile(layout, name)?;
     let paths = layout.job(name);
 
     // ── 完整性檢查：少一個就等於整包沒用 ──
+    profile.check_password_file(&paths.password_file())?;
     let password_file = paths.password_file();
     if !password_file.is_file() {
         bail!(
@@ -32,24 +37,37 @@ pub fn export(layout: &Layout, name: &str, to: &Path) -> Result<()> {
     }
 
     let mut members: Vec<(String, PathBuf)> = vec![
-        (NAME_DESCRIPTOR.to_string(), paths.descriptor()),
+        (NAME_HELPER.to_string(), paths.helper_file()),
+        (NAME_PROFILE.to_string(), profile.path.clone()),
         (NAME_PASSWORD.to_string(), password_file),
     ];
 
-    if let Some(custom) = &job.custom_iglobs {
-        let path = paths.custom_iglobs(custom);
-        if !path.is_file() {
-            bail!(
-                "job.toml 指名了自訂排除清單 {custom:?}，但 {} 不存在",
-                path.display()
-            );
+    // 還原時照 profile 裡的路徑放回去，所以只存檔名；同名的兩份會互相蓋掉。
+    let mut iglobs: BTreeMap<String, String> = BTreeMap::new();
+    for f in profile.iglob_files() {
+        let file_name = Path::new(&f)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| anyhow!("看不懂排除清單路徑 {f:?}"))?
+            .to_string();
+        if let Some(other) = iglobs.insert(file_name.clone(), f.clone()) {
+            if other != f {
+                bail!("profile 引用了兩份同名的排除清單：{other} 與 {f}。請改掉其中一個檔名。");
+            }
         }
-        members.push((NAME_CUSTOM.to_string(), path));
+    }
+    for (file_name, f) in &iglobs {
+        if !Path::new(f).is_file() {
+            bail!("profile 引用的排除清單 {f} 不存在");
+        }
+        members.push((format!("{DIR_IGLOBS}{file_name}"), PathBuf::from(f)));
     }
 
-    if let Some(remote) = &job.remote {
-        let conf = crate::generate::rclone_config_path()
-            .ok_or_else(|| anyhow::anyhow!("找不到 rclone.conf 的位置"))?;
+    if let Some(remote) = profile.remote() {
+        let conf = match profile.env("RCLONE_CONFIG") {
+            Some(c) => PathBuf::from(c),
+            None => rclone_config_path().ok_or_else(|| anyhow!("找不到 rclone.conf 的位置"))?,
+        };
         if !conf.is_file() {
             bail!("找不到 rclone.conf（{}）", conf.display());
         }
@@ -57,7 +75,7 @@ pub fn export(layout: &Layout, name: &str, to: &Path) -> Result<()> {
         if !has_remote_section(&text, remote) {
             bail!(
                 "{} 裡沒有 [{remote}] 這一節。\n\
-                 描述檔指名的 remote 不在 rclone 設定裡，這包東西還原之後連不上目的地。",
+                 profile 指名的 remote 不在 rclone 設定裡，這包東西還原之後連不上目的地。",
                 conf.display()
             );
         }
@@ -70,7 +88,7 @@ pub fn export(layout: &Layout, name: &str, to: &Path) -> Result<()> {
     }
     println!(
         "\n⚠ 這包東西裡有 repo 密碼{}，等於整個目的地的鑰匙。",
-        if job.remote.is_some() {
+        if profile.remote().is_some() {
             "與 rclone 的 OAuth token"
         } else {
             ""
@@ -79,6 +97,10 @@ pub fn export(layout: &Layout, name: &str, to: &Path) -> Result<()> {
     println!("  存放位置不可以是這個 job 備份的目的地本身。");
 
     let passphrase = ask_new_passphrase()?;
+    let members: Vec<(String, PathBuf)> = members
+        .into_iter()
+        .map(|(n, p)| (format!("{name}/{n}"), p))
+        .collect();
     let tarball = build_tar(&members)?;
     let encrypted = encrypt(&tarball, &passphrase)?;
 
@@ -101,47 +123,80 @@ pub fn import(layout: &Layout, from: &Path) -> Result<()> {
         .prompt()?;
     let tarball = decrypt(&encrypted, &passphrase)?;
 
-    let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut name: Option<String> = None;
     let mut archive = tar::Archive::new(std::io::Cursor::new(tarball));
     for entry in archive.entries()? {
         let mut entry = entry?;
-        let path = entry.path()?.display().to_string();
+        let path = entry.path()?.to_string_lossy().replace('\\', "/");
+        let (job, member) = path
+            .split_once('/')
+            .ok_or_else(|| anyhow!("備份包成員 {path:?} 不在 job 目錄底下"))?;
+        // job 名稱會變成目錄名，擋掉 `..` 之類的路徑。
+        crate::job::validate_name(job).context("備份包裡的 job 名稱不合法")?;
+        match &name {
+            None => name = Some(job.to_string()),
+            Some(n) if n != job => bail!("備份包裡混了兩個 job：{n} 與 {job}"),
+            Some(_) => {}
+        }
         let mut buf = Vec::new();
         entry.read_to_end(&mut buf)?;
-        entries.push((path, buf));
+        entries.insert(member.to_string(), buf);
     }
+    let name = name.ok_or_else(|| anyhow!("備份包是空的"))?;
+    let take = |m: &str| {
+        entries
+            .get(m)
+            .cloned()
+            .ok_or_else(|| anyhow!("備份包裡沒有 {m}"))
+    };
 
-    let descriptor = entries
-        .iter()
-        .find(|(n, _)| n == NAME_DESCRIPTOR)
-        .map(|(_, b)| b.clone())
-        .ok_or_else(|| anyhow::anyhow!("備份包裡沒有 job.toml"))?;
-    let job = crate::job::Job::parse(&String::from_utf8_lossy(&descriptor))
-        .context("備份包裡的 job.toml 解析失敗")?;
+    let helper = take(NAME_HELPER)?;
+    crate::job::Job::parse(&String::from_utf8_lossy(&helper), &name)
+        .context("備份包裡的 helper.toml 解析失敗")?;
+    let profile_bytes = take(NAME_PROFILE)?;
+    let profile_path = layout.rustic_profile(&name);
+    let profile = Profile::parse(&profile_path, &String::from_utf8_lossy(&profile_bytes))?;
+    let password = take(NAME_PASSWORD)?;
 
-    let paths = layout.job(&job.name);
-    if paths.descriptor().exists() {
-        bail!(
-            "{} 已經存在。先把現有的 job 移走或改名，import 不覆寫任何東西。",
-            paths.descriptor().display()
-        );
+    let paths = layout.job(&name);
+    for p in [paths.helper_file(), profile_path.clone(), paths.password_file()] {
+        if p.exists() {
+            bail!(
+                "{} 已經存在。先把現有的 job 移走或改名，import 不覆寫任何東西。",
+                p.display()
+            );
+        }
     }
     paths.create_dirs()?;
 
-    for (name, bytes) in &entries {
-        let dest = match name.as_str() {
-            NAME_DESCRIPTOR => paths.descriptor(),
-            NAME_PASSWORD => paths.password_file(),
-            NAME_CUSTOM => paths.custom_iglobs(
-                job.custom_iglobs.as_deref().unwrap_or("custom.iglobs"),
-            ),
-            // rclone.conf 是手改的檔案，蓋掉使用者現有的那份等於毀掉其他 remote。
-            NAME_RCLONE => paths.dir().join("imported-rclone.conf"),
-            other => {
-                println!("· 略過不認得的成員 {other}");
-                continue;
-            }
+    let mut writes: Vec<(PathBuf, &[u8])> = vec![
+        (paths.helper_file(), &helper),
+        (profile_path, &profile_bytes),
+        (paths.password_file(), &password),
+    ];
+    // 排除清單照 profile 裡的路徑放回去；已存在的不動（那可能是別的 job 共用、改過的版本）。
+    for f in profile.iglob_files() {
+        let Some(file_name) = Path::new(&f).file_name().and_then(|n| n.to_str()) else {
+            continue;
         };
+        let Some(bytes) = entries.get(&format!("{DIR_IGLOBS}{file_name}")) else {
+            println!("· 備份包裡沒有 {f}，請自行補上");
+            continue;
+        };
+        if Path::new(&f).exists() {
+            println!("· 沿用既有的 {f}");
+            continue;
+        }
+        writes.push((PathBuf::from(f), bytes));
+    }
+    // rclone.conf 是手改的檔案，蓋掉使用者現有的那份等於毀掉其他 remote。
+    let imported_rclone = paths.dir().join("imported-rclone.conf");
+    if let Some(bytes) = entries.get(NAME_RCLONE) {
+        writes.push((imported_rclone.clone(), bytes));
+    }
+
+    for (dest, bytes) in writes {
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -149,21 +204,23 @@ pub fn import(layout: &Layout, from: &Path) -> Result<()> {
         println!("· 已還原 {}", dest.display());
     }
 
-    println!("\n✔ job {} 已還原。", job.name);
-    if entries.iter().any(|(n, _)| n == NAME_RCLONE) {
+    println!("\n✔ job {name} 已還原。");
+    if entries.contains_key(NAME_RCLONE) {
         // 不蓋掉使用者現有的 rclone.conf（那會毀掉其他 remote），但也不能讓這份副本
         // 長期留著：rclone.conf 是手改的檔案，留兩份就會漂移（DESIGN.md §17）。
         println!(
             "\n⚠ 匯入的 rclone 設定暫放在 {}。\n\
              \x20 請把需要的那一節合併進 {}，**合併完就刪掉這個暫存檔**。\n\
              \x20 不要讓它留著當第二份設定，它是手改的檔案，兩份一定會漂移。",
-            paths.dir().join("imported-rclone.conf").display(),
-            crate::generate::rclone_config_path()
-                .map(|p| p.display().to_string())
+            imported_rclone.display(),
+            profile
+                .env("RCLONE_CONFIG")
+                .map(str::to_string)
+                .or_else(|| rclone_config_path().map(|p| p.display().to_string()))
                 .unwrap_or_else(|| "你的 rclone.conf".to_string())
         );
     }
-    println!("\n接下來：rustic-helper apply --job {}", job.name);
+    println!("\n接下來：rustic-helper doctor --job {name}");
     Ok(())
 }
 
@@ -256,7 +313,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("a.txt");
         std::fs::write(&f, b"hello").unwrap();
-        let tarball = build_tar(&[("job.toml".to_string(), f)]).unwrap();
+        let tarball = build_tar(&[("d-drive/helper.toml".to_string(), f)]).unwrap();
 
         let mut archive = tar::Archive::new(std::io::Cursor::new(tarball));
         let entries: Vec<String> = archive
@@ -264,6 +321,6 @@ mod tests {
             .unwrap()
             .map(|e| e.unwrap().path().unwrap().display().to_string())
             .collect();
-        assert_eq!(entries, vec!["job.toml"]);
+        assert_eq!(entries, vec!["d-drive/helper.toml"]);
     }
 }

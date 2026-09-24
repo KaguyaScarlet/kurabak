@@ -368,18 +368,13 @@ mod tests {
     fn two_tasks_per_job_with_derived_names() {
         let job = crate::job::Job::parse(
             r#"
-name = "d-drive"
-sources = ['D:\']
-backend = "local"
 backup-at = "02:00"
-
-[keep]
-last = 3
 
 [maintain-at]
 day = "Sunday"
 time = "04:00"
 "#,
+            "d-drive",
         )
         .unwrap();
         let specs = specs_for(&job, "rustic-helper.exe", LogonType::InteractiveToken, "").unwrap();

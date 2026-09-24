@@ -1,0 +1,58 @@
+# 模板 local：外接硬碟或 NAS 上的本機路徑
+#
+# 這是 rustic 自己的設定檔，由 `rustic-helper new` 從模板複製而來，之後直接修改即可生效。
+# 手動操作：rustic -P {{name}} snapshots
+# 改完執行 `rustic-helper doctor --job {{name}}` 檢查。
+# 排程時間與 init 參數不在這裡，在 {{job_dir}}/helper.toml。
+
+[global]
+log-file = '{{job_dir}}/logs/rustic.log'
+log-level = "warn"
+log-level-logfile = "info"
+
+[repository]
+# 本機路徑必須是絕對路徑且用反斜線（或加 local: 前綴）：rustic 取第一個冒號之前的
+# 字串當 scheme，E:/rustic/repo 會被判成 scheme 'E' 而失敗（DESIGN.md §3.5）。
+repository = '{{repo_path}}'
+# 不得指到 job 目錄以外：init 在這裡產生密碼、export 打包這一份。
+password-file = '{{job_dir}}/secrets/repo-password.txt'
+cache-dir = '{{job_dir}}/cache'
+
+[backup]
+# label 與 [forget] 的 filter-labels 都必須是 job 名稱，forget 靠它只動這個 job 的快照。
+# 兩者對不上時 maintain 會拒絕執行。
+label = '{{name}}'
+# 排除清單庫，改一份影響所有引用它的 job。每一行都必須以 '!' 開頭。
+iglob-files = [
+  '{{excludes_dir}}/common.iglobs',
+  # '{{excludes_dir}}/dev-artifacts.iglobs',
+  # '{{excludes_dir}}/games.iglobs',
+  # '{{excludes_dir}}/vm-images.iglobs',
+]
+
+# 以下四項決定父快照比對的行為。改動任一項會讓下一次備份找不到可比對的父快照，
+# 而必須重讀全部來源（DESIGN.md §15 階段 4）。
+#
+# ignore-inode：Windows 的檔案索引在磁碟重組或複製後會變，拿它判斷檔案未變更會誤判。
+ignore-inode = true
+# ignore-ctime：ctime 變了就重讀。保留這道檢查，它抓得到只改 metadata 的情況。
+ignore-ctime = false
+# set-devid = "hardlink"：只有硬連結才記錄 device id。rustic 的預設值，寫出來是為了
+# 讓這份設定自我描述 —— 它與父快照比對有關，不該靠預設值沉默生效。
+set-devid = "hardlink"
+# set-ctime = "yes"：把 ctime 存進快照。
+set-ctime = "yes"
+
+# 來源不可放在 [backup] 頂層，rustic 會拒絕。反斜線結尾的路徑必須用單引號。
+[[backup.snapshots]]
+sources = [{{sources}}]
+
+[forget]
+filter-labels = ['{{name}}']
+keep-last = 3
+keep-daily = 14
+keep-weekly = 8
+keep-monthly = 12
+keep-yearly = 5
+# 帶這些 tag 的快照永久保留：`rustic -P {{name}} tag --add keep <id>`
+keep-tags = ['keep', 'archive']

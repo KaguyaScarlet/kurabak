@@ -1,33 +1,37 @@
-//! 真正會動到 repo 的動詞：`init`、`seed`、`backup`、`maintain`、`verify`，
-//! 以及把任意指令轉發給 rustic 的 `rustic`。
+//! 真正會動到 repo 的動詞：`init`、`seed`、`backup`、`maintain`、`verify`、`remove`。
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 
-use crate::job::Job;
-use crate::paths::Layout;
+use crate::job::InitParams;
+use crate::paths::{Layout, write_text};
+use crate::profile::check_repository;
 use crate::rustic::{Retry, Rustic, Status, classify_failure};
-use crate::template::InitParams;
 
-use super::{Loaded, confirm, load};
+use super::{confirm, load_job, load_profile};
 
 /// 建立 repository。chunk／pack／compression 只能在這一步決定。
 pub fn init(layout: &Layout, name: &str) -> Result<()> {
-    let loaded = load(layout, name)?;
-    let Loaded { job, template } = &loaded;
-    let paths = layout.job(&job.name);
+    let job = load_job(layout, name)?;
+    let profile = load_profile(layout, name)?;
+    let paths = layout.job(name);
+    profile.check_password_file(&paths.password_file())?;
+    check_repository(
+        profile
+            .repository()
+            .ok_or_else(|| anyhow!("{} 沒有 [repository].repository", profile.path.display()))?,
+    )?;
     paths.create_dirs()?;
 
-    let rustic = Rustic::for_job(job, layout)?;
-    rustic.ensure_profile_exists()?;
-    rustic.warn_if_too_old(&template.min_rustic_version)?;
+    let rustic = Rustic::new(layout, name);
+    rustic.warn_if_too_old()?;
 
     ensure_password_file(&paths.password_file())?;
     lock_jobs_dir(layout);
 
-    let args = init_args(job, &template.init);
+    let args = init_args(&job.init);
     println!("執行：rustic -P {} init {}", rustic.profile_path().display(), args.join(" "));
     let argv: Vec<&str> = std::iter::once("init")
         .chain(args.iter().map(String::as_str))
@@ -40,41 +44,29 @@ pub fn init(layout: &Layout, name: &str) -> Result<()> {
     println!(
         "\n✔ repository 已建立。\n\
          ⚠ {} 遺失就再也打不開這個 repo，rustic 沒有救援機制。\n\
-           現在就執行 `rustic-helper export --job {}` 把它存到離線位置。",
+           現在就執行 `rustic-helper export --job {name}` 把它存到離線位置。",
         paths.password_file().display(),
-        job.name
     );
     Ok(())
 }
 
-/// init 參數：job.toml 的值優先，其次模板，都沒有就交給 rustic 用自己的預設。
-fn init_args(job: &Job, template_init: &InitParams) -> Vec<String> {
+/// helper.toml 的 `[init]`。省略的項目不傳，交給 rustic 用自己的預設。
+fn init_args(init: &InitParams) -> Vec<String> {
     let mut args = Vec::new();
-    let chunk = job
-        .chunk_size
-        .clone()
-        .or_else(|| template_init.chunk_size.as_ref().map(|d| d.value.clone()));
-    if let Some(v) = chunk {
+    if let Some(v) = &init.chunk_size {
         args.push("--set-chunk-size".to_string());
-        args.push(v);
+        args.push(v.clone());
     }
-    let compression = job
-        .compression
-        .or_else(|| template_init.compression.as_ref().map(|d| d.value));
-    if let Some(v) = compression {
+    if let Some(v) = init.compression {
         args.push("--set-compression".to_string());
         args.push(v.to_string());
     }
-    let pack = job
-        .pack_size
-        .clone()
-        .or_else(|| template_init.pack_size.as_ref().map(|d| d.value.clone()));
-    if let Some(v) = pack {
+    if let Some(v) = &init.pack_size {
         // pack size 有 tree 與 data 兩組，備份量幾乎都在 data pack。
         args.push("--set-datapack-size".to_string());
-        args.push(v);
+        args.push(v.clone());
     }
-    if let Some(f) = template_init.pack_growfactor.as_ref().map(|d| d.value) {
+    if let Some(f) = init.pack_growfactor {
         args.push("--set-datapack-growfactor".to_string());
         args.push(f.to_string());
     }
@@ -96,7 +88,7 @@ fn ensure_password_file(path: &Path) -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let password = random_password()?;
-    crate::generate::write_text(path, &format!("{password}\n"))?;
+    write_text(path, &format!("{password}\n"))?;
     println!("· 已產生新的 repo 密碼：{}", path.display());
     Ok(())
 }
@@ -133,20 +125,18 @@ fn export_repo_config(rustic: &Rustic, dest: &Path) -> Result<()> {
         eprintln!("⚠ 無法匯出 repo config（不影響備份）");
         return Ok(());
     }
-    crate::generate::write_text(dest, &run.stdout)?;
+    write_text(dest, &run.stdout)?;
     println!("· repo config 已存到 {}", dest.display());
     Ok(())
 }
 
 /// 首次全量上傳，帶重試迴圈（DESIGN.md §16）。
 pub fn seed(layout: &Layout, name: &str, max_attempts: u32) -> Result<()> {
-    let loaded = load(layout, name)?;
-    let Loaded { job, .. } = &loaded;
-    let paths = layout.job(&job.name);
-    job.validate_sources_exist()?;
-
-    let rustic = Rustic::for_job(job, layout)?;
-    rustic.ensure_profile_exists()?;
+    let profile = load_profile(layout, name)?;
+    profile.check_sources_exist()?;
+    profile.check_iglobs()?;
+    let paths = layout.job(name);
+    let rustic = Rustic::new(layout, name);
 
     for attempt in 1..=max_attempts {
         println!("\n── 種子備份，第 {attempt}/{max_attempts} 次嘗試 ──");
@@ -189,12 +179,11 @@ fn sleep_with_notice(d: Duration) {
 
 /// 增量備份（排程用）。
 pub fn backup(layout: &Layout, name: &str, dry_run: bool) -> Result<()> {
-    let loaded = load(layout, name)?;
-    let Loaded { job, .. } = &loaded;
-    let paths = layout.job(&job.name);
-    job.validate_sources_exist()?;
-
-    let rustic = Rustic::for_job(job, layout)?;
+    let profile = load_profile(layout, name)?;
+    profile.check_sources_exist()?;
+    profile.check_iglobs()?;
+    let paths = layout.job(name);
+    let rustic = Rustic::new(layout, name);
     let mut args = vec!["backup"];
     if dry_run {
         args.push("--dry-run");
@@ -208,11 +197,10 @@ pub fn backup(layout: &Layout, name: &str, dry_run: bool) -> Result<()> {
 
 /// forget + prune + check。
 pub fn maintain(layout: &Layout, name: &str) -> Result<()> {
-    let loaded = load(layout, name)?;
-    let Loaded { job, .. } = &loaded;
-    let paths = layout.job(&job.name);
-
-    let rustic = Rustic::for_job(job, layout)?;
+    let profile = load_profile(layout, name)?;
+    profile.check_labels(name)?;
+    let paths = layout.job(name);
+    let rustic = Rustic::new(layout, name);
     for (verb, args) in [
         ("forget", vec!["forget"]),
         ("prune", vec!["prune"]),
@@ -232,12 +220,10 @@ pub fn maintain(layout: &Layout, name: &str) -> Result<()> {
 /// 取樣是從**來源路徑**挑檔案而不是從快照列表挑：這樣比對的兩邊一邊是磁碟上的真實
 /// 檔案、一邊是 repo 裡的內容，真的驗到了「還原出來的東西跟原檔一樣」。
 pub fn verify(layout: &Layout, name: &str, count: usize) -> Result<()> {
-    let loaded = load(layout, name)?;
-    let Loaded { job, .. } = &loaded;
-    let rustic = Rustic::for_job(job, layout)?;
-    rustic.ensure_profile_exists()?;
+    let profile = load_profile(layout, name)?;
+    let rustic = Rustic::new(layout, name);
 
-    let samples = sample_files(&job.sources, count * 3, 8 * 1024 * 1024);
+    let samples = sample_files(&profile.sources(), count * 3, 8 * 1024 * 1024);
     if samples.is_empty() {
         bail!("在來源路徑下找不到可供比對的小檔案");
     }
@@ -276,7 +262,7 @@ pub fn verify(layout: &Layout, name: &str, count: usize) -> Result<()> {
         bail!(
             "取樣到的 {} 個檔案全都不在最新快照裡，無法驗證。\n\
              可能是還沒跑過 backup，也可能是快照裡的路徑形式與來源路徑不同。\n\
-             用 `rustic-helper rustic --job {name} -- ls latest` 看快照裡實際的路徑長什麼樣。",
+             用 `rustic -P {name} ls latest` 看快照裡實際的路徑長什麼樣。",
             unavailable.len()
         );
     }
@@ -290,24 +276,11 @@ pub fn verify(layout: &Layout, name: &str, count: usize) -> Result<()> {
     Ok(())
 }
 
-/// 把任意指令轉發給 rustic，保留手動逃生口（DESIGN.md 決策 10）。
-pub fn forward(layout: &Layout, name: &str, args: &[String]) -> Result<()> {
-    let loaded = load(layout, name)?;
-    let rustic = Rustic::for_job(&loaded.job, layout)?;
-    let argv: Vec<&str> = args.iter().map(String::as_str).collect();
-    let run = rustic.run("rustic", &argv)?;
-    if !run.ok() {
-        std::process::exit(run.status.code().unwrap_or(1));
-    }
-    Ok(())
-}
-
 /// 移除一個 job（DESIGN.md §8）。
 pub fn remove(layout: &Layout, name: &str, assume_yes: bool) -> Result<()> {
-    let loaded = load(layout, name)?;
-    let job = &loaded.job;
+    let job = load_job(layout, name)?;
     let paths = layout.job(name);
-    let profile = layout.rustic_profile(job.profile());
+    let profile = layout.rustic_profile(name);
 
     println!("將移除：");
     println!("  · {}（含密碼檔與快取）", paths.dir().display());
@@ -414,53 +387,15 @@ fn sample_files(sources: &[String], want: usize, max_size: u64) -> Vec<PathBuf> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::template::{Documented, InitParams};
-
-    fn job(extra: &str) -> Job {
-        Job::parse(&format!(
-            r#"
-name = "d-drive"
-sources = ['D:\']
-backend = "local"
-backup-at = "02:00"
-{extra}
-
-[keep]
-last = 3
-
-[maintain-at]
-day = "Sunday"
-time = "04:00"
-"#
-        ))
-        .unwrap()
-    }
-
-    fn template_init() -> InitParams {
-        InitParams {
-            chunk_size: Some(Documented {
-                value: "2MiB".to_string(),
-                why: None,
-            }),
-            pack_size: Some(Documented {
-                value: "128MiB".to_string(),
-                why: None,
-            }),
-            pack_growfactor: Some(Documented {
-                value: 32,
-                why: None,
-            }),
-            compression: Some(Documented {
-                value: 1,
-                why: None,
-            }),
-        }
-    }
-
     /// init 參數一旦傳錯，repo 就得整個重建才改得回來。
     #[test]
-    fn init_args_come_from_the_template_by_default() {
-        let args = init_args(&job(""), &template_init());
+    fn init_args_map_every_field_to_its_rustic_flag() {
+        let args = init_args(&InitParams {
+            chunk_size: Some("2MiB".to_string()),
+            pack_size: Some("128MiB".to_string()),
+            pack_growfactor: Some(32),
+            compression: Some(1),
+        });
         assert_eq!(
             args,
             vec![
@@ -476,18 +411,10 @@ time = "04:00"
         );
     }
 
+    /// 沒給的參數就不要傳，讓 rustic 用自己的預設。
     #[test]
-    fn job_toml_overrides_the_template() {
-        let args = init_args(&job("chunk-size = \"4MiB\"\ncompression = 6"), &template_init());
-        let joined = args.join(" ");
-        assert!(joined.contains("--set-chunk-size 4MiB"), "{joined}");
-        assert!(joined.contains("--set-compression 6"), "{joined}");
-    }
-
-    /// 模板沒給的參數就不要傳，讓 rustic 用自己的預設。
-    #[test]
-    fn empty_template_produces_no_init_args() {
-        assert!(init_args(&job(""), &InitParams::default()).is_empty());
+    fn empty_init_section_produces_no_init_args() {
+        assert!(init_args(&InitParams::default()).is_empty());
     }
 
     #[test]

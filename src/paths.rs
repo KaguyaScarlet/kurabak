@@ -52,13 +52,10 @@ impl Layout {
         self.root.join("bin")
     }
 
-    /// 外部模板目錄。存在同名檔案時覆寫內建模板（DESIGN.md §7）。
-    pub fn templates_dir(&self) -> PathBuf {
-        self.root.join("templates")
-    }
-
-    pub fn external_excludes_dir(&self) -> PathBuf {
-        self.templates_dir().join("excludes")
+    /// 排除清單庫。各 job 的 rustic profile 以絕對路徑引用這裡的檔案，改一份即影響
+    /// 所有引用它的 job（DESIGN.md §7）。
+    pub fn excludes_dir(&self) -> PathBuf {
+        self.root.join("excludes")
     }
 
     pub fn jobs_dir(&self) -> PathBuf {
@@ -71,7 +68,7 @@ impl Layout {
         }
     }
 
-    /// rustic 設定檔的落地位置。排程以絕對路徑指向它（DESIGN.md §4）。
+    /// rustic profile 的位置。排程以絕對路徑指向它（DESIGN.md §4）。
     pub fn rustic_profile(&self, name: &str) -> PathBuf {
         self.rustic_config_dir.join(format!("{name}.toml"))
     }
@@ -80,7 +77,7 @@ impl Layout {
         &self.rustic_config_dir
     }
 
-    /// 列出所有 job 名稱（有 `job.toml` 的目錄才算）。
+    /// 列出所有 job 名稱（有 `helper.toml` 的目錄才算）。
     pub fn job_names(&self) -> Result<Vec<String>> {
         let dir = self.jobs_dir();
         if !dir.exists() {
@@ -97,7 +94,7 @@ impl Layout {
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
-            if self.job(&name).descriptor().is_file() {
+            if self.job(&name).helper_file().is_file() {
                 names.push(name);
             }
         }
@@ -117,21 +114,9 @@ impl JobPaths {
         &self.dir
     }
 
-    /// 唯一手寫的檔案。
-    pub fn descriptor(&self) -> PathBuf {
-        self.dir.join("job.toml")
-    }
-
-    pub fn custom_iglobs(&self, filename: &str) -> PathBuf {
-        self.dir.join(filename)
-    }
-
-    pub fn excludes_dir(&self) -> PathBuf {
-        self.dir.join("excludes")
-    }
-
-    pub fn merged_iglobs(&self) -> PathBuf {
-        self.excludes_dir().join("merged.iglobs")
+    /// 排程時間與 init 參數，rustic 不管的東西（DESIGN.md §6）。
+    pub fn helper_file(&self) -> PathBuf {
+        self.dir.join("helper.toml")
     }
 
     pub fn secrets_dir(&self) -> PathBuf {
@@ -155,10 +140,6 @@ impl JobPaths {
         self.dir.join("logs")
     }
 
-    pub fn log_file(&self) -> PathBuf {
-        self.logs_dir().join("rustic.log")
-    }
-
     /// 本工具的執行紀錄（子行程 stderr 原文等，DESIGN.md §13 防護 10）。
     pub fn state_dir(&self) -> PathBuf {
         self.dir.join("state")
@@ -168,7 +149,6 @@ impl JobPaths {
     pub fn create_dirs(&self) -> Result<()> {
         for d in [
             self.dir.clone(),
-            self.excludes_dir(),
             self.secrets_dir(),
             self.cache_dir(),
             self.logs_dir(),
@@ -185,9 +165,27 @@ impl JobPaths {
 ///
 /// **不得用於 `repository` 欄位**：rustic 解析 repo 字串時取第一個 `:` 之前的當 scheme，
 /// `C:/rustic/repo` 會被判成 scheme `C` 而失敗（DESIGN.md §3.5）。
-/// repo 字串請走 [`crate::generate::repository_string`]。
+/// repo 字串由 [`crate::profile::check_repository`] 把關。
 pub fn toml_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
+}
+
+/// 寫檔：無 BOM、行尾一律 `\n`（DESIGN.md §13 防護 6）。
+pub fn write_text(path: &Path, text: &str) -> Result<()> {
+    std::fs::write(path, text.replace("\r\n", "\n"))
+        .with_context(|| format!("寫入 {} 失敗", path.display()))
+}
+
+/// rclone 設定檔的預設位置。
+pub fn rclone_config_path() -> Option<PathBuf> {
+    if let Some(v) = std::env::var_os("RCLONE_CONFIG") {
+        return Some(PathBuf::from(v));
+    }
+    // rclone 在 Windows 上讀 %APPDATA%\rclone\rclone.conf。
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        return Some(PathBuf::from(appdata).join("rclone").join("rclone.conf"));
+    }
+    directories::BaseDirs::new().map(|d| d.config_dir().join("rclone").join("rclone.conf"))
 }
 
 fn default_root() -> Result<PathBuf> {
@@ -219,11 +217,10 @@ mod tests {
         let layout = Layout::new("/root", "/cfg");
         let job = layout.job("d-drive");
         for p in [
-            job.descriptor(),
-            job.merged_iglobs(),
+            job.helper_file(),
             job.password_file(),
             job.cache_dir(),
-            job.log_file(),
+            job.logs_dir(),
             job.state_dir(),
         ] {
             assert!(

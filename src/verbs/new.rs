@@ -1,124 +1,96 @@
 //! `new`：互動 wizard（DESIGN.md §8）。
 //!
-//! chunk size、compression、pack size 只能在 init 時決定且事後不可改，所以 wizard
-//! 在問到它們的當下會把模板記的選值理由印出來。產生的 `job.toml` 一定留在磁碟上
-//! 可讀可改。
-
-use std::collections::BTreeMap;
+//! 只問「每個 job 都不一樣」的值：名稱、來源、目的地、備份時間。其餘（保留策略、
+//! 排除清單、後端調校、init 參數）由模板給預設，寫在帶註解的檔案裡讓使用者直接改。
 
 use anyhow::{Context, Result, bail};
 
-use crate::generate::render_job_toml;
-use crate::job::{Job, Keep, MaintainAt, TimeOfDay, WEEKDAYS};
-use crate::paths::Layout;
-use crate::template::{BackendKind, Template, available_exclude_names, available_template_names};
+use crate::job::{Job, TimeOfDay};
+use crate::paths::{Layout, write_text};
+use crate::profile::{Profile, check_repository};
+use crate::template::{self, TEMPLATES, Template, Vars};
 
 pub fn new(layout: &Layout, name_arg: Option<&str>, template_arg: Option<&str>) -> Result<()> {
-    let template = pick_template(layout, template_arg)?;
+    let template = match template_arg {
+        Some(n) => Template::find(n)?,
+        None => pick_template()?,
+    };
     let name = pick_name(layout, name_arg)?;
-
-    let description = inquire::Text::new("一句話說明這個 job：")
-        .with_default(&format!("{name} 備份"))
-        .prompt()?;
-
     let sources = pick_sources()?;
-    let remote = pick_remote(&template)?;
-
-    let derived_repo_path = crate::job::derived_repo_path(&name);
-    let repo_path = inquire::Text::new("repo 路徑：")
-        .with_default(&default_repo_path(&name, &template))
-        .with_help_message("遠端上的位置。沿用既有 repo 的話，這裡要填既有的值。")
-        .prompt()?;
-    // 與推導結果相同就不寫進描述檔，讓它繼續跟著 name 走。
-    let repo_path = (repo_path.trim() != derived_repo_path).then(|| repo_path.trim().to_string());
-
-    let existing_repo = inquire::Confirm::new("這是一個已經 init 過的 repository 嗎？")
-        .with_default(false)
-        .with_help_message("是的話就跳過 init 參數 —— 那些值已經定了，不能也不會重設。")
-        .prompt()?;
-
-    // 已 init 過的 repo，這些值已經定了，問了也不能重設（DESIGN.md §15 階段 2）。
-    let init = if existing_repo {
-        InitAnswers::default()
+    let remote = if template.needs_remote() {
+        pick_remote()?
     } else {
-        pick_init_params(&template)?
+        String::new()
     };
 
-    let excludes = pick_excludes(layout, &template)?;
+    let local = !template.needs_remote();
+    let repo_path = inquire::Text::new("repo 路徑：")
+        .with_default(&if local {
+            format!(r"E:\rustic\{name}")
+        } else {
+            format!("rustic/{name}")
+        })
+        .with_help_message("目的地上的位置。沿用既有 repo 的話，這裡要填既有的值。")
+        .prompt()?;
+    let repo_path = repo_path.trim().to_string();
+    if local {
+        check_repository(&repo_path)?;
+    }
+
     let backup_at = pick_backup_time(layout)?;
-    let maintain_at = pick_maintain_time()?;
-    let keep = pick_keep()?;
 
-    let bw_limit = {
-        let v = inquire::Text::new("上行頻寬上限（留空表示不限）：")
-            .with_default("")
-            .with_help_message("例如 8M。這是 per-job 的，不是帳號級共享。")
-            .prompt()?;
-        (!v.trim().is_empty()).then(|| v.trim().to_string())
-    };
-
-    let job = Job {
+    let vars = Vars {
         name: name.clone(),
-        description,
         sources,
-        backend: template.name.clone(),
         remote,
         repo_path,
-        excludes: Some(excludes),
-        custom_iglobs: None,
-        estimated_size: init.estimated_size,
-        chunk_size: init.chunk_size,
-        compression: init.compression,
-        pack_size: init.pack_size,
         backup_at: backup_at.to_string(),
-        bw_limit,
-        keep_tags: vec!["keep".to_string(), "archive".to_string()],
-        keep,
-        maintain_at,
-        // 後端專屬參數不在 wizard 裡問：只有 opendal 用得到，需要的人自己加。
-        repo_options: BTreeMap::new(),
-        extra_env: BTreeMap::new(),
+        layout: layout.clone(),
     };
-    job.validate().context("wizard 收到的值組不成一份合法的描述檔")?;
-
+    let profile_path = layout.rustic_profile(&name);
     let paths = layout.job(&name);
-    paths.create_dirs()?;
-    let descriptor = paths.descriptor();
-    if descriptor.exists() {
-        bail!("{} 已存在，不覆寫", descriptor.display());
-    }
-    crate::generate::write_text(&descriptor, &render_job_toml(&job, &template))?;
 
-    println!("\n✔ 已建立 {}", descriptor.display());
-    println!("\n這一步沒有動到遠端。接下來：");
-    println!("  1. rustic-helper apply --job {name}      # 產生 rustic 設定檔");
-    if !existing_repo {
-        println!("  2. rustic-helper init  --job {name}      # 建立 repository");
-        println!("  3. rustic-helper seed  --job {name}      # 首次全量上傳");
-    } else {
-        println!("  2. rustic -P {name} snapshots            # 確認看得到既有快照");
-        println!("  3. rustic-helper backup --job {name}     # 增量備份");
+    let profile_text = vars.render(template.rustic)?;
+    Profile::parse(&profile_path, &profile_text)
+        .context("wizard 收到的值組不成一份合法的 rustic profile")?;
+    let helper_text = vars.render(template.helper)?;
+    Job::parse(&helper_text, &name).context("wizard 收到的值組不成一份合法的 helper.toml")?;
+
+    for p in [&profile_path, &paths.helper_file()] {
+        if p.exists() {
+            bail!("{} 已存在，不覆寫", p.display());
+        }
     }
+    paths.create_dirs()?;
+    template::install_excludes(&layout.excludes_dir())?;
+    if let Some(parent) = profile_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    write_text(&profile_path, &profile_text)?;
+    write_text(&paths.helper_file(), &helper_text)?;
+
+    println!("\n✔ 已建立");
+    println!("  {}   ← rustic profile：來源、排除、保留策略、後端參數", profile_path.display());
+    println!("  {}   ← 排程時間與 init 參數", paths.helper_file().display());
+    println!("  {}\\   ← 排除清單庫（已存在的檔案不會被覆寫）", layout.excludes_dir().display());
+    println!("\n這一步沒有動到遠端。兩個檔案都帶註解，init 之前請先看過一遍：");
+    println!("[init] 的參數只能在 init 時決定，之後改不了。");
+    println!("\n接下來：");
+    println!("  1. rustic-helper doctor --job {name}");
+    println!("  2. rustic-helper init   --job {name}     # 建立 repository（沿用既有 repo 就跳過）");
+    println!("  3. rustic-helper seed   --job {name}     # 首次全量上傳");
     println!("  4. rustic-helper schedule --job {name}   # 註冊排程");
     println!("  5. rustic-helper export   --job {name} --to <離線位置>");
     Ok(())
 }
 
-fn pick_template(layout: &Layout, arg: Option<&str>) -> Result<Template> {
-    if let Some(name) = arg {
-        return Template::load(name, layout);
-    }
-    let names = available_template_names(layout);
-    let labels: Vec<String> = names
+fn pick_template() -> Result<&'static Template> {
+    let labels: Vec<String> = TEMPLATES
         .iter()
-        .map(|n| match Template::load(n, layout) {
-            Ok(t) => format!("{n} —— {}", t.description),
-            Err(_) => n.clone(),
-        })
+        .map(|t| format!("{} —— {}", t.name, t.description()))
         .collect();
     let chosen = inquire::Select::new("用哪份模板？", labels).prompt()?;
-    let name = chosen.split(" —— ").next().unwrap_or(&chosen).to_string();
-    Template::load(&name, layout)
+    Template::find(chosen.split(" —— ").next().unwrap_or(&chosen))
 }
 
 fn pick_name(layout: &Layout, arg: Option<&str>) -> Result<String> {
@@ -127,9 +99,7 @@ fn pick_name(layout: &Layout, arg: Option<&str>) -> Result<String> {
         let name = match arg {
             Some(n) => n.to_string(),
             None => inquire::Text::new("job 名稱：")
-                .with_help_message(
-                    "這一個名字會推導設定檔名、快照 label、job 目錄與排程工作名。",
-                )
+                .with_help_message("同時是 rustic profile 名、快照 label、job 目錄與排程工作名。")
                 .prompt()?,
         };
         if existing.contains(&name) {
@@ -178,11 +148,9 @@ fn pick_sources() -> Result<Vec<String>> {
     }
 }
 
-fn pick_remote(template: &Template) -> Result<Option<String>> {
-    if template.kind != BackendKind::Rclone {
-        return Ok(None);
-    }
-    let remotes = rclone_remotes();
+fn pick_remote() -> Result<String> {
+    // wizard 階段查不到 remote 不是錯誤 —— 使用者可能還沒跑過 `rclone config`。
+    let remotes = super::rclone_remotes(None).unwrap_or_default();
     let name = if remotes.is_empty() {
         inquire::Text::new("rclone remote 名稱：")
             .with_help_message("查不到現有的 remote，請直接輸入。`rclone config` 可以建立。")
@@ -190,112 +158,11 @@ fn pick_remote(template: &Template) -> Result<Option<String>> {
     } else {
         inquire::Select::new("用哪個 rclone remote？", remotes).prompt()?
     };
-    Ok(Some(name.trim().trim_end_matches(':').to_string()))
-}
-
-fn default_repo_path(name: &str, template: &Template) -> String {
-    match template.kind {
-        BackendKind::Local => format!(r"E:\rustic\{name}"),
-        _ => format!("rustic/{name}"),
+    let name = name.trim().trim_end_matches(':').to_string();
+    if name.is_empty() || name.contains(':') {
+        bail!("remote 名稱 {name:?} 不合法");
     }
-}
-
-/// wizard 問到的 init 參數。`None` 表示沿用模板的值。
-#[derive(Default)]
-struct InitAnswers {
-    chunk_size: Option<String>,
-    compression: Option<i32>,
-    pack_size: Option<String>,
-    estimated_size: Option<String>,
-}
-
-/// 這幾個值只在 init 時生效，事後改只影響新資料 —— 舊 pack 要全量 repack，
-/// 等於重傳整個 repo。所以這裡把模板的選值理由攤開來問。
-fn pick_init_params(template: &Template) -> Result<InitAnswers> {
-    println!("\n── init 參數（建立 repository 時決定，之後改不了）──");
-    for (label, why) in [
-        ("chunk-size", template.init.chunk_size.as_ref().and_then(|d| d.why.as_ref())),
-        ("compression", template.init.compression.as_ref().and_then(|d| d.why.as_ref())),
-        ("pack-size", template.init.pack_size.as_ref().and_then(|d| d.why.as_ref())),
-    ] {
-        if let Some(w) = why {
-            println!("\n{label}：");
-            for line in w.trim().lines() {
-                println!("  {line}");
-            }
-        }
-    }
-
-    let estimated_size = {
-        let v = inquire::Text::new("\n這批資料大概多大？（例如 10TB，留空跳過）")
-            .with_default("")
-            .with_help_message("只寫進描述檔當備忘，不影響 init 參數。")
-            .prompt()?;
-        (!v.trim().is_empty()).then(|| v.trim().to_string())
-    };
-
-    if !inquire::Confirm::new("要調整模板給的 init 參數嗎？")
-        .with_default(false)
-        .prompt()?
-    {
-        return Ok(InitAnswers {
-            estimated_size,
-            ..InitAnswers::default()
-        });
-    }
-
-    let chunk_size = ask_override(
-        "chunk-size",
-        template.init.chunk_size.as_ref().map(|d| d.value.clone()),
-    )?;
-    let pack_size = ask_override(
-        "pack-size",
-        template.init.pack_size.as_ref().map(|d| d.value.clone()),
-    )?;
-    let compression = {
-        let default = template
-            .init
-            .compression
-            .as_ref()
-            .map(|d| d.value.to_string())
-            .unwrap_or_default();
-        let v = inquire::Text::new("compression（zstd 等級，留空沿用模板）：")
-            .with_default(&default)
-            .prompt()?;
-        match v.trim() {
-            "" => None,
-            s => Some(s.parse::<i32>().context("compression 必須是整數")?),
-        }
-    };
-    Ok(InitAnswers {
-        chunk_size,
-        compression,
-        pack_size,
-        estimated_size,
-    })
-}
-
-fn ask_override(label: &str, default: Option<String>) -> Result<Option<String>> {
-    let d = default.unwrap_or_default();
-    let v = inquire::Text::new(&format!("{label}（留空沿用模板）："))
-        .with_default(&d)
-        .prompt()?;
-    Ok((!v.trim().is_empty()).then(|| v.trim().to_string()))
-}
-
-fn pick_excludes(layout: &Layout, template: &Template) -> Result<Vec<String>> {
-    let available = available_exclude_names(layout);
-    let defaults: Vec<usize> = available
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| template.default_excludes.contains(n))
-        .map(|(i, _)| i)
-        .collect();
-    let chosen = inquire::MultiSelect::new("要繼承哪幾份排除清單？", available)
-        .with_default(&defaults)
-        .with_help_message("空白鍵勾選，Enter 確定。之後可以在 job.toml 改。")
-        .prompt()?;
-    Ok(chosen)
+    Ok(name)
 }
 
 /// 撞到既有 job 的備份時間就自動往後推一小時（DESIGN.md §12）。
@@ -327,47 +194,8 @@ fn existing_backup_times(layout: &Layout) -> Vec<(TimeOfDay, String)> {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|name| {
-            let job = Job::load(&layout.job(&name).descriptor()).ok()?;
+            let job = super::load_job(layout, &name).ok()?;
             Some((job.backup_time(), name))
         })
         .collect()
-}
-
-fn pick_maintain_time() -> Result<MaintainAt> {
-    let day = inquire::Select::new("每週維護日（forget + prune + check）：", WEEKDAYS.to_vec())
-        .prompt()?;
-    let time = inquire::Text::new("維護時間（HH:MM）：")
-        .with_default("04:00")
-        .prompt()?;
-    let time = TimeOfDay::parse(time.trim())?;
-    Ok(MaintainAt {
-        day: day.to_string(),
-        time: time.to_string(),
-    })
-}
-
-fn pick_keep() -> Result<Keep> {
-    println!("\n── 保留策略（留空表示不設這一項）──");
-    Ok(Keep {
-        last: ask_keep("最近幾個快照一律保留", "3")?,
-        daily: ask_keep("保留幾天的每日快照", "14")?,
-        weekly: ask_keep("保留幾週的每週快照", "8")?,
-        monthly: ask_keep("保留幾個月的每月快照", "12")?,
-        yearly: ask_keep("保留幾年的每年快照", "5")?,
-    })
-}
-
-fn ask_keep(label: &str, default: &str) -> Result<Option<i32>> {
-    let v = inquire::Text::new(&format!("{label}："))
-        .with_default(default)
-        .prompt()?;
-    match v.trim() {
-        "" => Ok(None),
-        s => Ok(Some(s.parse::<i32>().context("必須是整數")?)),
-    }
-}
-
-/// wizard 階段查不到 remote 不是錯誤 —— 使用者可能還沒跑過 `rclone config`。
-fn rclone_remotes() -> Vec<String> {
-    super::rclone_remotes(None).unwrap_or_default()
 }

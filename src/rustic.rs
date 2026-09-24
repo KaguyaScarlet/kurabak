@@ -10,11 +10,13 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::job::Job;
-use crate::paths::{JobPaths, Layout};
+use crate::paths::{JobPaths, Layout, write_text};
 
 /// 覆寫 rustic 執行檔位置。未設定時走 PATH。
 pub const RUSTIC_EXE_ENV: &str = "RUSTIC_HELPER_RUSTIC_EXE";
+
+/// 內建模板的欄位在這個版本的 rustic 上驗證過（tests/templates.rs，DESIGN.md §13 防護 3）。
+pub const MIN_RUSTIC_VERSION: &str = "0.11.4";
 
 pub struct Rustic {
     exe: PathBuf,
@@ -66,12 +68,12 @@ impl Run {
 }
 
 impl Rustic {
-    pub fn for_job(job: &Job, layout: &Layout) -> Result<Self> {
-        Ok(Self {
+    pub fn new(layout: &Layout, name: &str) -> Self {
+        Self {
             exe: exe_path(),
-            profile: layout.rustic_profile(job.profile()),
-            paths: layout.job(&job.name),
-        })
+            profile: layout.rustic_profile(name),
+            paths: layout.job(name),
+        }
     }
 
     pub fn profile_path(&self) -> &Path {
@@ -87,7 +89,7 @@ impl Rustic {
             bail!(
                 "rustic 設定檔 {} 不存在。\n\
                  rustic 不會因此報錯，它會帶著預設值繼續跑，備份到完全不同的地方。\n\
-                 先執行 `rustic-helper apply` 產生它。",
+                 它是 `rustic-helper new` 建立的；被移走或改名了嗎？",
                 self.profile.display()
             );
         }
@@ -190,7 +192,7 @@ impl Rustic {
         let dir = self.paths.state_dir();
         std::fs::create_dir_all(&dir)?;
         let path = dir.join(format!("{verb}-{}.log", timestamp_for_filename()));
-        crate::generate::write_text(&path, stderr)?;
+        write_text(&path, stderr)?;
         Ok(path)
     }
 
@@ -207,10 +209,11 @@ impl Rustic {
             .ok_or_else(|| anyhow!("看不懂 rustic --version 的輸出：{text:?}"))
     }
 
-    /// 版本低於模板宣告的需求就警告（DESIGN.md §13 防護 3）。
+    /// 版本低於 [`MIN_RUSTIC_VERSION`] 就警告（DESIGN.md §13 防護 3）。
     ///
     /// 只警告不中止：版本字串的形式由 rustic 決定，比對失敗不該讓備份停擺。
-    pub fn warn_if_too_old(&self, min: &str) -> Result<()> {
+    pub fn warn_if_too_old(&self) -> Result<()> {
+        let min = MIN_RUSTIC_VERSION;
         let found = match self.version() {
             Ok(v) => v,
             Err(e) => {
@@ -220,7 +223,7 @@ impl Rustic {
         };
         if version_lt(&found, min) {
             eprintln!(
-                "⚠ rustic {found} 低於這份模板需要的 {min}。\n\
+                "⚠ rustic {found} 低於內建模板驗證過的 {min}。\n\
                  rustic 的設定檔是 deny_unknown_fields，舊版不認得新選項會直接啟動失敗。"
             );
         }
@@ -347,7 +350,7 @@ impl Status {
         );
         std::fs::create_dir_all(paths.state_dir())?;
         let text = toml::to_string_pretty(&status)?;
-        crate::generate::write_text(&Self::path(paths), &text)
+        write_text(&Self::path(paths), &text)
     }
 }
 

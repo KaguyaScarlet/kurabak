@@ -1,15 +1,12 @@
-//! `list`、`schedule` / `unschedule`、`template`。
-
-use std::path::Path;
+//! `list`、`schedule` / `unschedule`、`lock-acl`。
 
 use anyhow::{Result, bail};
 
 use crate::paths::Layout;
 use crate::rustic::Status;
 use crate::schedule::{self, LogonType};
-use crate::template::{self, Template};
 
-use super::{Loaded, load};
+use super::{load_job, load_profile};
 
 /// 列出所有 job 及其最近狀態。
 pub fn list(layout: &Layout) -> Result<()> {
@@ -24,18 +21,16 @@ pub fn list(layout: &Layout) -> Result<()> {
 
     for name in names {
         let paths = layout.job(&name);
-        match load(layout, &name) {
-            Ok(Loaded { job, template }) => {
-                println!("{name}");
-                if !job.description.is_empty() {
-                    println!("  {}", job.description);
-                }
-                println!("  來源      {}", job.sources.join("、"));
-                println!(
-                    "  目的地    {}",
-                    crate::generate::repository_string(&job, &template)
-                        .unwrap_or_else(|e| format!("<{e}>"))
-                );
+        println!("{name}");
+        match load_profile(layout, &name) {
+            Ok(p) => {
+                println!("  來源      {}", p.sources().join("、"));
+                println!("  目的地    {}", p.repository().unwrap_or("<未設定>"));
+            }
+            Err(e) => println!("  ✘ {e:#}"),
+        }
+        match load_job(layout, &name) {
+            Ok(job) => {
                 println!(
                     "  排程      每日 {} 備份，每 {} {} 維護",
                     job.backup_at, job.maintain_at.day, job.maintain_at.time
@@ -46,10 +41,7 @@ pub fn list(layout: &Layout) -> Result<()> {
                     if scheduled { "是" } else { "否" }
                 );
             }
-            Err(e) => {
-                println!("{name}");
-                println!("  ✘ 描述檔有問題：{e:#}");
-            }
+            Err(e) => println!("  ✘ {e:#}"),
         }
 
         let status = Status::load(&paths);
@@ -68,7 +60,7 @@ pub fn list(layout: &Layout) -> Result<()> {
 
 /// 註冊排程（DESIGN.md 決策 18、§3.7）。
 pub fn schedule_job(layout: &Layout, name: &str, logon: LogonType) -> Result<()> {
-    let Loaded { job, .. } = load(layout, name)?;
+    let job = load_job(layout, name)?;
 
     let exe = current_exe_for_task(layout)?;
     let user = schedule::current_user();
@@ -93,7 +85,7 @@ pub fn schedule_job(layout: &Layout, name: &str, logon: LogonType) -> Result<()>
 }
 
 pub fn unschedule_job(layout: &Layout, name: &str) -> Result<()> {
-    let Loaded { job, .. } = load(layout, name)?;
+    let job = load_job(layout, name)?;
     let mut removed = 0;
     for task in [job.backup_task_name(), job.maintain_task_name()] {
         if schedule::exists(&task) {
@@ -132,59 +124,6 @@ fn exe_file_name() -> &'static str {
     } else {
         "rustic-helper"
     }
-}
-
-/// `template list`
-pub fn template_list(layout: &Layout) -> Result<()> {
-    println!("模板：");
-    for name in template::available_template_names(layout) {
-        match Template::load(&name, layout) {
-            Ok(t) => {
-                let origin = if t.external { "外部" } else { "內建" };
-                println!("  {name:<16} [{origin}] {}", t.description);
-                if !t.default_excludes.is_empty() {
-                    println!("  {:<16}        預設繼承：{}", "", t.default_excludes.join("、"));
-                }
-            }
-            Err(e) => println!("  {name:<16} ✘ {e:#}"),
-        }
-    }
-    println!("\n排除清單：");
-    for name in template::available_exclude_names(layout) {
-        let external = layout
-            .external_excludes_dir()
-            .join(format!("{name}.iglobs"))
-            .is_file();
-        println!(
-            "  {name:<16} [{}]",
-            if external { "外部" } else { "內建" }
-        );
-    }
-    println!(
-        "\n把模板匯出到 {} 就會覆寫內建的同名模板。",
-        layout.templates_dir().display()
-    );
-    Ok(())
-}
-
-/// `template export`
-pub fn template_export(layout: &Layout, name: &str, to: Option<&Path>) -> Result<()> {
-    let dest = match to {
-        Some(p) => p.to_path_buf(),
-        None => {
-            if template::builtin_template(name).is_some() {
-                layout.templates_dir().join(format!("{name}.toml"))
-            } else {
-                layout
-                    .external_excludes_dir()
-                    .join(format!("{name}.iglobs"))
-            }
-        }
-    };
-    template::export_builtin(name, &dest)?;
-    println!("✔ 已匯出到 {}", dest.display());
-    println!("改完之後它就會蓋過內建的同名模板，不必改程式。");
-    Ok(())
 }
 
 /// 鎖定 jobs 目錄的 ACL（DESIGN.md §10）。
