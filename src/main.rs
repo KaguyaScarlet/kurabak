@@ -107,8 +107,6 @@ enum Command {
         #[arg(long)]
         yes: bool,
     },
-    /// 鎖定 jobs 目錄的 ACL（裡面有 repo 密碼）
-    LockAcl,
 }
 
 fn main() {
@@ -163,6 +161,5 @@ fn real_main() -> Result<()> {
             let name = verbs::resolve_name(&layout, job.as_deref())?;
             run::remove(&layout, &name, yes)
         }
-        Command::LockAcl => manage::lock_acl(&layout),
     }
 }

@@ -14,6 +14,12 @@ use crate::profile::Profile;
 
 /// 讀取 job 的 `helper.toml`。
 pub fn load_job(layout: &Layout, name: &str) -> Result<Job> {
+    require_job_dir(layout, name)?;
+    Job::load(&layout.job(name).helper_file(), name)
+}
+
+/// 只確認 job 存在、不解析 helper.toml。給內容壞掉也要能執行的指令用。
+pub fn require_job_dir(layout: &Layout, name: &str) -> Result<()> {
     let path = layout.job(name).helper_file();
     if !path.is_file() {
         bail!(
@@ -21,7 +27,7 @@ pub fn load_job(layout: &Layout, name: &str) -> Result<Job> {
             path.display()
         );
     }
-    Job::load(&path, name)
+    Ok(())
 }
 
 /// 讀取 job 的 rustic profile。

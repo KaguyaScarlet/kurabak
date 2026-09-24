@@ -3,7 +3,9 @@
 這是一個圍繞 rustic 自己的 profile 運作的備份工作管理工具。每個 job 由兩個手改的檔案組成：
 
 - **rustic profile**（`%APPDATA%\rustic\config\<job>.toml`）：來源、排除清單、保留策略、後端參數。它就是 rustic 原生的設定檔，改完直接生效，`rustic -P <job> snapshots` 也可以直接用。
-- **`helper.toml`**（`C:\rustic\jobs\<job>\helper.toml`）：放 rustic 不管的東西，也就是排程時間與 init 參數。
+- **`helper.toml`**（`%LOCALAPPDATA%\rustic-helper\data\jobs\<job>\helper.toml`）：放 rustic 不管的東西，也就是排程與 init 參數。同目錄下還有 repo 密碼、cache 與 log。
+
+`rustic-helper list` 會印出每個 job 的這兩個路徑。
 
 這個工具補上 rustic 沒有的部分：wizard、首次上傳的重試迴圈、Windows 工作排程、還原演練、加密匯出密碼與設定，以及抓出「rustic 不會報錯、但備份悄悄失效」的手改錯誤。設計決策與理由記在 [DESIGN.md](DESIGN.md)。
 
@@ -15,7 +17,7 @@ rustic-helper new --job d-drive      # 互動 wizard：選模板，問來源、�
 rustic-helper doctor --job d-drive   # 檢查
 rustic-helper init   --job d-drive   # 建立 repository（helper.toml 的 [init] 只在這一步生效）
 rustic-helper seed   --job d-drive   # 首次全量上傳，帶重試迴圈
-rustic-helper schedule --job d-drive # 註冊每日備份與每週維護
+rustic-helper schedule --job d-drive # 註冊備份與維護排程
 rustic-helper export --job d-drive --to <離線位置>
 ```
 
@@ -53,7 +55,8 @@ cargo build --release
 ```
 
 交付形式是單一執行檔：模板與排除清單庫都以 `include_str!` 編進 exe，把
-`target/release/rustic-helper.exe` 複製到 `C:\rustic\bin\` 就是全部的安裝步驟。
+`target/release/rustic-helper.exe` 複製到任意固定位置（例如 `C:\Tools\`）就是全部的安裝步驟。
+`schedule` 註冊的是執行當下那個 exe 的路徑，之後搬動 exe 要重跑 `schedule`。
 
 ## 測試
 
@@ -67,17 +70,17 @@ cargo test
 
 ## 在非 Windows 平台開發
 
-工具的目標平台是 Windows，但核心邏輯（profile 檢查、模板、排程 XML、ACL 參數）
-不依賴平台，在 macOS 與 Linux 上都測得了。下面三個環境變數讓測試不必真的寫進
-`C:\rustic`：
+工具的目標平台是 Windows，但核心邏輯（profile 檢查、模板、排程 XML）
+不依賴平台，在 macOS 與 Linux 上都測得了。下面三個環境變數讓測試不必寫進
+真正的使用者目錄：
 
 | 環境變數 | 覆寫 |
 |---|---|
-| `RUSTIC_HELPER_ROOT` | 工作根目錄（預設 `C:\rustic`） |
+| `RUSTIC_HELPER_ROOT` | 工作根目錄（預設 `%LOCALAPPDATA%\rustic-helper\data`，macOS 為 `~/Library/Application Support/rustic-helper`）。指到使用者目錄之外時，密碼檔的存取權限要自己管 |
 | `RUSTIC_HELPER_RUSTIC_CONFIG_DIR` | rustic 設定檔目錄（預設與 rustic 自己的第一順位搜尋目錄相同） |
 | `RUSTIC_HELPER_RUSTIC_EXE` | rustic 執行檔位置（預設走 PATH） |
 
-Windows 專屬的部分（工作排程的 COM 呼叫、`icacls`）要靠交叉編譯檢查：
+Windows 專屬的部分（工作排程的 COM 呼叫）要靠交叉編譯檢查：
 
 ```
 rustup target add x86_64-pc-windows-msvc

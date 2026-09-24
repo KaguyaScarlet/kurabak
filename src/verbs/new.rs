@@ -1,11 +1,13 @@
 //! `new`：互動 wizard（DESIGN.md §8）。
 //!
-//! 只問「每個 job 都不一樣」的值：名稱、來源、目的地、備份時間。其餘（保留策略、
+//! 只問「每個 job 都不一樣」的值：名稱、來源、目的地、排程。其餘（保留策略、
 //! 排除清單、後端調校、init 參數）由模板給預設，寫在帶註解的檔案裡讓使用者直接改。
 
 use anyhow::{Context, Result, bail};
 
-use crate::job::{Job, TimeOfDay};
+use inquire::validator::Validation;
+
+use crate::job::{Every, Job, Schedule, TimeOfDay};
 use crate::paths::{Layout, write_text};
 use crate::profile::{Profile, check_repository};
 use crate::template::{self, TEMPLATES, Template, Vars};
@@ -37,14 +39,22 @@ pub fn new(layout: &Layout, name_arg: Option<&str>, template_arg: Option<&str>) 
         check_repository(&repo_path)?;
     }
 
-    let backup_at = pick_backup_time(layout)?;
+    let backup = pick_backup_schedule(layout)?;
+    let maintain = pick_schedule(
+        "維護（forget + prune + check）",
+        &Schedule {
+            every: Every::Weekdays(vec![0]),
+            at: TimeOfDay::parse("04:00")?,
+        },
+    )?;
 
     let vars = Vars {
         name: name.clone(),
         sources,
         remote,
         repo_path,
-        backup_at: backup_at.to_string(),
+        backup: backup.to_string(),
+        maintain: maintain.to_string(),
         layout: layout.clone(),
     };
     let profile_path = layout.rustic_profile(&name);
@@ -169,7 +179,7 @@ fn pick_remote() -> Result<String> {
 ///
 /// 不上鎖的代價是三個 job 同時起跑會互搶上行頻寬，而真正會發生的狀況就是
 /// 「連建三個 job、每次都接受預設的 02:00」。
-fn pick_backup_time(layout: &Layout) -> Result<TimeOfDay> {
+fn pick_backup_schedule(layout: &Layout) -> Result<Schedule> {
     let taken = existing_backup_times(layout);
     let mut suggested = TimeOfDay::parse("02:00")?;
     for _ in 0..24 {
@@ -182,10 +192,13 @@ fn pick_backup_time(layout: &Layout) -> Result<TimeOfDay> {
             None => break,
         }
     }
-    let v = inquire::Text::new("每日備份時間（HH:MM）：")
-        .with_default(&suggested.to_string())
-        .prompt()?;
-    TimeOfDay::parse(v.trim())
+    pick_schedule(
+        "備份",
+        &Schedule {
+            every: Every::Days(1),
+            at: suggested,
+        },
+    )
 }
 
 fn existing_backup_times(layout: &Layout) -> Vec<(TimeOfDay, String)> {
@@ -195,7 +208,83 @@ fn existing_backup_times(layout: &Layout) -> Vec<(TimeOfDay, String)> {
         .into_iter()
         .filter_map(|name| {
             let job = super::load_job(layout, &name).ok()?;
-            Some((job.backup_time(), name))
+            Some((job.backup.at, name))
         })
         .collect()
+}
+
+const FREQUENCIES: [&str; 4] = ["每天", "每 N 天", "每週", "每月"];
+const WEEKDAY_LABELS: [&str; 7] = ["週日", "週一", "週二", "週三", "週四", "週五", "週六"];
+
+/// 依序問頻率、細節、時間。`default` 決定每一題的預設值，全部按 Enter 就得到它。
+fn pick_schedule(what: &str, default: &Schedule) -> Result<Schedule> {
+    let cursor = match default.every {
+        Every::Days(1) => 0,
+        Every::Days(_) => 1,
+        Every::Weekdays(_) => 2,
+        Every::MonthDay(_) => 3,
+    };
+    let kind = inquire::Select::new(&format!("{what}頻率："), FREQUENCIES.to_vec())
+        .with_starting_cursor(cursor)
+        .prompt()?;
+
+    let every = match kind {
+        "每天" => Every::Days(1),
+        "每 N 天" => Every::Days(
+            inquire::CustomType::<u16>::new("每幾天（1-365）：")
+                .with_default(match default.every {
+                    Every::Days(n) if n > 1 => n,
+                    _ => 3,
+                })
+                .with_validator(|n: &u16| Ok(range_check(Every::Days(*n))))
+                .prompt()?,
+        ),
+        "每週" => {
+            let preset: Vec<usize> = match &default.every {
+                Every::Weekdays(d) => d.iter().map(|&i| i as usize).collect(),
+                _ => vec![0],
+            };
+            let chosen = inquire::MultiSelect::new("星期幾（空白鍵勾選）：", WEEKDAY_LABELS.to_vec())
+                .with_default(&preset)
+                .with_validator(|a: &[inquire::list_option::ListOption<&&str>]| {
+                    Ok(if a.is_empty() {
+                        Validation::Invalid("至少要選一天".into())
+                    } else {
+                        Validation::Valid
+                    })
+                })
+                .raw_prompt()?;
+            Every::Weekdays(chosen.iter().map(|o| o.index as u8).collect())
+        }
+        _ => Every::MonthDay(
+            inquire::CustomType::<u8>::new("每月幾號（1-28）：")
+                .with_default(match default.every {
+                    Every::MonthDay(d) => d,
+                    _ => 1,
+                })
+                .with_validator(|d: &u8| Ok(range_check(Every::MonthDay(*d))))
+                .prompt()?,
+        ),
+    };
+
+    let at = inquire::Text::new(&format!("{what}時間（HH:MM）："))
+        .with_default(&default.at.to_string())
+        .with_validator(|s: &str| {
+            Ok(match TimeOfDay::parse(s.trim()) {
+                Ok(_) => Validation::Valid,
+                Err(e) => Validation::Invalid(e.to_string().into()),
+            })
+        })
+        .prompt()?;
+    Ok(Schedule {
+        every,
+        at: TimeOfDay::parse(at.trim())?,
+    })
+}
+
+fn range_check(every: Every) -> Validation {
+    match every.check() {
+        Ok(()) => Validation::Valid,
+        Err(e) => Validation::Invalid(e.to_string().into()),
+    }
 }

@@ -39,7 +39,7 @@
 | 3 | job 粒度 | 一組來源路徑，可以是整顆碟，也可以是單一資料夾 | |
 | 4 | 設定來源 | **rustic 自己的 profile 就是設定**，直接編輯；rustic 不管的排程時間與 init 參數放 `helper.toml` | 每個值只存在一處，而且那一處就是 rustic 讀的檔案。見 §6 |
 | 5 | 命名 | 一個 job 名稱推導 profile 名、label、job 目錄與排程工作名 | 見 §5 |
-| 6 | 排除清單 | 共用清單庫 `C:\rustic\excludes\`，profile 以 `iglob-files` 直接引用多份 | 系統層級的排除規則沒理由存在三份；rustic 本來就接受多份清單，不必合併 |
+| 6 | 排除清單 | 共用清單庫 `<root>\excludes\`，profile 以 `iglob-files` 直接引用多份 | 系統層級的排除規則沒理由存在三份；rustic 本來就接受多份清單，不必合併 |
 | 7 | 交付形式 | **Rust 單一執行檔 CLI** | serde 的 `deny_unknown_fields` 驗證 `helper.toml`，且能直接重用 rustic 自己的設定型別在測試裡驗證模板（§3.6）。不支援 VSS 之後，Windows 平台工作只剩工作排程一項 |
 | 8 | `helper.toml` 格式 | **TOML** | 與 rustic profile 同格式，少一套語法要記；`deny_unknown_fields` 讓打錯 key 直接報錯而非靜默忽略；可寫註解 |
 | 9 | 模板 | **帶註解的 rustic profile 原文，`new` 只做佔位符代換** | profile 的註解（「為什麼是這個參數」）是這個工具一半的價值，而使用者之後直接編輯的就是那份檔案。模板在測試裡用 `RusticConfig` 反序列化驗證，見 §14 |
@@ -52,7 +52,8 @@
 | 16 | 手改的保護 | **`doctor` 與執行前檢查**，抓 rustic 不會報錯的手改錯誤 | 見 §9 |
 | 17 | perfolder 模式 | **刪除** | 不在使用場景；`layout` 這個維度會乘進 wizard、模板與測試 |
 | 18 | 排程執行身分 | **登入使用者，不用 SYSTEM** | 不用 VSS 就不需要管理員權限。見 §3.7 的待查證項 |
-| 19 | 工具安裝方式 | **單一 exe 複製到 `C:\rustic\bin\`** | 見 §10 |
+| 19 | 工具安裝方式 | **單一 exe，放哪都可以**；`schedule` 註冊的是執行當下那個 exe 的路徑 | 見 §10 |
+| 20 | 工作根目錄 `<root>` | **`%LOCALAPPDATA%\rustic-helper\data\`** | 使用者設定檔目錄預設只有本人讀得到，密碼檔不必另鎖 ACL；不用 Roaming 是因為 `cache\` 可達數 GB。見 §4、§10 |
 
 ---
 
@@ -134,10 +135,10 @@ S4U 那條限制對本案**可能**無妨 —— rclone 走的是 rclone.conf �
 原則：**每個檔案只有一份**，位置各有理由。`%PROGRAMDATA%\rustic\config\` 與 `C:\Windows\System32\config\systemprofile\AppData\Roaming\rclone\` 兩個位置**完全不再使用**。
 
 ```
-C:\rustic\
-  bin\
-    rustic-helper.exe               ← 工具本身，單一檔案
-    rustic.exe                      ← 或放 PATH 上任何位置
+<任意位置>\rustic-helper.exe        ← 工具本身，單一檔案
+rustic.exe                          ← PATH 上任何位置
+
+%LOCALAPPDATA%\rustic-helper\data\  ← 即 <root>，可用 RUSTIC_HELPER_ROOT 覆寫
   excludes\                         ← 排除清單庫，new 時寫入內建清單（已存在不覆寫）
     common.iglobs                     各 job 的 profile 以絕對路徑引用，改一份影響所有引用者
     dev-artifacts.iglobs
@@ -146,7 +147,7 @@ C:\rustic\
     d-drive\
       helper.toml                   ← 排程時間與 init 參數（手改）
       secrets\
-        repo-password.txt           ← ACL 鎖
+        repo-password.txt
         repo-config.json            ← init 時匯出，可讀性參考
       cache\                        ← rustic 索引 + tree pack 快取
       logs\                         ← rustic 自己的 log
@@ -161,7 +162,7 @@ C:\rustic\
 %APPDATA%\rclone\rclone.conf        ← 原地不動
 ```
 
-工具本身是單一 exe，內建模板與排除清單庫（`include_str!`），所以 `C:\rustic\bin\` 不再是一棵需要同步的目錄樹。這一次解掉三個舊問題：不再需要「部署」步驟、不再有兩份腳本會漂移、不再需要 `Split-Path -Parent $PSScriptRoot` 去定位相鄰的 `config\` 與 `excludes\`（複製到別處就找不到）。
+工具本身是單一 exe，內建模板與排除清單庫（`include_str!`），所以不再有一棵需要同步的安裝目錄。這一次解掉三個舊問題：不再需要「部署」步驟、不再有兩份腳本會漂移、不再需要 `Split-Path -Parent $PSScriptRoot` 去定位相鄰的 `config\` 與 `excludes\`（複製到別處就找不到）。
 
 ### 要離線保存的檔案
 
@@ -190,7 +191,7 @@ job 名稱 `d-drive`（即 job 目錄名）推導出：
 | rustic profile 名／設定檔名 | `%APPDATA%\rustic\config\d-drive.toml` | 否 |
 | 快照 `label` 與 `[forget].filter-labels` | `d-drive` | 否，`doctor` 檢查，`maintain` 不符就拒絕執行 |
 | repo 路徑尾段 | `rustic/d-drive` | 是，wizard 問的預設值；之後直接改 profile |
-| job 目錄 | `C:\rustic\jobs\d-drive\` | 否 |
+| job 目錄 | `<root>\jobs\d-drive\` | 否 |
 | 排程工作名 | `rustic-d-drive-backup` / `rustic-d-drive-maintain` | 否 |
 
 label 寫在使用者手改的 profile 裡，所以「不可改」只能靠檢查擋。改錯的後果是 forget 把保留策略套到別人的快照上，或永遠找不到自己的快照。
@@ -219,16 +220,14 @@ label 寫在使用者手改的 profile 裡，所以「不可改」只能靠檢�
 
 **rustic profile**（`%APPDATA%\rustic\config\<job>.toml`）：rustic 讀的一切 —— repository、密碼檔、cache、log、來源、排除清單、保留策略、rclone 環境變數。它就是 rustic 原生的設定檔，文件看 rustic 的；`rustic -P <job>` 直接可用。頻寬上限寫成 `[global.env]` 的 `RCLONE_BWLIMIT`，per-job 而非帳號級共享：目的地不一定是 Google Drive，且通常只有首次種子備份容易撞 750 GB/日。
 
-**`helper.toml`**（`C:\rustic\jobs\<job>\helper.toml`）：rustic 不管、但本工具需要的東西。
+**`helper.toml`**（`<root>\jobs\<job>\helper.toml`）：rustic 不管、但本工具需要的東西。
 
 ```toml
-backup-at = '02:00'
+backup = 'daily 02:00'
+maintain = 'weekly sun 04:00'
 
 # ⚠ 以下都是 TOML table。table 標頭之後的裸 key 都屬於那個 table，
 #   所以新增頂層設定要加在這一行之上。
-[maintain-at]
-day = 'Sunday'
-time = '04:00'
 
 # 只在 `rustic-helper init` 時生效
 [init]
@@ -237,6 +236,8 @@ pack-size = '128MiB'
 pack-growfactor = 32
 compression = 1
 ```
+
+排程字串只有四種形式：`daily HH:MM`、`every N days HH:MM`（1–365）、`weekly mon,thu HH:MM`、`monthly D HH:MM`（1–28）。每一種都直接對應工作排程 `CalendarTrigger` 的 `ScheduleByDay`／`ScheduleByWeek`／`ScheduleByMonth`，不需要轉換。每月只到 28 號，因為 29–31 號在小月份會被工作排程跳過。「每 N 天」從執行 `schedule` 的那天起算，重新註冊就會重設起點。
 
 `helper.toml` 的 Rust 結構標 `#[serde(deny_unknown_fields, rename_all = "kebab-case")]`：`chunck-size` 打錯一個字母會直接報錯並指出行號，而不是靜默沿用預設值。job 名稱不寫在檔案裡，由目錄名決定，所以不會有「檔案裡的名字和目錄名不一致」這種狀態。
 
@@ -257,7 +258,7 @@ compression = 1
 
 `local` 模板的 `repository` 必須是反斜線的絕對路徑（見 §3.5），wizard 在寫檔前檢查。
 
-排除清單庫（`common`、`dev-artifacts`、`games`、`vm-images`）同樣編進 exe，`new` 時寫進 `C:\rustic\excludes\`（已存在的不覆寫，那可能是改過的版本）。profile 以 `iglob-files` 直接引用多份，模板裡沒啟用的寫成註解行，取消註解即可。
+排除清單庫（`common`、`dev-artifacts`、`games`、`vm-images`）同樣編進 exe，`new` 時寫進 `<root>\excludes\`（已存在的不覆寫，那可能是改過的版本）。profile 以 `iglob-files` 直接引用多份，模板裡沒啟用的寫成註解行，取消註解即可。
 
 ---
 
@@ -300,7 +301,7 @@ profile 是使用者直接編輯的檔案。rustic 自己會擋掉打錯的欄�
 | 來源路徑存在 | rustic 只記 warning，快照照樣建立但少了整顆碟 | `doctor`；`backup`、`seed` 不符就拒絕執行 |
 | rustic 接受這份 profile | 啟動失敗（`deny_unknown_fields`） | `doctor` 跑 `rustic -P <profile> show-config` |
 
-另外 `doctor` 也檢查密碼檔、`RCLONE_CONFIG` 指向的檔案、rclone remote、排程與 jobs 目錄的 ACL。
+另外 `doctor` 也檢查密碼檔、`RCLONE_CONFIG` 指向的檔案、rclone remote 與排程。
 
 ---
 
@@ -308,16 +309,17 @@ profile 是使用者直接編輯的檔案。rustic 自己會擋掉打錯的欄�
 
 不支援 VSS 之後，排程不需要管理員權限（決策 11、18），**舊設計的整套 SYSTEM／ACL 模型隨之消失**：
 
-- 排程以登入使用者身分執行，因此「能修改工具就等於取得 SYSTEM」這條推論不成立，`C:\rustic\bin\` 不必鎖 ACL
+- 排程以登入使用者身分執行，因此「能修改工具就等於取得 SYSTEM」這條推論不成立，exe 所在目錄不必鎖 ACL
 - `%APPDATA%` 由排程行程自己解析得到，不必複製任何檔案到 systemprofile
 - 不必把密碼存進工作排程（logon type 選擇見 §3.7）
+- repo 密碼在 `<root>\jobs\<job>\secrets\`。`<root>` 位於使用者設定檔目錄下，繼承 `C:\Users\<user>` 的預設 ACL（本人、SYSTEM、Administrators），其他一般使用者讀不到，工具不另外設定 ACL
 
-還需要做的只有一項：**`C:\rustic\jobs` 的 ACL**。裡面有 repo 密碼，不該讓機器上的其他使用者讀到。鎖在 `jobs` 這一層並靠 `(OI)(CI)` 繼承到所有 job 的 `secrets\`，不必逐個 job 鎖。用 well-known SID（`*S-1-5-32-544` / `*S-1-5-32-545`）指定，非英文版 Windows 也適用。
+**不得把 `<root>` 改到使用者設定檔目錄之外**（例如 `C:\rustic` 或 exe 旁邊）而不補上 ACL：`C:\` 底下新建的目錄預設 Users 群組讀得到，密碼檔會對機器上所有使用者公開。`RUSTIC_HELPER_ROOT` 指到別處時，這件事由使用者自己負責。
 
 排程指令形如：
 
 ```
-C:\rustic\bin\rustic-helper.exe backup --job d-drive
+C:\Tools\rustic-helper.exe backup --job d-drive
 ```
 
 內部呼叫 `rustic -P C:\Users\<user>\AppData\Roaming\rustic\config\d-drive.toml ...`。代價是綁定到特定使用者的 profile 路徑；換使用者要把 profile 搬到新使用者的 `%APPDATA%\rustic\config\` 並重跑 `schedule`。
@@ -346,7 +348,7 @@ C:\rustic\bin\rustic-helper.exe backup --job d-drive
 - 記憶體：`RCLONE_DRIVE_CHUNK_SIZE × TRANSFERS ≈ 256 MB` 每 job，實務上不是問題
 - 上行頻寬：確實會互相擠壓，但已歸到「使用者自行管理」
 
-真正會發生的狀況是：連建三個 job、每次都接受預設的 `02:00`，三個排程同時啟動。對策是 **wizard 建立新 job 時讀一遍既有 job 的 `backup-at`，撞時間就自動往後推一小時並告知**：
+真正會發生的狀況是：連建三個 job、每次都接受預設的 `02:00`，三個排程同時啟動。對策是 **wizard 建立新 job 時讀一遍既有 job 的 `backup` 時刻（不論頻率），撞時間就自動往後推一小時並告知**：
 
 ```
   偵測到 d-drive 已排在 02:00，本 job 改排 03:00（可自行修改）
@@ -366,7 +368,7 @@ C:\rustic\bin\rustic-helper.exe backup --job d-drive
 | 6 | `.toml` 不可含 BOM、`.iglobs` 行尾不可變動 | Rust 寫檔預設無 BOM；寫檔時明確寫 `\n` 而非依賴平台預設，並在 `.gitattributes` 對 `templates/` 標 `-text` |
 | 7 | iglobs 每一行都必須以 `!` 開頭，否則變成白名單、其餘檔案全被排除 | `backup`／`seed` 前與 `doctor` 驗證 profile 引用的每份清單，違反就中止 |
 | 8 | `sources` 用雙引號寫 `"D:\"` 會是 TOML 語法錯誤，寫 `"D:\temp"` 則 `\t` 被轉義成 tab | wizard 寫出時一律用 literal string（單引號）；備份前驗證每個 source 路徑存在 |
-| 9 | 手改 `helper.toml` 時把新的頂層 key 加在 `[maintain-at]` 之後，該 key 會被解成 `maintain-at` 的欄位並報錯（§6） | 錯誤訊息要指出「這個 key 目前屬於哪個 table」，而不是只說 unknown field |
+| 9 | 手改 `helper.toml` 時把新的頂層 key 加在 `[init]` 之後，該 key 會被解成 `init` 的欄位並報錯（§6） | 錯誤訊息要指出「這個 key 目前屬於哪個 table」，而不是只說 unknown field |
 | 10 | 子行程的 stderr 含進度輸出，不等於失敗 | 以 exit code 判定成敗；stderr 原文寫進 `state\` 供事後追查 |
 
 ---
@@ -381,7 +383,6 @@ src/
   template.rs         ← 內建模板與佔位符代換
   rustic.rs           ← 呼叫 rustic.exe 的封裝
   schedule.rs         ← 工作排程
-  acl.rs              ← jobs 目錄的 ACL
   verbs/              ← 各動詞
 templates/
   <name>/rustic.toml  ← 以 include_str! 編進 exe
@@ -450,10 +451,11 @@ rustic-helper new --job d-drive --template gdrive-media
 
 ```powershell
 # cache 重建的話第一次跑要從 Drive 重抓整份索引（10 TB 規模可能數小時）
-Move-Item C:\rustic\cache C:\rustic\jobs\d-drive\cache
+$job = "$env:LOCALAPPDATA\rustic-helper\data\jobs\d-drive"
+Move-Item C:\rustic\cache "$job\cache"
 
-Move-Item C:\rustic\secrets\repo-password.txt C:\rustic\jobs\d-drive\secrets\
-Move-Item C:\rustic\secrets\repo-config.json  C:\rustic\jobs\d-drive\secrets\
+Move-Item C:\rustic\secrets\repo-password.txt "$job\secrets\"
+Move-Item C:\rustic\secrets\repo-config.json  "$job\secrets\"
 ```
 
 ### 階段 4 — 逐項比對新舊 toml
@@ -502,9 +504,8 @@ rustic-helper backup --job d-drive
 powershell -File <舊工作區>\scripts\06-register-task.ps1 -Remove
 
 Remove-Item "$env:APPDATA\rustic\config\gdrive.toml"
-Remove-Item C:\rustic\scripts  -Recurse       # 舊的腳本副本
-Remove-Item C:\rustic\excludes -Recurse       # 舊的 d-drive.iglobs
-Remove-Item C:\rustic\logs, C:\rustic\state -Recurse   # 確認 jobs\d-drive\ 下已有新的再刪
+# 新工具不使用 C:\rustic。先確認階段 3 的 cache 與 secrets 已經搬走
+Remove-Item C:\rustic -Recurse
 ```
 
 ```
@@ -554,6 +555,9 @@ rustic-helper export   --job d-drive --to <離線位置>
 | 排程以 SYSTEM 執行 | 原方案的必要之惡（VSS 需要管理員權限）。不用 VSS 就不需要，而它的代價是「能改工具就等於取得 SYSTEM」，得連帶鎖整個 `bin\` 的 ACL |
 | 排程存明文密碼（`TASK_LOGON_PASSWORD`） | 見 §3.7，有免密碼選項就不該存密碼 |
 | 全部收攏到 `C:\rustic`（含 rclone.conf） | `rustic -P d-drive` 短指令失效；rclone.conf 要在 `C:\rustic` 放第二份，而它是**手改**的檔案，真的會漂移 |
+| `<root>` 用 `C:\rustic` | 第一版實作。`C:\` 底下的新目錄預設 Users 群組讀得到，得另外用 icacls 鎖 `jobs\`，忘了跑就是密碼公開；而 profile 與排程本來就綁定使用者，全機共用的位置沒有換到任何東西 |
+| `<root>` 放在 exe 旁邊（便攜式） | profile 與排程工作都寫絕對路徑，搬動資料夾就壞；排程工作與 rclone token 本來就不在資料夾裡，帶不走。密碼檔安全與否取決於 exe 放哪；exe 放在要備份的碟上時，`cache\`、`logs\` 會被備份進 repo。換機器用 `export`／`import` |
+| `<root>` 用 `%APPDATA%`（Roaming） | `cache\` 可達數 GB，漫遊設定檔會在每次登入登出時同步它 |
 | `%APPDATA%` 那份 + 複製一份到 `%PROGRAMDATA%` | 絕對路徑已經解決讀取問題，不需要第二份；且 `%PROGRAMDATA%` 預設 ACL 允許一般使用者建檔，那份 toml 的 `password-file` / `repository` 可被竄改指向他處 |
 | `%APPDATA%` 那份改成指向 job 目錄的 hardlink | 兼得自足與短指令，但引入 hardlink 概念且跨 volume 要退化成複製，複雜度不值得 |
 | 帳號級共享設定（`accounts/<account>.toml` 放 bwlimit） | 目的地不一定是 Drive；通常只有首次種子容易撞配額，增量超標機率低 |

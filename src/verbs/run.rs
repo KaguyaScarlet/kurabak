@@ -29,7 +29,6 @@ pub fn init(layout: &Layout, name: &str) -> Result<()> {
     rustic.warn_if_too_old()?;
 
     ensure_password_file(&paths.password_file())?;
-    lock_jobs_dir(layout);
 
     let args = init_args(&job.init);
     println!("執行：rustic -P {} init {}", rustic.profile_path().display(), args.join(" "));
@@ -91,24 +90,6 @@ fn ensure_password_file(path: &Path) -> Result<()> {
     write_text(path, &format!("{password}\n"))?;
     println!("· 已產生新的 repo 密碼：{}", path.display());
     Ok(())
-}
-
-/// 密碼檔一落地就鎖住 jobs 目錄（DESIGN.md §10）。
-///
-/// 鎖在 `jobs` 這一層，靠 `(OI)(CI)` 繼承到每個 job 的 `secrets\`。失敗只警告不中止：
-/// repo 已經建好了，為了 ACL 讓 init 整個失敗只會留下更難收拾的半成品。
-fn lock_jobs_dir(layout: &Layout) {
-    if !cfg!(windows) {
-        return;
-    }
-    match crate::acl::lock(&layout.jobs_dir(), &crate::schedule::current_user()) {
-        Ok(()) => println!("· 已鎖定 {}，其他使用者讀不到密碼檔", layout.jobs_dir().display()),
-        Err(e) => eprintln!(
-            "⚠ 鎖定 {} 失敗：{e:#}\n  機器上的其他使用者現在讀得到 repo 密碼。\n  \
-             排除問題後執行 `rustic-helper lock-acl`。",
-            layout.jobs_dir().display()
-        ),
-    }
 }
 
 /// 32 bytes 的十六進位字串。
@@ -278,14 +259,15 @@ pub fn verify(layout: &Layout, name: &str, count: usize) -> Result<()> {
 
 /// 移除一個 job（DESIGN.md §8）。
 pub fn remove(layout: &Layout, name: &str, assume_yes: bool) -> Result<()> {
-    let job = load_job(layout, name)?;
+    super::require_job_dir(layout, name)?;
     let paths = layout.job(name);
     let profile = layout.rustic_profile(name);
+    let tasks = crate::job::task_names(name);
 
     println!("將移除：");
     println!("  · {}（含密碼檔與快取）", paths.dir().display());
     println!("  · {}", profile.display());
-    println!("  · 排程工作 {} 與 {}", job.backup_task_name(), job.maintain_task_name());
+    println!("  · 排程工作 {} 與 {}", tasks[0], tasks[1]);
     println!("\n遠端的 repository 不會被動到 —— 要刪掉資料請自己動手。");
     println!("⚠ 密碼檔一起消失，之後就再也打不開那個 repo 了。");
 
@@ -294,7 +276,7 @@ pub fn remove(layout: &Layout, name: &str, assume_yes: bool) -> Result<()> {
         return Ok(());
     }
 
-    for task in [job.backup_task_name(), job.maintain_task_name()] {
+    for task in tasks {
         if crate::schedule::exists(&task) {
             crate::schedule::unregister(&task)?;
             println!("· 已移除排程工作 {task}");

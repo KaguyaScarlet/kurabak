@@ -8,7 +8,9 @@
 
 use anyhow::Result;
 
-use crate::job::{Job, TimeOfDay, parse_weekday};
+use jiff::civil::Date;
+
+use crate::job::{Every, Job, Schedule};
 
 /// 工作以什麼身分登入（DESIGN.md §3.7）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,36 +41,30 @@ impl LogonType {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Trigger {
-    Daily { at: TimeOfDay },
-    Weekly { day: u8, at: TimeOfDay },
-}
-
 #[derive(Debug, Clone)]
 pub struct TaskSpec {
     pub name: String,
     pub description: String,
     pub command: String,
     pub arguments: String,
-    pub trigger: Trigger,
+    pub trigger: Schedule,
+    /// 「每 N 天」從這一天起算；其他頻率只用來表示「不早於這一天」。
+    pub start: Date,
     pub logon: LogonType,
     /// `DOMAIN\user` 形式。空字串表示交給工作排程填目前使用者。
     pub user: String,
 }
 
 /// 這個 job 要註冊的兩個排程工作。
-pub fn specs_for(job: &Job, exe: &str, logon: LogonType, user: &str) -> Result<Vec<TaskSpec>> {
-    let day = parse_weekday(&job.maintain_at.day)?;
-    Ok(vec![
+pub fn specs_for(job: &Job, exe: &str, logon: LogonType, user: &str, start: Date) -> Vec<TaskSpec> {
+    vec![
         TaskSpec {
             name: job.backup_task_name(),
             description: format!("rustic-helper：{} 的增量備份", job.name),
             command: exe.to_string(),
             arguments: format!("backup --job {}", job.name),
-            trigger: Trigger::Daily {
-                at: job.backup_time(),
-            },
+            trigger: job.backup.clone(),
+            start,
             logon,
             user: user.to_string(),
         },
@@ -77,38 +73,40 @@ pub fn specs_for(job: &Job, exe: &str, logon: LogonType, user: &str) -> Result<V
             description: format!("rustic-helper：{} 的 forget + prune + check", job.name),
             command: exe.to_string(),
             arguments: format!("maintain --job {}", job.name),
-            trigger: Trigger::Weekly {
-                day,
-                at: job.maintain_time(),
-            },
+            trigger: job.maintain.clone(),
+            start,
             logon,
             user: user.to_string(),
         },
-    ])
+    ]
 }
+
+const ALL_MONTHS: &str = "          <January />\n          <February />\n          <March />\n          <April />\n          <May />\n          <June />\n          <July />\n          <August />\n          <September />\n          <October />\n          <November />\n          <December />\n";
 
 /// 產生工作排程的 XML 定義。
 pub fn task_xml(spec: &TaskSpec) -> String {
-    let (start_time, schedule) = match spec.trigger {
-        Trigger::Daily { at } => (
-            at,
-            "      <ScheduleByDay>\n        <DaysInterval>1</DaysInterval>\n      </ScheduleByDay>"
-                .to_string(),
+    let schedule = match &spec.trigger.every {
+        Every::Days(n) => format!(
+            "      <ScheduleByDay>\n        <DaysInterval>{n}</DaysInterval>\n      </ScheduleByDay>"
         ),
-        Trigger::Weekly { day, at } => (
-            at,
+        Every::Weekdays(days) => {
+            // 工作排程的 DaysOfWeek 元素名稱與 WEEKDAYS 的內容相同，而
+            // parse_weekday 回傳的就是 WEEKDAYS 的索引 —— 不得在這裡放第二份
+            // 星期表，兩份的順序一旦分歧，備份會被排到錯的那一天而且不會報錯。
+            let days: String = days
+                .iter()
+                .map(|&d| format!("          <{} />\n", crate::job::WEEKDAYS[d as usize]))
+                .collect();
             format!(
-                "      <ScheduleByWeek>\n        <DaysOfWeek>\n          <{d} />\n        </DaysOfWeek>\n        <WeeksInterval>1</WeeksInterval>\n      </ScheduleByWeek>",
-                // 工作排程的 DaysOfWeek 元素名稱與 WEEKDAYS 的內容相同，而
-                // parse_weekday 回傳的就是 WEEKDAYS 的索引 —— 不得在這裡放第二份
-                // 星期表，兩份的順序一旦分歧，備份會被排到錯的那一天而且不會報錯。
-                d = crate::job::WEEKDAYS[day as usize]
-            ),
+                "      <ScheduleByWeek>\n        <DaysOfWeek>\n{days}        </DaysOfWeek>\n        <WeeksInterval>1</WeeksInterval>\n      </ScheduleByWeek>"
+            )
+        }
+        Every::MonthDay(d) => format!(
+            "      <ScheduleByMonth>\n        <DaysOfMonth>\n          <Day>{d}</Day>\n        </DaysOfMonth>\n        <Months>\n{ALL_MONTHS}        </Months>\n      </ScheduleByMonth>"
         ),
     };
 
-    // StartBoundary 的日期只決定「不早於這一天」，之後由 ScheduleBy* 決定週期。
-    let start_boundary = format!("2020-01-01T{start_time}:00");
+    let start_boundary = format!("{}T{}:00", spec.start, spec.trigger.at);
 
     let principal = if spec.user.is_empty() {
         format!(
@@ -299,46 +297,61 @@ pub use imp::{exists, register, unregister};
 mod tests {
     use super::*;
 
-    fn spec(trigger: Trigger) -> TaskSpec {
-        TaskSpec {
+    fn xml(schedule: &str) -> String {
+        task_xml(&TaskSpec {
             name: "rustic-d-drive-backup".to_string(),
             description: "測試 & 驗證".to_string(),
             command: r"C:\rustic\bin\rustic-helper.exe".to_string(),
             arguments: "backup --job d-drive".to_string(),
-            trigger,
+            trigger: Schedule::parse(schedule).unwrap(),
+            start: jiff::civil::date(2026, 9, 24),
             logon: LogonType::InteractiveToken,
             user: r"HOST\frank".to_string(),
-        }
+        })
     }
 
     #[test]
     fn daily_trigger_xml_carries_the_time() {
-        let xml = task_xml(&spec(Trigger::Daily {
-            at: TimeOfDay::parse("02:00").unwrap(),
-        }));
-        assert!(xml.contains("<StartBoundary>2020-01-01T02:00:00</StartBoundary>"), "{xml}");
-        assert!(xml.contains("<ScheduleByDay>"));
+        let xml = xml("daily 02:00");
+        assert!(xml.contains("<StartBoundary>2026-09-24T02:00:00</StartBoundary>"), "{xml}");
+        assert!(xml.contains("<DaysInterval>1</DaysInterval>"));
         assert!(!xml.contains("<ScheduleByWeek>"));
+    }
+
+    #[test]
+    fn every_n_days_sets_the_day_interval() {
+        let xml = xml("every 3 days 02:00");
+        assert!(xml.contains("<DaysInterval>3</DaysInterval>"), "{xml}");
     }
 
     /// 星期名稱寫錯，工作排程會拒絕整份 XML。
     #[test]
-    fn weekly_trigger_xml_uses_the_right_day_element() {
-        let xml = task_xml(&spec(Trigger::Weekly {
-            day: parse_weekday("Sunday").unwrap(),
-            at: TimeOfDay::parse("04:00").unwrap(),
-        }));
+    fn weekly_trigger_xml_lists_every_chosen_day() {
+        let xml = xml("weekly sun,wed 04:00");
         assert!(xml.contains("<Sunday />"), "{xml}");
+        assert!(xml.contains("<Wednesday />"), "{xml}");
+        assert!(!xml.contains("<Monday />"));
         assert!(xml.contains("<WeeksInterval>1</WeeksInterval>"));
         assert!(xml.contains("T04:00:00"));
+    }
+
+    /// 少了 Months，ScheduleByMonth 不會在任何一個月觸發。
+    #[test]
+    fn monthly_trigger_covers_all_twelve_months() {
+        let xml = xml("monthly 15 04:00");
+        assert!(xml.contains("<Day>15</Day>"), "{xml}");
+        for m in [
+            "January", "February", "March", "April", "May", "June", "July", "August",
+            "September", "October", "November", "December",
+        ] {
+            assert!(xml.contains(&format!("<{m} />")), "缺少 {m}：{xml}");
+        }
     }
 
     /// 描述或參數含 `&` 會讓 XML 變成非良構文件，RegisterTask 直接失敗。
     #[test]
     fn xml_special_characters_are_escaped() {
-        let xml = task_xml(&spec(Trigger::Daily {
-            at: TimeOfDay::parse("02:00").unwrap(),
-        }));
+        let xml = xml("daily 02:00");
         assert!(xml.contains("測試 &amp; 驗證"), "{xml}");
         assert!(!xml.contains("測試 & 驗證"));
     }
@@ -346,9 +359,7 @@ mod tests {
     /// 不支援 VSS 就不需要管理員權限（DESIGN.md 決策 11、18）。
     #[test]
     fn tasks_never_request_elevation_and_never_store_a_password() {
-        let xml = task_xml(&spec(Trigger::Daily {
-            at: TimeOfDay::parse("02:00").unwrap(),
-        }));
+        let xml = xml("daily 02:00");
         assert!(xml.contains("<RunLevel>LeastPrivilege</RunLevel>"));
         assert!(!xml.contains("HighestAvailable"));
         assert!(!xml.to_lowercase().contains("password"));
@@ -358,9 +369,7 @@ mod tests {
     /// 而種子備份跑上十幾個小時是常態。
     #[test]
     fn backup_task_has_no_execution_time_limit() {
-        let xml = task_xml(&spec(Trigger::Daily {
-            at: TimeOfDay::parse("02:00").unwrap(),
-        }));
+        let xml = xml("daily 02:00");
         assert!(xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
     }
 
@@ -368,20 +377,23 @@ mod tests {
     fn two_tasks_per_job_with_derived_names() {
         let job = crate::job::Job::parse(
             r#"
-backup-at = "02:00"
-
-[maintain-at]
-day = "Sunday"
-time = "04:00"
+backup = "every 2 days 02:00"
+maintain = "weekly sun 04:00"
 "#,
             "d-drive",
         )
         .unwrap();
-        let specs = specs_for(&job, "rustic-helper.exe", LogonType::InteractiveToken, "").unwrap();
+        let specs = specs_for(
+            &job,
+            "rustic-helper.exe",
+            LogonType::InteractiveToken,
+            "",
+            jiff::civil::date(2026, 9, 24),
+        );
         assert_eq!(specs.len(), 2);
         assert_eq!(specs[0].name, "rustic-d-drive-backup");
         assert_eq!(specs[1].name, "rustic-d-drive-maintain");
-        assert!(matches!(specs[0].trigger, Trigger::Daily { .. }));
-        assert!(matches!(specs[1].trigger, Trigger::Weekly { day: 0, .. }));
+        assert_eq!(specs[0].trigger.every, Every::Days(2));
+        assert_eq!(specs[1].trigger.every, Every::Weekdays(vec![0]));
     }
 }

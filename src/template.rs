@@ -73,7 +73,8 @@ pub struct Vars {
     pub sources: Vec<String>,
     pub remote: String,
     pub repo_path: String,
-    pub backup_at: String,
+    pub backup: String,
+    pub maintain: String,
     pub layout: Layout,
 }
 
@@ -99,7 +100,8 @@ impl Vars {
             ("{{rclone_config}}", rclone_config),
             ("{{remote}}", self.remote.clone()),
             ("{{repo_path}}", self.repo_path.clone()),
-            ("{{backup_at}}", self.backup_at.clone()),
+            ("{{backup}}", self.backup.clone()),
+            ("{{maintain}}", self.maintain.clone()),
             ("{{sources}}", sources),
         ];
         let mut out = text.to_string();
@@ -169,7 +171,8 @@ mod tests {
             sources: vec![r"D:\".to_string(), r"E:\it's".to_string()],
             remote: "gdrive".to_string(),
             repo_path: if local { r"E:\rustic\d-drive" } else { "rustic/d-drive" }.to_string(),
-            backup_at: "02:00".to_string(),
+            backup: "daily 02:00".to_string(),
+            maintain: "weekly sun 04:00".to_string(),
             layout: Layout::new(r"C:\rustic", r"C:\Users\u\AppData\Roaming\rustic\config"),
         }
     }

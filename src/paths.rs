@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
 
-/// 覆寫工作根目錄（預設 `C:\rustic`）。非 Windows 平台開發與測試靠它。
+/// 覆寫工作根目錄（預設見 [`default_root`]）。
 pub const ROOT_ENV: &str = "RUSTIC_HELPER_ROOT";
 
 /// 覆寫 rustic 設定檔目錄（預設與 rustic 自己的第一順位搜尋目錄相同）。
@@ -46,10 +46,6 @@ impl Layout {
 
     pub fn root(&self) -> &Path {
         &self.root
-    }
-
-    pub fn bin_dir(&self) -> PathBuf {
-        self.root.join("bin")
     }
 
     /// 排除清單庫。各 job 的 rustic profile 以絕對路徑引用這裡的檔案，改一份即影響
@@ -188,15 +184,15 @@ pub fn rclone_config_path() -> Option<PathBuf> {
     directories::BaseDirs::new().map(|d| d.config_dir().join("rclone").join("rclone.conf"))
 }
 
+/// Windows 上是 `%LOCALAPPDATA%\rustic-helper\data`。
+///
+/// 不得改為 `data_dir()`（Roaming）：`cache\` 可達數 GB，漫遊設定檔會在每次登入登出時同步它。
+/// 密碼檔的保護也靠這個位置 —— 使用者設定檔目錄預設只有本人、SYSTEM 與 Administrators
+/// 讀得到（DESIGN.md §10）。
 fn default_root() -> Result<PathBuf> {
-    if cfg!(windows) {
-        Ok(PathBuf::from(r"C:\rustic"))
-    } else {
-        // 非 Windows 不是交付平台，但開發與測試要跑得起來。
-        let dirs = directories::ProjectDirs::from("", "", "rustic-helper")
-            .ok_or_else(|| anyhow!("無法決定資料目錄，請設定 {ROOT_ENV}"))?;
-        Ok(dirs.data_dir().to_path_buf())
-    }
+    let dirs = directories::ProjectDirs::from("", "", "rustic-helper")
+        .ok_or_else(|| anyhow!("無法決定資料目錄，請設定 {ROOT_ENV}"))?;
+    Ok(dirs.data_local_dir().to_path_buf())
 }
 
 /// 與 rustic 的第一順位搜尋目錄一致：rustic 呼叫 `ProjectDirs::from("", "", "rustic")`

@@ -2,7 +2,6 @@
 //!
 //! 每個決策的完整理由記在 `DESIGN.md`，程式碼註解會指出對應的章節編號。
 
-pub mod acl;
 pub mod job;
 pub mod paths;
 pub mod profile;

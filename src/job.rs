@@ -18,19 +18,12 @@ pub struct Job {
     #[serde(skip)]
     pub name: String,
 
-    pub backup_at: String,
+    pub backup: Schedule,
+    pub maintain: Schedule,
 
     // ⚠ 以下都是 TOML table。新增頂層欄位要加在這一行之上。
-    pub maintain_at: MaintainAt,
     #[serde(default)]
     pub init: InitParams,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct MaintainAt {
-    pub day: String,
-    pub time: String,
 }
 
 /// init 時才能決定、之後不可改的參數。省略的項目交給 rustic 用自己的預設。
@@ -99,13 +92,103 @@ pub const WEEKDAYS: [&str; 7] = [
     "Saturday",
 ];
 
-/// 回傳 0 = Sunday .. 6 = Saturday。
+/// 回傳 0 = Sunday .. 6 = Saturday。全名或前三個字母都接受。
 pub fn parse_weekday(s: &str) -> Result<u8> {
     WEEKDAYS
         .iter()
-        .position(|d| d.eq_ignore_ascii_case(s))
+        .position(|d| d.eq_ignore_ascii_case(s) || d[..3].eq_ignore_ascii_case(s))
         .map(|i| i as u8)
-        .ok_or_else(|| anyhow!("{s:?} 不是星期名稱，可用：{}", WEEKDAYS.join("、")))
+        .ok_or_else(|| anyhow!("{s:?} 不是星期名稱，可用：sun、mon、tue、wed、thu、fri、sat"))
+}
+
+/// 排程的頻率與時刻。`helper.toml` 裡寫成一行字串，格式見 [`Schedule::parse`]。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Schedule {
+    pub every: Every,
+    pub at: TimeOfDay,
+}
+
+/// 三種都是工作排程 `CalendarTrigger` 原生的形式（ScheduleByDay／ByWeek／ByMonth）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Every {
+    /// 每 n 天，1 即每天。上限 365 是工作排程 `DaysInterval` 的上限。
+    Days(u16),
+    /// 星期幾，0 = Sunday，已排序去重。
+    Weekdays(Vec<u8>),
+    /// 每月幾號。只到 28：29–31 號在小月份會被工作排程直接跳過。
+    MonthDay(u8),
+}
+
+impl Every {
+    pub fn check(&self) -> Result<()> {
+        match self {
+            Self::Days(n) if !(1..=365).contains(n) => bail!("每 {n} 天超出範圍（1–365）"),
+            Self::Weekdays(d) if d.is_empty() => bail!("每週至少要選一天"),
+            Self::MonthDay(d) if !(1..=28).contains(d) => bail!("每月 {d} 號超出範圍（1–28）"),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Schedule {
+    /// `daily 02:00`、`every 3 days 02:00`、`weekly mon,thu 02:00`、`monthly 1 02:00`。
+    pub fn parse(s: &str) -> Result<Self> {
+        let lower = s.to_ascii_lowercase();
+        let words: Vec<&str> = lower.split_whitespace().collect();
+        let usage = || {
+            anyhow!(
+                "看不懂排程 {s:?}。可用：'daily 02:00'、'every 3 days 02:00'、\
+                 'weekly mon,thu 02:00'、'monthly 1 02:00'"
+            )
+        };
+        let (at, head) = words.split_last().ok_or_else(usage)?;
+        let at = TimeOfDay::parse(at)?;
+        let every = match head {
+            ["daily"] => Every::Days(1),
+            ["every", n, "days"] => Every::Days(n.parse().map_err(|_| usage())?),
+            ["weekly", days] => {
+                let mut d = days
+                    .split(',')
+                    .map(parse_weekday)
+                    .collect::<Result<Vec<_>>>()?;
+                d.sort_unstable();
+                d.dedup();
+                Every::Weekdays(d)
+            }
+            ["monthly", d] => Every::MonthDay(d.parse().map_err(|_| usage())?),
+            _ => return Err(usage()),
+        };
+        every.check()?;
+        Ok(Self { every, at })
+    }
+}
+
+impl TryFrom<String> for Schedule {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, String> {
+        Self::parse(&s).map_err(|e| format!("{e:#}"))
+    }
+}
+
+/// 輸出的格式就是 [`Schedule::parse`] 的輸入格式。
+impl fmt::Display for Schedule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.every {
+            Every::Days(1) => write!(f, "daily")?,
+            Every::Days(n) => write!(f, "every {n} days")?,
+            Every::Weekdays(days) => {
+                let names: Vec<String> = days
+                    .iter()
+                    .map(|&d| WEEKDAYS[d as usize][..3].to_ascii_lowercase())
+                    .collect();
+                write!(f, "weekly {}", names.join(","))?
+            }
+            Every::MonthDay(d) => write!(f, "monthly {d}")?,
+        }
+        write!(f, " {}", self.at)
+    }
 }
 
 impl Job {
@@ -118,6 +201,14 @@ impl Job {
 
     pub fn parse(text: &str, name: &str) -> Result<Self> {
         validate_name(name)?;
+        if let Ok(table) = text.parse::<toml::Table>() {
+            if table.contains_key("backup-at") || table.contains_key("maintain-at") {
+                bail!(
+                    "backup-at 與 [maintain-at] 已改為 backup = '…' 與 maintain = '…'，\
+                     例如 backup = 'daily 02:00'、maintain = 'weekly sun 04:00'"
+                );
+            }
+        }
         let mut job: Self = toml::from_str(text).map_err(|e| enrich_toml_error(text, &e))?;
         job.name = name.to_string();
         job.validate()?;
@@ -125,9 +216,6 @@ impl Job {
     }
 
     fn validate(&self) -> Result<()> {
-        TimeOfDay::parse(&self.backup_at).context("backup-at 不合法")?;
-        TimeOfDay::parse(&self.maintain_at.time).context("maintain-at.time 不合法")?;
-        parse_weekday(&self.maintain_at.day).context("maintain-at.day 不合法")?;
         if let Some(c) = self.init.compression {
             // rustic 允許 1..=22 與 -1..=-7，0 表示不壓縮。
             if !(-7..=22).contains(&c) {
@@ -140,20 +228,18 @@ impl Job {
     // ── 識別字推導（DESIGN.md §5）──
 
     pub fn backup_task_name(&self) -> String {
-        format!("rustic-{}-backup", self.name)
+        task_names(&self.name)[0].clone()
     }
 
     pub fn maintain_task_name(&self) -> String {
-        format!("rustic-{}-maintain", self.name)
+        task_names(&self.name)[1].clone()
     }
+}
 
-    pub fn backup_time(&self) -> TimeOfDay {
-        TimeOfDay::parse(&self.backup_at).expect("validate 已檢查過")
-    }
-
-    pub fn maintain_time(&self) -> TimeOfDay {
-        TimeOfDay::parse(&self.maintain_at.time).expect("validate 已檢查過")
-    }
+/// `[備份, 維護]` 排程工作名，只由 job 名稱決定。`remove`／`unschedule` 直接用它，
+/// 所以 helper.toml 壞掉或是舊格式時，這兩個指令仍然清得掉 job。
+pub fn task_names(name: &str) -> [String; 2] {
+    [format!("rustic-{name}-backup"), format!("rustic-{name}-maintain")]
 }
 
 /// job 名稱同時是目錄名、檔名、快照 label 與排程工作名，字元集必須各處都安全。
@@ -178,7 +264,7 @@ pub fn validate_name(name: &str) -> Result<()> {
 
 /// 把 serde 的 unknown field 錯誤補上「它目前屬於哪個 table」（DESIGN.md §13 防護 9）。
 ///
-/// 手改時把新的頂層 key 加在 `[maintain-at]` 之後，該 key 會被解成 `maintain-at` 的欄位。
+/// 手改時把新的頂層 key 加在 `[init]` 之後，該 key 會被解成 `init` 的欄位。
 /// serde 只會說 unknown field，看不出是位置問題。
 fn enrich_toml_error(src: &str, err: &toml::de::Error) -> anyhow::Error {
     let Some(span) = err.span() else {
@@ -210,11 +296,8 @@ mod tests {
     use super::*;
 
     const MINIMAL: &str = r#"
-backup-at = "02:00"
-
-[maintain-at]
-day = "Sunday"
-time = "04:00"
+backup = "daily 02:00"
+maintain = "weekly sun 04:00"
 
 [init]
 chunk-size = "2MiB"
@@ -238,7 +321,7 @@ chunk-size = "2MiB"
     /// 手改時最容易犯的錯：新的頂層 key 加在 table 標頭之後。
     #[test]
     fn unknown_field_after_a_table_header_says_which_table() {
-        let text = MINIMAL.replace("[init]\n", "[init]\nbackup-at = \"03:00\"\n");
+        let text = MINIMAL.replace("[init]\n", "[init]\nlog-level = \"info\"\n");
         let err = Job::parse(&text, "d-drive").unwrap_err().to_string();
         assert!(err.contains("[init]"), "錯誤訊息沒指出這個 key 落在哪個 table：{err}");
     }
@@ -284,5 +367,60 @@ chunk-size = "2MiB"
         assert_eq!(parse_weekday("sunday").unwrap(), 0);
         assert_eq!(parse_weekday("Saturday").unwrap(), 6);
         assert!(parse_weekday("週日").is_err());
+        assert_eq!(parse_weekday("THU").unwrap(), 4);
+    }
+
+    /// wizard 用 Display 寫出 helper.toml，再由 parse 讀回來；兩邊格式一旦分歧，
+    /// `new` 產生的檔案自己就讀不回來。
+    #[test]
+    fn schedule_display_round_trips_through_parse() {
+        for s in [
+            "daily 02:00",
+            "every 3 days 02:00",
+            "weekly mon,thu 23:30",
+            "monthly 28 04:00",
+        ] {
+            assert_eq!(Schedule::parse(s).unwrap().to_string(), s);
+        }
+    }
+
+    #[test]
+    fn schedule_parse_normalizes_case_and_weekday_order() {
+        let s = Schedule::parse("Weekly Thu,monday,thu 02:00").unwrap();
+        assert_eq!(s.every, Every::Weekdays(vec![1, 4]));
+        assert_eq!(s.to_string(), "weekly mon,thu 02:00");
+    }
+
+    #[test]
+    fn schedule_rejects_out_of_range_and_garbage() {
+        for bad in [
+            "every 0 days 02:00",
+            "every 366 days 02:00",
+            "monthly 29 02:00",
+            "monthly 0 02:00",
+            "weekly 02:00",
+            "weekly mon,funday 02:00",
+            "daily 2:00",
+            "hourly 02:00",
+            "",
+        ] {
+            assert!(Schedule::parse(bad).is_err(), "{bad:?} 應該被拒絕");
+        }
+    }
+
+    /// 少了這道檢查，舊格式的 helper.toml 只會得到 unknown field，看不出要怎麼改。
+    #[test]
+    fn old_schedule_keys_get_a_migration_hint() {
+        let old = "backup-at = '02:00'\n[maintain-at]\nday = 'Sunday'\ntime = '04:00'\n";
+        let err = Job::parse(old, "d-drive").unwrap_err().to_string();
+        assert!(err.contains("backup = 'daily 02:00'"), "{err}");
+    }
+
+    /// 排程字串寫錯時，錯誤要指出是哪個值、該怎麼寫，而不是 serde 的泛用訊息。
+    #[test]
+    fn bad_schedule_in_file_explains_the_format() {
+        let text = MINIMAL.replace("daily 02:00", "every day 02:00");
+        let err = format!("{:#}", Job::parse(&text, "d-drive").unwrap_err());
+        assert!(err.contains("every 3 days"), "{err}");
     }
 }

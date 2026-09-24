@@ -19,7 +19,8 @@ fn render(t: &Template) -> String {
             r"E:\rustic\d-drive"
         }
         .to_string(),
-        backup_at: "02:00".to_string(),
+        backup: "daily 02:00".to_string(),
+        maintain: "weekly sun 04:00".to_string(),
         layout: Layout::new(r"C:\rustic", r"C:\Users\u\AppData\Roaming\rustic\config"),
     };
     vars.render(t.rustic)

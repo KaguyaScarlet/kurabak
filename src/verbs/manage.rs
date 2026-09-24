@@ -1,12 +1,12 @@
-//! `list`、`schedule` / `unschedule`、`lock-acl`。
+//! `list`、`schedule` / `unschedule`。
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 
 use crate::paths::Layout;
 use crate::rustic::Status;
 use crate::schedule::{self, LogonType};
 
-use super::{load_job, load_profile};
+use super::{load_job, load_profile, require_job_dir};
 
 /// 列出所有 job 及其最近狀態。
 pub fn list(layout: &Layout) -> Result<()> {
@@ -22,6 +22,8 @@ pub fn list(layout: &Layout) -> Result<()> {
     for name in names {
         let paths = layout.job(&name);
         println!("{name}");
+        println!("  job 目錄  {}", paths.dir().display());
+        println!("  profile   {}", layout.rustic_profile(&name).display());
         match load_profile(layout, &name) {
             Ok(p) => {
                 println!("  來源      {}", p.sources().join("、"));
@@ -32,8 +34,8 @@ pub fn list(layout: &Layout) -> Result<()> {
         match load_job(layout, &name) {
             Ok(job) => {
                 println!(
-                    "  排程      每日 {} 備份，每 {} {} 維護",
-                    job.backup_at, job.maintain_at.day, job.maintain_at.time
+                    "  排程      備份 {}，維護 {}",
+                    job.backup, job.maintain
                 );
                 let scheduled = schedule::exists(&job.backup_task_name());
                 println!(
@@ -62,9 +64,9 @@ pub fn list(layout: &Layout) -> Result<()> {
 pub fn schedule_job(layout: &Layout, name: &str, logon: LogonType) -> Result<()> {
     let job = load_job(layout, name)?;
 
-    let exe = current_exe_for_task(layout)?;
+    let exe = current_exe_for_task()?;
     let user = schedule::current_user();
-    let specs = schedule::specs_for(&job, &exe, logon, &user)?;
+    let specs = schedule::specs_for(&job, &exe, logon, &user, jiff::Zoned::now().date());
 
     if logon == LogonType::S4U {
         println!(
@@ -85,9 +87,9 @@ pub fn schedule_job(layout: &Layout, name: &str, logon: LogonType) -> Result<()>
 }
 
 pub fn unschedule_job(layout: &Layout, name: &str) -> Result<()> {
-    let job = load_job(layout, name)?;
+    require_job_dir(layout, name)?;
     let mut removed = 0;
-    for task in [job.backup_task_name(), job.maintain_task_name()] {
+    for task in crate::job::task_names(name) {
         if schedule::exists(&task) {
             schedule::unregister(&task)?;
             println!("✔ 已移除 {task}");
@@ -100,42 +102,9 @@ pub fn unschedule_job(layout: &Layout, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// 排程要呼叫的執行檔路徑。
-///
-/// 用目前這個執行檔的絕對路徑，而不是寫死 `C:\rustic\bin\`：從別處跑 `schedule`
-/// 會註冊成從別處啟動，這比註冊一個不存在的路徑好 —— 後者要到排程時間才會發現。
-fn current_exe_for_task(layout: &Layout) -> Result<String> {
-    let exe = std::env::current_exe()?;
-    let installed = layout.bin_dir().join(exe_file_name());
-    if exe != installed && installed.is_file() {
-        println!(
-            "· 排程將指向 {}（而不是目前執行的 {}）",
-            installed.display(),
-            exe.display()
-        );
-        return Ok(installed.display().to_string());
-    }
-    Ok(exe.display().to_string())
-}
-
-fn exe_file_name() -> &'static str {
-    if cfg!(windows) {
-        "rustic-helper.exe"
-    } else {
-        "rustic-helper"
-    }
-}
-
-/// 鎖定 jobs 目錄的 ACL（DESIGN.md §10）。
-pub fn lock_acl(layout: &Layout) -> Result<()> {
-    let dir = layout.jobs_dir();
-    if !dir.exists() {
-        bail!("{} 不存在", dir.display());
-    }
-    crate::acl::lock(&dir, &schedule::current_user())?;
-    println!(
-        "✔ 已鎖定 {}\n  只有 Administrators、SYSTEM 與目前使用者讀得到，並繼承到每個 job 的 secrets\\。",
-        dir.display()
-    );
-    Ok(())
+/// 排程要呼叫的執行檔路徑：就是目前這個執行檔。
+fn current_exe_for_task() -> Result<String> {
+    let exe = std::env::current_exe()?.display().to_string();
+    println!("· 排程將呼叫 {exe}。之後搬動這個執行檔，要重跑 schedule。");
+    Ok(exe)
 }

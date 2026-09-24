@@ -145,27 +145,6 @@ pub fn doctor(layout: &Layout, only: Option<&str>) -> Result<()> {
         println!();
     }
 
-    // jobs 目錄的 ACL 是不支援 VSS 之後唯一還要做的安全措施（DESIGN.md §10）。
-    if cfg!(windows) {
-        match crate::acl::describe(&layout.jobs_dir()) {
-            Ok(acl) => {
-                println!("── {} 的 ACL ──", layout.jobs_dir().display());
-                for line in acl.lines() {
-                    println!("  {line}");
-                }
-                if acl.contains(crate::acl::SID_USERS) || acl.to_uppercase().contains("\\USERS") {
-                    problems += 1;
-                    println!(
-                        "  ✘ Users 群組讀得到這個目錄，裡面有 repo 密碼。\n    \
-                         執行 `rustic-helper lock-acl`。"
-                    );
-                }
-                println!();
-            }
-            Err(e) => println!("· 無法檢視 ACL：{e:#}\n"),
-        }
-    }
-
     if problems > 0 {
         bail!("發現 {problems} 個問題");
     }
