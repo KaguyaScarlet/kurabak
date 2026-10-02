@@ -1,40 +1,157 @@
 # rustic-helper
 
-這是一個圍繞 rustic 自己的 profile 運作的備份工作管理工具。每個 job 由兩個手改的檔案組成：
+Windows 上的 [rustic](https://rustic.cli.rs/) 備份工作管理工具。rustic 負責備份本身，這個工具補上它沒有的部分：
 
-- **rustic profile**（`%APPDATA%\rustic\config\<job>.toml`）：來源、排除清單、保留策略、後端參數。它就是 rustic 原生的設定檔，改完直接生效，`rustic -P <job> snapshots` 也可以直接用。
-- **`helper.toml`**（`%LOCALAPPDATA%\rustic-helper\data\jobs\<job>\helper.toml`）：放 rustic 不管的東西，也就是排程與 init 參數。同目錄下還有 repo 密碼、cache 與 log。
+- 建立 job 的互動 wizard，附帶調校過的模板（Google Drive、本機磁碟、其他 rclone remote）
+- 首次全量上傳的重試迴圈（撞到 Drive 750 GB/日配額會自動等到隔天再繼續）
+- 註冊 Windows 工作排程（增量備份 + 定期維護）
+- 還原演練：取回幾個檔案逐檔比對 SHA256
+- 把 repo 密碼與設定加密匯出，離線保存
+- `doctor`：抓出「rustic 不會報錯、但備份悄悄失效」的設定錯誤
 
-`rustic-helper list` 會印出每個 job 的這兩個路徑。
+設計決策與理由記在 [DESIGN.md](DESIGN.md)。
 
-這個工具補上 rustic 沒有的部分：wizard、首次上傳的重試迴圈、Windows 工作排程、還原演練、加密匯出密碼與設定，以及抓出「rustic 不會報錯、但備份悄悄失效」的手改錯誤。設計決策與理由記在 [DESIGN.md](DESIGN.md)。
+---
 
-## 新增一個 job
+## 開始使用
+
+### 1. 準備
+
+| 需要 | 說明 |
+|---|---|
+| `rustic-helper.exe` | 到 [Releases](../../releases) 下載，放到固定位置（例如 `C:\Tools\`）。也可以[自己編譯](#建置) |
+| [rustic](https://github.com/rustic-rs/rustic/releases) 0.11.4 以上 | 放進 `PATH`，或用環境變數 `RUSTIC_HELPER_RUSTIC_EXE` 指定位置 |
+| [rclone](https://rclone.org/downloads/) | 備份到 Google Drive 或其他雲端時需要，放進 `PATH`。備份到本機磁碟／NAS 不需要 |
+
+備份到雲端的話，先用 rclone 建好 remote（Google Drive 會開瀏覽器做 OAuth 授權）：
 
 ```
-rustic-helper new --job d-drive      # 互動 wizard：選模板，問來源、目的地、備份時間（不動遠端）
-                                     # → 看過兩個檔案的註解，要改就直接改
-rustic-helper doctor --job d-drive   # 檢查
-rustic-helper init   --job d-drive   # 建立 repository（helper.toml 的 [init] 只在這一步生效）
-rustic-helper seed   --job d-drive   # 首次全量上傳，帶重試迴圈
-rustic-helper schedule --job d-drive # 註冊備份與維護排程
-rustic-helper export --job d-drive --to <離線位置>
+rclone config          # 建立 remote，例如取名 gdrive
+rclone lsd gdrive:     # 列得出目錄就代表授權成功
 ```
 
-內建模板有 `gdrive-media`、`gdrive-general`、`local`、`default` 四份。要做出第二個相似的 job，也可以直接複製一份既有的 profile 來改。
+> 排程註冊的是**執行 `schedule` 當下**那個 exe 的路徑，之後搬動 exe 要重跑 `schedule`。
+
+### 2. 建立 job
+
+```
+rustic-helper new --job d-drive
+```
+
+wizard 會依序問：
+
+1. **模板**
+
+   | 模板 | 適用 |
+   |---|---|
+   | `gdrive-media` | Google Drive，照片／影片／壓縮檔這類已壓縮的資料 |
+   | `gdrive-general` | Google Drive，文件／原始碼／資料庫傾印這類可壓縮的資料 |
+   | `local` | 本機磁碟、外接硬碟、NAS 共用資料夾 |
+   | `default` | 其他 rclone remote，參數全用 rustic 預設 |
+
+2. **來源**：要備份的路徑，例如 `D:\`
+3. **目的地**：rclone remote 名稱與 repo 路徑（`local` 則是 `E:\rustic\d-drive` 這種絕對路徑）
+4. **排程**：增量備份與維護的頻率和時間
+
+這一步只會產生兩個檔案，不會動到遠端：
+
+| 檔案 | 內容 |
+|---|---|
+| `%APPDATA%\rustic\config\d-drive.toml` | **rustic profile**：來源、排除清單、保留策略、後端參數。rustic 原生的設定檔，`rustic -P d-drive snapshots` 直接可用 |
+| `%LOCALAPPDATA%\rustic-helper\data\jobs\d-drive\helper.toml` | 排程時間與 init 參數，也就是 rustic 不管的部分。同一個目錄下還有 repo 密碼、cache 與 log |
+
+**兩個檔案都帶註解，下一步之前請先看過一遍。** 特別是 `helper.toml` 的 `[init]`（chunk、pack 大小、壓縮等級），這些參數只能在 init 時決定，之後改不了。
+
+### 3. 檢查
+
+```
+rustic-helper doctor --job d-drive
+```
+
+會檢查 label、密碼檔、repository 路徑、排除清單、來源路徑、rclone remote，並讓 rustic 驗證一次 profile。每次手改設定後都建議跑一次。
+
+### 4. 建立 repository
+
+```
+rustic-helper init --job d-drive
+```
+
+產生隨機的 repo 密碼（存在 job 目錄的 `secrets\`），並在目的地建立 repository。
+
+### 5. 首次全量上傳
+
+```
+rustic-helper seed --job d-drive
+```
+
+資料量大時會跑很久（Google Drive 每天約 750 GB 上傳上限）。遇到暫時性錯誤會自動重試；撞到每日配額時會等 6 小時再試。中斷後重跑，已上傳的資料不會重傳。
+
+### 6. 註冊排程
+
+```
+rustic-helper schedule --job d-drive
+```
+
+註冊兩個 Windows 工作排程：增量備份（`backup`）與維護（`maintain`：forget + prune + check）。預設以登入使用者身分執行，**使用者未登入時不會備份**（見[尚未實測的部分](#尚未實測的部分)）。
+
+### 7. 離線保存密碼
+
+```
+rustic-helper export --job d-drive --to <離線位置，例如 USB 隨身碟>
+```
+
+**這一步不能省。** repo 密碼遺失，資料就永遠無法還原。`export` 會把密碼、profile、`helper.toml`、排除清單與 rclone.conf 打包，用你設定的密碼加密成一個 `.tar.age` 檔案。換機器時用 `rustic-helper import --from <檔案>` 還原。
+
+### 8. 確認還原得回來
+
+```
+rustic-helper verify --job d-drive
+```
+
+從來源路徑挑幾個 8 MB 以下的檔案，從最新快照取回，與磁碟上的原檔逐一比對 SHA256。備份後才改過的檔案會比對不符，屬正常現象。
+
+---
 
 ## 日常使用
 
 | 指令 | 用途 |
 |---|---|
+| `list` | 列出所有 job、最近一次執行狀態，以及兩個設定檔的路徑 |
 | `backup --job X [--dry-run]` | 增量備份（排程呼叫的就是這個） |
 | `maintain --job X` | forget + prune + check |
-| `verify --job X [--files 5]` | 還原演練：取回幾個檔案，逐檔比對 SHA256 |
-| `list` | 列出所有 job 和最近狀態 |
-| `doctor` | 檢查所有 job，見下方 |
-| `rustic -P X ...` | 其餘操作直接用 rustic |
+| `verify --job X [--files 5]` | 還原演練 |
+| `doctor [--job X]` | 檢查設定，省略 `--job` 則檢查全部 |
+| `unschedule --job X` | 移除排程 |
+| `remove --job X` | 移除 job 的設定檔與排程，不動遠端資料 |
+| `rustic -P X ...` | 其餘操作（`snapshots`、`restore`、`ls`…）直接用 rustic |
 
-`rustic-helper --help` 有完整的動詞清單。
+只有一個 job 時可以省略 `--job`。`rustic-helper --help` 有完整的指令說明。
+
+要做第二個相似的 job，可以再跑一次 `new`，也可以複製一份既有的 profile 來改。
+
+### 查看 log
+
+| 位置 | 內容 |
+|---|---|
+| 終端機 | rustic 的 info 以上訊息，包括 rclone 的輸出（前綴 `rclone output:`） |
+| `jobs\<job>\logs\rustic.log` | rustic 自己的 log，等級由 profile 的 `log-level-logfile` 決定 |
+| `jobs\<job>\state\<動詞>-<時間>.log` | 每次執行時 rustic 的完整輸出，排程跑的備份就看這裡 |
+
+調整等級改 rustic profile：
+
+```toml
+[global]
+log-level = "info"            # 終端機
+log-level-logfile = "info"    # log 檔
+
+[global.env]
+RCLONE_LOG_LEVEL = 'INFO'     # rclone 的等級；查問題時改 'DEBUG'，log 量很大
+```
+
+rclone 的輸出會轉發到 rustic 的 log 裡，所以 rustic 的等級要是 `info` 以上才看得到。
+**不要設定 `RCLONE_LOG_FILE`**：rustic 靠 rclone 的 stderr 取得連線網址，設了會讓 rustic 卡住（`doctor` 會擋）。
+
+---
 
 ## 手改 profile 時會被擋下的錯誤
 
@@ -45,8 +162,11 @@ rustic-helper export --job d-drive --to <離線位置>
 - 來源路徑不存在：rustic 只記一行 warning，快照照樣建立，但少了整顆碟。`backup`、`seed` 會拒絕執行。
 - 本機 repo 路徑用了正斜線，或是相對路徑。`init` 會拒絕執行。
 - `password-file` 指到 job 目錄以外。`init`、`export` 會拒絕執行。
+- `[global.env]` 設了 `RCLONE_LOG_FILE`：rustic 會無限期卡住。
 
 欄位名打錯由 rustic 自己擋（它的設定是 `deny_unknown_fields`），`doctor` 會跑 `rustic show-config` 來抓。
+
+---
 
 ## 建置
 
@@ -58,8 +178,7 @@ cargo build --release
 ```
 
 交付形式是單一執行檔：模板與排除清單庫都以 `include_str!` 編進 exe，把
-`target/release/rustic-helper.exe` 複製到任意固定位置（例如 `C:\Tools\`）就是全部的安裝步驟。
-`schedule` 註冊的是執行當下那個 exe 的路徑，之後搬動 exe 要重跑 `schedule`。
+`target/release/rustic-helper.exe` 複製到任意固定位置就是全部的安裝步驟。
 
 ## 測試
 
