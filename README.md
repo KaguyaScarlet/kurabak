@@ -50,6 +50,9 @@ rustic-helper export --job d-drive --to <離線位置>
 
 ## 建置
 
+不想自己編譯的話，可以到 GitHub Releases 下載 `rustic-helper.exe`（推 `v*` tag 時由 CI 產生），
+或到 Actions 頁面下載任一次 main 建置的 artifact。
+
 ```
 cargo build --release
 ```
