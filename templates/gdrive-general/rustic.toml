@@ -8,56 +8,88 @@
 # 撞到 Drive 的 750 GB/日上傳配額時，rclone 會直接停止而不是無止境重試，
 # 詳見下方 RCLONE_DRIVE_STOP_ON_UPLOAD_LIMIT。
 
+# -------------------------------------------------------------------
+# 全域選項
+# -------------------------------------------------------------------
 [global]
 log-file = '{{job_dir}}/logs/rustic.log'
+# 終端機與 log 檔的等級。rclone 的輸出以 info 等級轉發（`rclone output: ...`），
+# 低於 info 就看不到 rclone 的任何訊息。
 log-level = "info"
 log-level-logfile = "info"
 
+# -------------------------------------------------------------------
+# 傳給 rclone 的環境變數
+# -------------------------------------------------------------------
 # 由 rustic 設進自己的行程環境，rclone 子行程完整繼承（DESIGN.md §3.3）。
+# 命名規則：--drive-use-trash → RCLONE_DRIVE_USE_TRASH
+#
+# rustic 啟動的是 `rclone serve restic`，不是 sync／copy。以下旋鈕在 serve 模式下無效，
+# 不必加：RCLONE_RETRIES（只有 sync 類指令會整輪重試）、RCLONE_TRANSFERS（並行數由
+# rustic 同時送出的請求數決定）。
 [global.env]
 # rclone 設定檔的絕對路徑。RCLONE_CONFIG 是取代預設搜尋，不是追加。
 RCLONE_CONFIG = '{{rclone_config}}'
-# 單次上傳的分塊大小。每個並行 transfer 各自持有一塊在記憶體裡，
-# 所以常駐記憶體約為此值 × RCLONE_TRANSFERS。
+
+# ── 日誌 ────────────────────────────────────────────────────────
+# serve restic 預設每 1 分鐘印一次傳輸統計，以 INFO 等級輸出；
+# rclone 預設等級是 NOTICE，不設 LOG_LEVEL 就看不到。
+# 查問題時可改成 'DEBUG'：會記下每一個 HTTP 請求，log 很快就變大，查完改回來。
+RCLONE_LOG_LEVEL = 'INFO'
+# 傳輸統計濃縮成一行。
+RCLONE_STATS_ONE_LINE = 'true'
+# 不得設定 RCLONE_LOG_FILE：rustic 靠 rclone 的 stderr 取得 REST 網址，設了會卡住
+# （`rustic-helper doctor` 會檢查）。
+
+# ── 配額與頻寬 ──────────────────────────────────────────────────
+# 頻寬上限，上傳與下載都受限。30 MiB/s 跑滿一天約 2.5 TB，遠超過 750 GB/日配額，
+# 撞到配額時靠下面的 STOP_ON_UPLOAD_LIMIT 處理。
+# 也可用時段語法：'01:00,30M 09:00,4M 23:00,30M'
+RCLONE_BWLIMIT = '30M'
+# 撞到 750 GB/日配額時，該次上傳直接失敗、不再重試（serve 本身不會停）。
+# rustic 隨之失敗，seed 從錯誤訊息認出配額錯誤，改為等到隔天（src/rustic.rs 的 QUOTA）。
+RCLONE_DRIVE_STOP_ON_UPLOAD_LIMIT = 'true'
+
+# ── API 節流 ────────────────────────────────────────────────────
+# Google 對每個 client_id 的預設配額是每秒 10 次請求（rclone drive 文件）。
+# 每個 HTTP 請求都計數，包括每個上傳 chunk。drive 自己的 pacer
+# （RCLONE_DRIVE_PACER_*）預設上限比這寬鬆，實際速率由這裡決定。
+RCLONE_TPSLIMIT = '10'
+# 閒置後允許累積的突發請求數。
+RCLONE_TPSLIMIT_BURST = '32'
+
+# ── 上傳方式 ────────────────────────────────────────────────────
+# 大於等於此值的檔案走分塊上傳；小於此值的走單一請求，而那條路徑 rclone 不做
+# 低階重試，失敗直接回給 rustic。所以取 rclone 預設的 8M，讓多數 pack 都能重試。
+RCLONE_DRIVE_UPLOAD_CUTOFF = '8M'
+# 分塊大小，必須是 2 的冪。每個進行中的分塊上傳在記憶體裡緩衝一塊，
+# 同時進行幾個由 rustic 決定。越大，每個 pack 的請求數越少。
 RCLONE_DRIVE_CHUNK_SIZE = '64M'
-# 小於此值的檔案走單次上傳，不走分塊協定。與 CHUNK_SIZE 取同值。
-RCLONE_DRIVE_UPLOAD_CUTOFF = '64M'
-# Drive API 的每秒請求上限是每個專案 10 次／秒。pacer 撞到 429 會自行退避加倍，
-# 這個值只是退避的下界。
-RCLONE_DRIVE_PACER_MIN_SLEEP = '10ms'
-# 允許先發這麼多次請求才開始套用 MIN_SLEEP。備份開頭的列目錄階段靠它加速。
-RCLONE_DRIVE_PACER_BURST = '200'
+
+# ── 重試 ────────────────────────────────────────────────────────
+# 單一請求的重試次數，由 drive 的 pacer 執行。Drive 的 5xx 與 429 大多在這一層被吸收。
+RCLONE_LOW_LEVEL_RETRIES = '20'
+
+# ── Drive 專屬行為 ──────────────────────────────────────────────
 # 必要，不是偏好：預設刪除是移進垃圾桶，而垃圾桶仍佔用配額。
 # prune 刪掉的 pack 若進垃圾桶，Drive 上的用量不會下降。
 RCLONE_DRIVE_USE_TRASH = 'false'
 # Drive 對某些檔案內容會標記為可能有害並拒絕下載，加密後的 pack 也可能被誤判。
-# 沒有這一項，還原時會在該 pack 卡住。
+# 沒有這一項，還原時會在該 pack 失敗。
 RCLONE_DRIVE_ACKNOWLEDGE_ABUSE = 'true'
-# 撞到 750 GB/日配額時直接停止，而不是持續重試到隔天配額重置。
-# seed 的重試迴圈靠這個行為判斷「該等到明天」而不是「這次失敗了再試一次」。
-RCLONE_DRIVE_STOP_ON_UPLOAD_LIMIT = 'true'
-# Google 文件／試算表沒有可下載的原始位元組，rclone 只能匯出成別的格式。
-# 匯出結果每次匯出都不同，會讓每次備份都判定為變更。
-RCLONE_DRIVE_SKIP_GDOCS = 'true'
-# 並行上傳數。與 RCLONE_DRIVE_CHUNK_SIZE 相乘決定 rclone 的常駐記憶體。
-RCLONE_TRANSFERS = '4'
-# 並行列目錄／比對數。這些請求不佔頻寬，但算進 API 每秒請求上限。
-RCLONE_CHECKERS = '8'
-# 整體重試次數。低階重試（RCLONE_LOW_LEVEL_RETRIES）耗盡後才算一次。
-RCLONE_RETRIES = '5'
-# 單一 HTTP 請求的重試次數。Drive 的 5xx 與 429 大多在這一層就被吸收掉。
-RCLONE_LOW_LEVEL_RETRIES = '20'
-# 閒置逾時。大 pack 上傳期間不應觸發，設得比單一 pack 的預期上傳時間寬鬆。
-RCLONE_TIMEOUT = '5m'
-# 上行頻寬上限，需要時取消註解。
-# RCLONE_BWLIMIT = '8M'
 
+# -------------------------------------------------------------------
+# Repository
+# -------------------------------------------------------------------
 [repository]
 repository = 'rclone:{{remote}}:{{repo_path}}'
 # 不得指到 job 目錄以外：init 在這裡產生密碼、export 打包這一份。
 password-file = '{{job_dir}}/secrets/repo-password.txt'
 cache-dir = '{{job_dir}}/cache'
 
+# -------------------------------------------------------------------
+# 備份選項
+# -------------------------------------------------------------------
 [backup]
 # label 與 [forget] 的 filter-labels 都必須是 job 名稱，forget 靠它只動這個 job 的快照。
 # 兩者對不上時 maintain 會拒絕執行。
@@ -70,6 +102,7 @@ iglob-files = [
   # '{{excludes_dir}}/vm-images.iglobs',
 ]
 
+# ── 父快照比對 ──────────────────────────────────────────────────
 # 以下四項決定父快照比對的行為。改動任一項會讓下一次備份找不到可比對的父快照，
 # 而必須重讀全部來源（DESIGN.md §15 階段 4）。
 #
@@ -83,10 +116,16 @@ set-devid = "hardlink"
 # set-ctime = "yes"：把 ctime 存進快照。
 set-ctime = "yes"
 
+# -------------------------------------------------------------------
+# 備份來源
+# -------------------------------------------------------------------
 # 來源不可放在 [backup] 頂層，rustic 會拒絕。反斜線結尾的路徑必須用單引號。
 [[backup.snapshots]]
 sources = [{{sources}}]
 
+# -------------------------------------------------------------------
+# 保留策略（forget）
+# -------------------------------------------------------------------
 [forget]
 filter-labels = ['{{name}}']
 keep-last = 3

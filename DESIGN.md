@@ -46,7 +46,7 @@
 | 10 | rustic 呼叫方式 | **呼叫 `rustic.exe` 子行程**，不直接用 `rustic_core` | 保留 `rustic -P d-drive snapshots` 這條手動逃生口；`rustic_core` 的 API 自述 early stage 會變。見 §17 |
 | 11 | VSS | **不支援** | 使用場景不需要。連帶讓排程不需要管理員權限，整個 SYSTEM／ACL 安全模型消失（§10）。代價見 §11 |
 | 12 | 設定檔落地 | **各留原生位置 + 絕對路徑**，零副本 | 見 §4 |
-| 13 | 後端抽象 | 每種後端一份模板 | Drive 專屬的那 8 個 `RCLONE_DRIVE_*` 換後端就無意義甚至有害 |
+| 13 | 後端抽象 | 每種後端一份模板 | Drive 專屬的 `RCLONE_DRIVE_*` 換後端就無意義甚至有害 |
 | 14 | init 參數 | 由模板給預設，寫在 `helper.toml` 的 `[init]`，init 前可改 | 見 §7 |
 | 15 | 併發控制 | **不上鎖**，改為 wizard 自動錯開排程時間 | 見 §12 |
 | 16 | 手改的保護 | **`doctor` 與執行前檢查**，抓 rustic 不會報錯的手改錯誤 | 見 §9 |
@@ -106,7 +106,7 @@ rclone 的環境變數通則（`--config` → `RCLONE_CONFIG`）成立，且是*
 
 toml 的其他路徑（`log-file`／`cache-dir`）用正斜線沒問題，但 `repository` 是地雷。`new` 與 `doctor` 都會檢查它（`profile::check_repository`）。
 
-rustic 另有原生的 `opendal:gdrive`（不經 rclone），但那套 Drive 調校（8 個 `RCLONE_DRIVE_*`）全是 rclone 的旋鈕，換 opendal 等於整組重做，沒有理由換。
+rustic 另有原生的 `opendal:gdrive`（不經 rclone），但那套 Drive 調校（`RCLONE_DRIVE_*` 與 `RCLONE_TPSLIMIT`）全是 rclone 的旋鈕，換 opendal 等於整組重做，沒有理由換。
 
 ### 3.6 `rustic-rs` 可以當 library 依賴，設定型別是公開的
 
@@ -345,7 +345,7 @@ C:\Tools\rustic-helper.exe backup --job d-drive
 原先考慮全機一把 mutex，理由是三個 job 同時跑會互搶記憶體、日誌交錯、cache I/O 疊加。但在新佈局下這些理由大多不成立：
 
 - 日誌：`log-file` 與 `state\` 都在 `jobs\<job>\` 底下，本來就分開了
-- 記憶體：`RCLONE_DRIVE_CHUNK_SIZE × TRANSFERS ≈ 256 MB` 每 job，實務上不是問題
+- 記憶體：每個進行中的分塊上傳緩衝一塊 `RCLONE_DRIVE_CHUNK_SIZE`（64M），同時幾個由 rustic 的並行請求數決定，實務上不是問題
 - 上行頻寬：確實會互相擠壓，但已歸到「使用者自行管理」
 
 真正會發生的狀況是：連建三個 job、每次都接受預設的 `02:00`，三個排程同時啟動。對策是 **wizard 建立新 job 時讀一遍既有 job 的 `backup` 時刻（不論頻率），撞時間就自動往後推一小時並告知**：
@@ -532,7 +532,7 @@ rustic-helper export   --job d-drive --to <離線位置>
 
 有價值、要搬進 Rust 版的是**知識而非程式碼**：
 
-- `config/gdrive.toml` 裡那 8 個 `RCLONE_DRIVE_*` 的選值與理由 → `templates/gdrive-media/rustic.toml` 的註解
+- `config/gdrive.toml` 裡 rclone 調校的選值與理由 → `templates/gdrive-*/rustic.toml` 的註解（在 `rclone serve restic` 下無效的已刪除，模板 `[global.env]` 開頭有說明）
 - `excludes/d-drive.iglobs` → 拆成 `common` / `dev-artifacts` / `games` / `vm-images`
 - `02-seed-backup.ps1` 的重試迴圈條件（哪些錯誤該重試、間隔多久）→ `verbs/seed.rs`
 - 各腳本裡「為什麼是這個參數」的註解 → 對應位置
