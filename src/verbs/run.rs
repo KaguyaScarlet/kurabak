@@ -204,14 +204,20 @@ pub fn verify(layout: &Layout, name: &str, count: usize) -> Result<()> {
     let profile = load_profile(layout, name)?;
     let rustic = Rustic::new(layout, name);
 
+    println!("從來源路徑挑選檔案…");
     let samples = sample_files(&profile.sources(), count * 3, 8 * 1024 * 1024);
     if samples.is_empty() {
         bail!("在來源路徑下找不到可供比對的小檔案");
     }
+    // 每次 dump 都要重新啟動 rustic 與 rclone、連上遠端，所以逐檔印出結果。
+    println!(
+        "挑到 {} 個候選檔案，逐一從最新快照取回並比對（目標 {count} 個，每個約數秒）：",
+        samples.len()
+    );
 
     let mut checked = 0usize;
     let mut mismatched = Vec::new();
-    let mut unavailable = Vec::new();
+    let mut unavailable = 0usize;
 
     for path in samples {
         if checked >= count {
@@ -220,7 +226,8 @@ pub fn verify(layout: &Layout, name: &str, count: usize) -> Result<()> {
         let snapshot_path = path.display().to_string();
         let run = rustic.capture_bytes("dump", &["dump", &format!("latest:{snapshot_path}")])?;
         if !run.status.success() {
-            unavailable.push(snapshot_path);
+            println!("  · {snapshot_path} 不在最新快照裡（被排除規則擋掉，或建立於快照之後）");
+            unavailable += 1;
             continue;
         }
         let local = std::fs::read(&path)
@@ -235,16 +242,12 @@ pub fn verify(layout: &Layout, name: &str, count: usize) -> Result<()> {
         checked += 1;
     }
 
-    for p in &unavailable {
-        println!("  · {p} 不在最新快照裡（被排除規則擋掉，或建立於快照之後）");
-    }
-
     if checked == 0 {
         bail!(
             "取樣到的 {} 個檔案全都不在最新快照裡，無法驗證。\n\
              可能是還沒跑過 backup，也可能是快照裡的路徑形式與來源路徑不同。\n\
              用 `rustic -P {name} ls latest` 看快照裡實際的路徑長什麼樣。",
-            unavailable.len()
+            unavailable
         );
     }
     if !mismatched.is_empty() {
@@ -341,7 +344,7 @@ fn sample_files(sources: &[String], want: usize, max_size: u64) -> Vec<PathBuf> 
     const MAX_VISITED: usize = 20_000;
     let mut out = Vec::new();
     let mut visited = 0usize;
-    let mut queue: Vec<PathBuf> = sources.iter().map(PathBuf::from).collect();
+    let mut queue: Vec<PathBuf> = sources.iter().map(|s| canonical_source(s)).collect();
 
     while let Some(dir) = queue.pop() {
         if out.len() >= want || visited >= MAX_VISITED {
@@ -366,9 +369,42 @@ fn sample_files(sources: &[String], want: usize, max_size: u64) -> Vec<PathBuf> 
     out
 }
 
+/// 來源路徑換成磁碟上實際的大小寫。
+///
+/// rustic 備份前會把來源路徑 canonicalize（rustic_core 0.13.0 snapshotfile.rs 的
+/// `PathList::sanitize`），快照裡存的是磁碟上的實際名稱；`dump` 找路徑時逐段比對名稱，
+/// 區分大小寫（blob/tree.rs 的 `Tree::node_from_path`）。profile 寫 `D:\abyss`、
+/// 磁碟上是 `D:\Abyss` 時，不先換掉就一個檔案都取不到。
+fn canonical_source(source: &str) -> PathBuf {
+    match std::fs::canonicalize(source) {
+        Ok(p) => strip_verbatim(p),
+        Err(_) => PathBuf::from(source),
+    }
+}
+
+/// `std::fs::canonicalize` 在 Windows 上回傳 `\\?\D:\…`，去掉前綴讓輸出與快照路徑同形。
+fn strip_verbatim(path: PathBuf) -> PathBuf {
+    let s = path.to_string_lossy().into_owned();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 前綴沒去掉時，verify 印出的路徑和 `rustic ls` 對不上；UNC 被誤砍則路徑壞掉。
+    #[test]
+    fn strip_verbatim_only_touches_disk_prefixes() {
+        assert_eq!(strip_verbatim(PathBuf::from(r"\\?\D:\Abyss")), PathBuf::from(r"D:\Abyss"));
+        assert_eq!(
+            strip_verbatim(PathBuf::from(r"\\?\UNC\nas\share")),
+            PathBuf::from(r"\\?\UNC\nas\share")
+        );
+        assert_eq!(strip_verbatim(PathBuf::from("/home/u")), PathBuf::from("/home/u"));
+    }
     /// init 參數一旦傳錯，repo 就得整個重建才改得回來。
     #[test]
     fn init_args_map_every_field_to_its_rustic_flag() {
