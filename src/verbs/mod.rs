@@ -46,6 +46,7 @@ pub fn load_profile(layout: &Layout, name: &str) -> Result<Profile> {
 /// 解析 `--job`。只有一個 job 時可以省略。
 pub fn resolve_name(layout: &Layout, arg: Option<&str>) -> Result<String> {
     if let Some(name) = arg {
+        crate::job::validate_name(name)?;
         return Ok(name.to_string());
     }
     let names = layout.job_names()?;
@@ -65,7 +66,10 @@ pub fn resolve_name(layout: &Layout, arg: Option<&str>) -> Result<String> {
 /// 對所有 job 或指定的單一 job 執行。
 pub fn each(layout: &Layout, only: Option<&str>) -> Result<Vec<String>> {
     match only {
-        Some(name) => Ok(vec![name.to_string()]),
+        Some(name) => {
+            crate::job::validate_name(name)?;
+            Ok(vec![name.to_string()])
+        }
         None => {
             let names = layout.job_names()?;
             if names.is_empty() {

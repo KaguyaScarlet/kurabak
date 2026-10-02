@@ -11,6 +11,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::paths::{JobPaths, Layout, write_text};
+use crate::profile::Profile;
 
 /// 覆寫 rustic 執行檔位置。未設定時走 PATH。
 pub const RUSTIC_EXE_ENV: &str = "RUSTIC_HELPER_RUSTIC_EXE";
@@ -84,7 +85,10 @@ impl Rustic {
     /// `using no config file, none of these exist: ...` 然後帶著預設值繼續跑
     /// （DESIGN.md §3.1）。排程裡打錯一個字的症狀因此是「看起來有跑但行為完全不對」。
     /// 每個動詞在呼叫 rustic 前都必須先過這一關。
-    pub fn ensure_profile_exists(&self) -> Result<()> {
+    ///
+    /// 同時擋掉 `RCLONE_LOG_FILE`（見 [`Profile::check_rclone_log_file`]）：排程工作是
+    /// `ExecutionTimeLimit PT0S` 加 `IgnoreNew`，卡住的那一次會讓之後每一次排程都被略過。
+    pub fn check_profile(&self) -> Result<()> {
         if !self.profile.is_file() {
             bail!(
                 "rustic 設定檔 {} 不存在。\n\
@@ -93,24 +97,24 @@ impl Rustic {
                 self.profile.display()
             );
         }
-        Ok(())
+        Profile::load(&self.profile)?.check_rclone_log_file()
     }
 
     /// 執行一個 rustic 子命令，把 stderr 即時轉發給使用者，同時原文落地到 `state\`。
     pub fn run(&self, verb: &str, args: &[&str]) -> Result<Run> {
-        self.ensure_profile_exists()?;
+        self.check_profile()?;
         self.spawn(verb, args, true)
     }
 
     /// 執行並擷取 stdout，不轉發（供 `--json` 這類查詢用）。
     pub fn capture(&self, verb: &str, args: &[&str]) -> Result<Run> {
-        self.ensure_profile_exists()?;
+        self.check_profile()?;
         self.spawn(verb, args, false)
     }
 
     /// 擷取原始位元組的 stdout（`dump` 出來的是檔案內容，不是文字）。
     pub fn capture_bytes(&self, verb: &str, args: &[&str]) -> Result<RunBytes> {
-        self.ensure_profile_exists()?;
+        self.check_profile()?;
         let out = Command::new(&self.exe)
             .arg("-P")
             .arg(&self.profile)

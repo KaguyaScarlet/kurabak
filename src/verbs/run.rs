@@ -133,6 +133,7 @@ pub fn seed(layout: &Layout, name: &str, max_attempts: u32) -> Result<()> {
         match classify_failure(&run.stderr) {
             // 重試不會有幫助，直接把 rustic 的錯誤原文交出去。
             Retry::Never => return run.require_success("種子備份"),
+            _ if attempt == max_attempts => break,
             // 6 小時：每日配額的重置時點無法從錯誤訊息得知，所以不等「到隔天」，
             // 而是一天分四次試 —— 配額一放出來最多浪費 6 小時，而不是浪費一整天。
             Retry::AfterQuotaReset => {
@@ -252,7 +253,9 @@ pub fn verify(layout: &Layout, name: &str, count: usize) -> Result<()> {
     }
     if !mismatched.is_empty() {
         bail!(
-            "{} 個檔案的內容與快照不一致。這代表 repo 或還原路徑有問題，先別依賴這份備份。",
+            "{} 個檔案的內容與快照不一致。\n\
+             若這些檔案在最新快照之後改過，不一致是正常的：先跑一次 backup 再 verify。\n\
+             沒改過卻不一致，代表 repo 或還原路徑有問題，先別依賴這份備份。",
             mismatched.len()
         );
     }
