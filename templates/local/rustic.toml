@@ -7,7 +7,7 @@
 
 [global]
 log-file = '{{job_dir}}/logs/rustic.log'
-log-level = "warn"
+log-level = "info"
 log-level-logfile = "info"
 
 [repository]

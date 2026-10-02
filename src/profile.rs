@@ -131,6 +131,23 @@ impl Profile {
         Ok(())
     }
 
+    /// `[global.env]` 不得設 `RCLONE_LOG_FILE`。
+    ///
+    /// rustic 啟動 rclone 後在 stderr 上等 `Serving restic REST API on` 那一行才繼續
+    /// （rustic_backend 0.7.0 rclone.rs 的 rest_url 迴圈）。設了 log 檔，rclone 把這行
+    /// 也寫進檔案，rustic 就永遠等下去，不報錯也不結束。
+    pub fn check_rclone_log_file(&self) -> Result<()> {
+        if let Some(f) = self.env("RCLONE_LOG_FILE") {
+            bail!(
+                "{} 的 [global.env] 設了 RCLONE_LOG_FILE = {f:?}，rustic 會卡住。\n\
+                 rustic 靠 rclone 的 stderr 取得 REST 網址；拿掉它，rclone 的輸出\n\
+                 會以 `rclone output:` 開頭出現在 rustic 的 log 裡。",
+                self.path.display()
+            );
+        }
+        Ok(())
+    }
+
     /// 每份排除清單都存在，且每一行都以 `!` 開頭。
     pub fn check_iglobs(&self) -> Result<()> {
         for f in self.iglob_files() {
@@ -291,6 +308,17 @@ keep-last = 3
 
         let extra = PROFILE.replace("['d-drive']\nkeep", "['d-drive', 'e-drive']\nkeep");
         assert!(profile(&extra).check_labels("d-drive").is_err());
+    }
+
+    /// 漏抓時，設了 RCLONE_LOG_FILE 的 job 在排程裡會無限期卡住。
+    #[test]
+    fn rclone_log_file_is_rejected() {
+        profile(PROFILE).check_rclone_log_file().unwrap();
+        let with_log = PROFILE.replace(
+            "[global.env]\n",
+            "[global.env]\nRCLONE_LOG_FILE = 'C:/logs/rclone.log'\n",
+        );
+        assert!(profile(&with_log).check_rclone_log_file().is_err());
     }
 
     #[test]

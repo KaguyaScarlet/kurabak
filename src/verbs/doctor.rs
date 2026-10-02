@@ -77,6 +77,8 @@ pub fn doctor(layout: &Layout, only: Option<&str>) -> Result<()> {
         check("排除清單都存在且合法", profile.check_iglobs());
         check("所有來源路徑都存在", profile.check_sources_exist());
 
+        check("沒有設定 RCLONE_LOG_FILE", profile.check_rclone_log_file());
+
         let rclone_config = profile.env("RCLONE_CONFIG");
         if let Some(c) = rclone_config {
             check(

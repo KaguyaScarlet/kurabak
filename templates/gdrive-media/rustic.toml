@@ -10,7 +10,7 @@
 
 [global]
 log-file = '{{job_dir}}/logs/rustic.log'
-log-level = "warn"
+log-level = "info"
 log-level-logfile = "info"
 
 # 由 rustic 設進自己的行程環境，rclone 子行程完整繼承（DESIGN.md §3.3）。
