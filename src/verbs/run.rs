@@ -211,7 +211,7 @@ pub fn verify(layout: &Layout, name: &str, count: usize) -> Result<()> {
     }
     // 每次 dump 都要重新啟動 rustic 與 rclone、連上遠端，所以逐檔印出結果。
     println!(
-        "挑到 {} 個候選檔案，逐一從最新快照取回並比對（目標 {count} 個，每個約數秒）：",
+        "比對 {count} 個檔案，每個約數秒。候選 {} 個，不在快照裡的會由下一個遞補：",
         samples.len()
     );
 

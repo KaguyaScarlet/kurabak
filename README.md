@@ -129,6 +129,45 @@ rustic-helper verify --job d-drive
 
 要做第二個相似的 job，可以再跑一次 `new`，也可以複製一份既有的 profile 來改。
 
+### 還原
+
+還原直接用 rustic。`-P <job>` 會帶上 repo 位置、密碼與 rclone 設定。
+
+**1. 找出要還原的快照與路徑**
+
+```
+rustic -P d-drive snapshots                      # 所有快照與 ID
+rustic -P d-drive ls latest                      # 最新快照裡的檔案
+rustic -P d-drive ls <快照ID>:D:\Photos          # 只看某個目錄
+rustic -P d-drive find --glob "*報告*.docx"      # 只記得檔名時
+```
+
+快照裡的路徑是磁碟上的實際大小寫（例如 `D:\Abyss`，不是 profile 裡寫的 `D:\abyss`），
+而且比對時區分大小寫。
+
+**2. 還原到另一個位置**
+
+```
+rustic -P d-drive restore --dry-run latest:D:\Photos\2024 E:\restore\2024   # 先看會寫哪些檔案
+rustic -P d-drive restore latest:D:\Photos\2024 E:\restore\2024
+rustic -P d-drive restore <快照ID>:D:\docs\a.xlsx E:\restore\               # 單一檔案
+```
+
+建議先還原到別的位置，確認內容後再自己搬回去。直接還原到原路徑會覆蓋現在的檔案。
+
+`latest` 是 repo 裡最新的快照。每個 job 預設有自己的 repo 路徑，所以不會撈到別的 job；
+若讓多個 job 共用同一個 repo，改用 `snapshots` 查到的快照 ID。
+
+**3. 換新機器或重灌後**
+
+```
+rustic-helper import --from <export 產生的 .tar.age>   # 放回密碼、profile、rclone.conf
+rustic -P d-drive snapshots                             # 確認連得上
+rustic -P d-drive restore latest:D:\ D:\
+```
+
+沒有 `export` 的離線檔，新機器上就沒有 repo 密碼，資料無法還原。其他選項見 `rustic restore --help`。
+
 ### 查看 log
 
 | 位置 | 內容 |
