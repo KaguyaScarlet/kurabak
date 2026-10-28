@@ -249,7 +249,7 @@ compression = 1
 
 | 模板 | 後端 env | init 參數 | 預設排除 | 適用 |
 |---|---|---|---|---|
-| `gdrive-media` | 完整 Drive 那組（750 GB 限速、pacer、`USE_TRASH=false`、`ACKNOWLEDGE_ABUSE`） | 大 pack（128 MiB + growfactor 32）、chunk 2 MiB、zstd 1 | common | 媒體／已壓縮檔為主 |
+| `gdrive-media` | 完整 Drive 那組（750 GB 限速、pacer、`USE_TRASH=true`、`ACKNOWLEDGE_ABUSE`） | 大 pack（128 MiB + growfactor 32）、chunk 2 MiB、zstd 1 | common | 媒體／已壓縮檔為主 |
 | `gdrive-general` | 同上 | 大 pack、chunk 1 MiB、zstd 6 | common + dev-artifacts | 文件／原始碼／資料庫傾印 |
 | `local` | 無 | rustic 預設 pack、chunk 1 MiB、zstd 6 | common | 外接硬碟、NAS |
 | `default` | 無 | 全部 rustic 原生預設 | common | 其他 rclone remote，細節自己調 |

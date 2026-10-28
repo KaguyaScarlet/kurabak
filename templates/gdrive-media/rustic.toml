@@ -71,9 +71,18 @@ RCLONE_DRIVE_CHUNK_SIZE = '64M'
 RCLONE_LOW_LEVEL_RETRIES = '20'
 
 # ── Drive 專屬行為 ──────────────────────────────────────────────
-# 必要，不是偏好：預設刪除是移進垃圾桶，而垃圾桶仍佔用配額。
-# prune 刪掉的 pack 若進垃圾桶，Drive 上的用量不會下降。
-RCLONE_DRIVE_USE_TRASH = 'false'
+# 刪除方式：'true' 移進垃圾桶，'false' 永久刪除。
+# - 'true'：有寫入權限就能刪。被 prune 刪掉的 pack 會在垃圾桶裡留 30 天才被 Drive 清除，
+#   這段期間仍佔用配額，所以 prune 完用量不會立刻下降。
+# - 'false'：用量立即下降，但帳號必須有永久刪除的權限：我的雲端硬碟要是擁有者，
+#   共用雲端硬碟要是「管理員」（「內容管理員」不夠，見 Drive API files.delete 文件）。
+#   權限不足時 Drive 回 404 File not found 而不是 403，rclone 轉給 rustic 時變成 500，
+#   prune 會在 repack 跑完之後、第一個刪除步驟才失敗。
+# 改成 'false' 之前先確認權限：
+#   rclone touch {{remote}}:{{repo_path}}/delete-test
+#   rclone deletefile --drive-use-trash=false {{remote}}:{{repo_path}}/delete-test
+# 回 404 就維持 'true'，並去掉 --drive-use-trash=false 再刪一次清掉測試檔。
+RCLONE_DRIVE_USE_TRASH = 'true'
 # Drive 對某些檔案內容會標記為可能有害並拒絕下載，加密後的 pack 也可能被誤判。
 # 沒有這一項，還原時會在該 pack 失敗。
 RCLONE_DRIVE_ACKNOWLEDGE_ABUSE = 'true'
