@@ -80,6 +80,10 @@ fn confirm_close_when_busy(shell: WeakEntity<Shell>, window: &mut Window, cx: &m
     let busy = move |cx: &App| shell.upgrade().is_some_and(|s| s.read(cx).busy(cx));
     window.on_window_should_close(cx, move |window, cx| {
         if !busy(cx) {
+            // 不算「執行中」的查詢（快照清單、ls）也可能還有 rustic 在跑，Windows 上父行程
+            // 結束時它不會跟著結束。關掉唯一的視窗在 Windows 上就是結束程式（gpui
+            // QuitMode::Default），所以這裡呼叫不可復原的 kill_all 不會影響之後的操作。
+            rustic_helper::process::kill_all();
             return true;
         }
         if asking.replace(true) {

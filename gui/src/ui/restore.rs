@@ -397,6 +397,12 @@ impl RestoreView {
         cx.spawn_in(window, async move |this, cx| {
             let dest = match picked.await {
                 Ok(Ok(Some(dirs))) => dirs.into_iter().next(),
+                Ok(Err(e)) => {
+                    let msg = format!("無法開啟選擇資料夾的視窗：{e:#}");
+                    applog::line(&msg);
+                    let _ = this.update(cx, |this, cx| this.set_status(Status::Idle(msg.into()), cx));
+                    None
+                }
                 _ => None,
             };
             let Some(dest) = dest else {
@@ -505,7 +511,7 @@ impl RestoreView {
             None => text("先在左邊選一個快照".into()),
             Some(Load::Loading) => loading("讀取快照內容…").into_any_element(),
             Some(Load::Failed(f)) => div().p_2().child(f.panel(window, cx)).into_any_element(),
-            Some(Load::Ready(t)) if t.roots.iter().all(|r| r.children.is_empty()) => {
+            Some(Load::Ready(t)) if t.is_empty() => {
                 text("這個快照沒有任何檔案".into())
             }
             Some(Load::Ready(_)) if self.shown_empty && !self.filtering => {

@@ -27,6 +27,13 @@ pub struct SnapshotTree {
     pub roots: Vec<Node>,
 }
 
+impl SnapshotTree {
+    /// 沒有任何來源出現在快照裡。來源是單一檔案時根節點本身就是內容（`is_dir` 為 false）。
+    pub fn is_empty(&self) -> bool {
+        self.roots.iter().all(|r| r.is_dir && r.children.is_empty())
+    }
+}
+
 pub struct Node {
     pub name: String,
     pub tree_path: String,
@@ -52,6 +59,11 @@ pub fn build_tree(sources: &[String], ls_json: &[u8]) -> anyhow::Result<Snapshot
             .max_by_key(|(_, r)| r.len());
         if let Some((i, _)) = best {
             builders[i].insert(p);
+        }
+        for (b, r) in builders.iter_mut().zip(&roots) {
+            if r == p {
+                b.root_listed = true;
+            }
         }
     }
     Ok(SnapshotTree {
@@ -147,13 +159,19 @@ struct Slot {
 struct Builder {
     slots: Vec<Slot>,
     index: HashMap<String, usize>,
+    /// ls 輸出裡有根節點本身的路徑
+    root_listed: bool,
 }
 
 impl Builder {
     fn new(name: String, tree_path: String) -> Self {
         let mut index = HashMap::new();
         index.insert(tree_path.clone(), 0);
-        Builder { slots: vec![Slot { name, tree_path, children: Vec::new() }], index }
+        Builder {
+            slots: vec![Slot { name, tree_path, children: Vec::new() }],
+            index,
+            root_listed: false,
+        }
     }
 
     /// 呼叫端保證 `path` 位於根之下；缺少的祖先會一併補上。
@@ -178,7 +196,8 @@ impl Builder {
             Node { name: s.name, tree_path: s.tree_path, is_dir: !children.is_empty(), children }
         }
         let mut root = take(&mut slots, 0);
-        root.is_dir = true;
+        // 有列出、底下卻沒有東西的根節點是單一檔案來源（空資料夾同樣會被當成檔案，見 Node::is_dir）
+        root.is_dir = !root.children.is_empty() || !self.root_listed;
         root
     }
 }
@@ -212,6 +231,18 @@ mod tests {
         assert_eq!(t.roots[0].name, r"D:\");
         assert_eq!(t.roots[0].children[0].name, "Abyss");
         assert_eq!(t.roots[1].children[0].tree_path, "E/shared/b.txt");
+    }
+
+    /// 失敗代表來源是單一檔案的快照被顯示成「這個快照沒有任何檔案」，
+    /// 或 ls 裡根本沒有來源路徑時沒有被當成空快照。
+    #[test]
+    fn file_source_is_not_an_empty_snapshot() {
+        let ls = br#"["private","private/tmp","private/tmp/a.txt"]"#;
+        let t = build_tree(&["/private/tmp/a.txt".into()], ls).unwrap();
+        assert!(!t.roots[0].is_dir);
+        assert!(!t.is_empty());
+        let t = build_tree(&["/private/tmp/a.txt".into()], br#"["private"]"#).unwrap();
+        assert!(t.is_empty());
     }
 
     /// 失敗代表來源的祖先目錄（`private`、`private/tmp`）變成根節點的子項，
