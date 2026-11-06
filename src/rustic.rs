@@ -307,34 +307,114 @@ pub enum Retry {
 /// 或多試一次，所以這裡寧可保守：認不出來的一律當成可短暫重試。
 pub fn classify_failure(stderr: &str) -> Retry {
     let lower = stderr.to_lowercase();
-
-    const FATAL: &[&str] = &[
-        "wrong password",
-        "no repository config file found",
-        "didn't find section in config file",
-        "couldn't find section in config file",
-        "password is required",
-        "is not a directory",
-        "access_denied",
-        "invalid_grant",
-    ];
-    if FATAL.iter().any(|m| lower.contains(m)) {
+    if contains_any(&lower, FATAL)
+        || contains_any(&lower, REMOTE_MISSING)
+        || contains_any(&lower, AUTH)
+    {
         return Retry::Never;
     }
-
-    const QUOTA: &[&str] = &[
-        "quotaexceeded",
-        "userratelimitexceeded",
-        "storagequotaexceeded",
-        "upload limit",
-        "daily limit",
-        "403: the user's drive storage quota has been exceeded",
-    ];
-    if QUOTA.iter().any(|m| lower.contains(m)) {
+    if contains_any(&lower, QUOTA) {
         return Retry::AfterQuotaReset;
     }
-
     Retry::Soon
+}
+
+/// 以下四組字串全部是小寫，比對前 stderr 要先轉小寫。
+const FATAL: &[&str] = &[
+    "wrong password",
+    "no repository config file found",
+    "password is required",
+    "is not a directory",
+];
+/// rclone 找不到設定檔裡的 remote。
+const REMOTE_MISSING: &[&str] = &[
+    "didn't find section in config file",
+    "couldn't find section in config file",
+];
+/// Google Drive 授權失效。
+const AUTH: &[&str] = &["access_denied", "invalid_grant"];
+const QUOTA: &[&str] = &[
+    "quotaexceeded",
+    "userratelimitexceeded",
+    "storagequotaexceeded",
+    "upload limit",
+    "daily limit",
+    "403: the user's drive storage quota has been exceeded",
+];
+
+fn contains_any(lower: &str, markers: &[&str]) -> bool {
+    markers.iter().any(|m| lower.contains(m))
+}
+
+/// 把 stderr 翻成一句白話；認不出來時回傳 `None`，由呼叫端顯示 [`first_error_line`]。
+pub fn explain_failure(stderr: &str) -> Option<&'static str> {
+    let lower = stderr.to_lowercase();
+    if lower.contains("rclone version")
+        && (lower.contains("no such file") || lower.contains("cannot find"))
+    {
+        return Some("rclone 沒有安裝，或不在 PATH 裡");
+    }
+    if stderr.contains("啟動 ") && stderr.contains(RUSTIC_EXE_ENV) {
+        return Some("rustic 沒有安裝，或不在 PATH 裡（也可以設定 RUSTIC_HELPER_RUSTIC_EXE）");
+    }
+    if stderr.contains("以下來源路徑不存在") {
+        return Some("備份來源找不到（磁碟沒接上？）");
+    }
+    if lower.contains("wrong password") {
+        return Some("repo 密碼錯誤");
+    }
+    if lower.contains("no repository config file found") {
+        return Some("找不到 repository（路徑錯了，或還沒執行 init）");
+    }
+    if contains_any(&lower, REMOTE_MISSING) {
+        return Some("rclone remote 名稱不存在");
+    }
+    if contains_any(&lower, AUTH) {
+        return Some("Google Drive 授權失效，需要重新執行 rclone config reconnect");
+    }
+    if contains_any(&lower, QUOTA) {
+        return Some("Google Drive 今日上傳配額已用完，明天會自動恢復");
+    }
+    None
+}
+
+/// stderr 裡第一個 `error:` 之後的同一行內容（去掉 ANSI 色碼）；沒有就回傳最後一個非空行。
+pub fn first_error_line(stderr: &str) -> Option<String> {
+    let clean = strip_ansi(stderr);
+    if let Some(i) = clean.find("error:") {
+        let rest = clean[i + "error:".len()..]
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim();
+        if !rest.is_empty() {
+            return Some(rest.to_string());
+        }
+    }
+    clean
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .map(str::to_string)
+}
+
+/// 去掉 `ESC [ ... 字母` 形式的 CSI 序列。
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            for n in chars.by_ref() {
+                if n.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// 本工具自己的執行紀錄，供 `list` 顯示每個 job 的最近狀態。
@@ -499,5 +579,32 @@ mod tests {
         );
         // 進度輸出不該被當成失敗訊息的一部分而誤判。
         assert_eq!(classify_failure(""), Retry::Soon);
+    }
+
+    /// 失敗代表使用者看到的是 rustic 的原文而不是一句話。
+    #[test]
+    fn explain_known_failures() {
+        let rclone = "Experienced an error while running `rclone version` command.\nCaused by:\nNo such file or directory (os error 2)";
+        assert_eq!(
+            explain_failure(rclone),
+            Some("rclone 沒有安裝，或不在 PATH 裡")
+        );
+        assert_eq!(
+            explain_failure("error: wrong password"),
+            Some("repo 密碼錯誤")
+        );
+        assert_eq!(
+            explain_failure("googleapi: Error 403: quotaExceeded"),
+            Some("Google Drive 今日上傳配額已用完，明天會自動恢復")
+        );
+        assert_eq!(
+            explain_failure("oauth2: \"invalid_grant\""),
+            Some("Google Drive 授權失效，需要重新執行 rclone config reconnect")
+        );
+        assert_eq!(explain_failure("something new"), None);
+        assert_eq!(
+            first_error_line("[INFO] x\n\u{1b}[31merror:\u{1b}[0m boom\nmore").as_deref(),
+            Some("boom")
+        );
     }
 }

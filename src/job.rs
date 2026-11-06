@@ -6,6 +6,8 @@ use std::fmt;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
+use jiff::Span;
+use jiff::civil::{Date, DateTime};
 use serde::Deserialize;
 
 /// `helper.toml` 的內容。
@@ -161,6 +163,45 @@ impl Schedule {
         };
         every.check()?;
         Ok(Self { every, at })
+    }
+}
+
+/// 逾期寬限：下一次排程時刻過了這麼多小時還沒有新紀錄，才算逾期。
+pub const OVERDUE_GRACE_HOURS: i64 = 2;
+
+/// 上次紀錄 `last` 之後應該跑的那一次，已經過了寬限還沒有新紀錄。
+pub fn is_overdue(s: &Schedule, last: DateTime, now: DateTime) -> bool {
+    let due = s.next_after(last);
+    match due.checked_add(Span::new().hours(OVERDUE_GRACE_HOURS)) {
+        Ok(deadline) => now > deadline,
+        Err(_) => false,
+    }
+}
+
+impl Schedule {
+    /// 嚴格晚於 `after` 的下一次排程時刻。`Every::Days(n)` 的錨點日不可知，
+    /// 取「`after` 之後第一個 `at`，再加 n-1 天」——不得早於真正的下一次。
+    pub fn next_after(&self, after: DateTime) -> DateTime {
+        let at = |d: Date| d.at(self.at.hour as i8, self.at.minute as i8, 0, 0);
+        let mut day = after.date();
+        for _ in 0..=366 {
+            let cand = at(day);
+            let matches = match &self.every {
+                Every::Days(_) => true,
+                Every::Weekdays(days) => {
+                    days.contains(&(day.weekday().to_sunday_zero_offset() as u8))
+                }
+                Every::MonthDay(d) => day.day() as u8 == *d,
+            };
+            if matches && cand > after {
+                return match &self.every {
+                    Every::Days(n) => at(day.saturating_add(Span::new().days(i64::from(*n) - 1))),
+                    _ => cand,
+                };
+            }
+            day = day.saturating_add(Span::new().days(1));
+        }
+        at(day)
     }
 }
 
@@ -422,5 +463,38 @@ chunk-size = "2MiB"
         let text = MINIMAL.replace("daily 02:00", "every day 02:00");
         let err = format!("{:#}", Job::parse(&text, "d-drive").unwrap_err());
         assert!(err.contains("every 3 days"), "{err}");
+    }
+
+    /// 失敗代表卡片在排程正常時誤報逾期，或真的沒跑時不報。
+    #[test]
+    fn next_after_and_overdue() {
+        use jiff::civil::date;
+        let daily = Schedule::parse("daily 03:00").unwrap();
+        assert_eq!(
+            daily.next_after(date(2026, 11, 6).at(3, 20, 0, 0)),
+            date(2026, 11, 7).at(3, 0, 0, 0)
+        );
+        assert_eq!(
+            daily.next_after(date(2026, 11, 6).at(2, 0, 0, 0)),
+            date(2026, 11, 6).at(3, 0, 0, 0)
+        );
+        let weekly = Schedule::parse("weekly mon,thu 02:00").unwrap(); // 2026-11-06 是星期五
+        assert_eq!(
+            weekly.next_after(date(2026, 11, 6).at(12, 0, 0, 0)),
+            date(2026, 11, 9).at(2, 0, 0, 0)
+        );
+        let monthly = Schedule::parse("monthly 1 04:00").unwrap();
+        assert_eq!(
+            monthly.next_after(date(2026, 11, 6).at(0, 0, 0, 0)),
+            date(2026, 12, 1).at(4, 0, 0, 0)
+        );
+        let every3 = Schedule::parse("every 3 days 02:00").unwrap();
+        assert_eq!(
+            every3.next_after(date(2026, 11, 6).at(2, 10, 0, 0)),
+            date(2026, 11, 9).at(2, 0, 0, 0)
+        );
+        let last = date(2026, 11, 6).at(3, 20, 0, 0);
+        assert!(!is_overdue(&daily, last, date(2026, 11, 7).at(4, 59, 0, 0)));
+        assert!(is_overdue(&daily, last, date(2026, 11, 7).at(5, 1, 0, 0)));
     }
 }
