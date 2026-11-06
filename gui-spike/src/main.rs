@@ -510,9 +510,20 @@ impl Render for RestoreApp {
                     .gap_2()
                     .border_t_1()
                     .border_color(border)
-                    .child(div().flex_1().text_sm().child(self.status.clone()))
+                    .items_start()
+                    .child(
+                        div()
+                            .id("status")
+                            .flex_1()
+                            .min_w_0()
+                            .max_h(px(96.))
+                            .overflow_y_scroll()
+                            .text_sm()
+                            .child(self.status.clone()),
+                    )
                     .child(
                         Button::new("copy-status")
+                            .flex_shrink_0()
                             .label("複製訊息")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(
@@ -522,6 +533,7 @@ impl Render for RestoreApp {
                     )
                     .child(
                         Button::new("restore")
+                            .flex_shrink_0()
                             .primary()
                             .label("還原選取項目…")
                             .on_click(cx.listener(|this, _, _, cx| this.restore_selected(cx))),
