@@ -1,6 +1,7 @@
 //! 真正會動到 repo 的動詞：`init`、`seed`、`backup`、`maintain`、`verify`、`remove`。
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -8,6 +9,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use crate::job::InitParams;
 use crate::paths::{Layout, write_text};
 use crate::profile::check_repository;
+use crate::report::{self, Reporter};
 use crate::rustic::{Retry, Rustic, Status, classify_failure};
 
 use super::{confirm, load_job, load_profile};
@@ -125,7 +127,7 @@ pub fn seed(layout: &Layout, name: &str, max_attempts: u32) -> Result<()> {
         Status::record(&paths, "seed", &run)?;
 
         if run.ok() {
-            report_skipped(&run.stderr);
+            report_skipped(&run.stderr, &*report::terminal());
             println!("\n✔ 種子備份完成。");
             return Ok(());
         }
@@ -190,26 +192,47 @@ fn record_failure(
 
 /// 增量備份（排程用）。
 pub fn backup(layout: &Layout, name: &str, dry_run: bool) -> Result<()> {
+    backup_with(layout, name, dry_run, false, report::terminal())
+}
+
+/// `json_progress` 讓 rustic 把進度改寫成逐行 JSON（`--json-progress`），供 GUI 解析。
+pub fn backup_with(
+    layout: &Layout,
+    name: &str,
+    dry_run: bool,
+    json_progress: bool,
+    r: Arc<dyn Reporter>,
+) -> Result<()> {
     let mut site = FailureSite::new("backup");
-    let result = backup_inner(layout, name, dry_run, &mut site);
+    let result = backup_inner(layout, name, dry_run, json_progress, r, &mut site);
     record_failure(layout, name, &site, result)
 }
 
-fn backup_inner(layout: &Layout, name: &str, dry_run: bool, site: &mut FailureSite) -> Result<()> {
+fn backup_inner(
+    layout: &Layout,
+    name: &str,
+    dry_run: bool,
+    json_progress: bool,
+    r: Arc<dyn Reporter>,
+    site: &mut FailureSite,
+) -> Result<()> {
     let profile = load_profile(layout, name)?;
     profile.check_sources_exist()?;
     profile.check_iglobs()?;
     let paths = layout.job(name);
-    let rustic = Rustic::new(layout, name);
+    let rustic = Rustic::new(layout, name).with_reporter(r.clone());
     let mut args = vec!["backup"];
     if dry_run {
         args.push("--dry-run");
+    }
+    if json_progress {
+        args.push("--json-progress");
     }
     let run = rustic.run("backup", &args)?;
     Status::record(&paths, "backup", &run)?;
     site.recorded = true;
     run.require_success("備份")?;
-    report_skipped(&run.stderr);
+    report_skipped(&run.stderr, &*r);
     Ok(())
 }
 
@@ -247,28 +270,32 @@ fn maintain_inner(layout: &Layout, name: &str, site: &mut FailureSite) -> Result
 /// 取樣是從**來源路徑**挑檔案而不是從快照列表挑：這樣比對的兩邊一邊是磁碟上的真實
 /// 檔案、一邊是 repo 裡的內容，真的驗到了「還原出來的東西跟原檔一樣」。
 pub fn verify(layout: &Layout, name: &str, count: usize) -> Result<()> {
+    verify_with(layout, name, count, report::terminal())
+}
+
+pub fn verify_with(layout: &Layout, name: &str, count: usize, r: Arc<dyn Reporter>) -> Result<()> {
     let site = FailureSite::new("verify");
-    let result = verify_inner(layout, name, count);
+    let result = verify_inner(layout, name, count, &*r);
     if result.is_ok() {
         Status::record_ok(&layout.job(name), "verify")?;
     }
     record_failure(layout, name, &site, result)
 }
 
-fn verify_inner(layout: &Layout, name: &str, count: usize) -> Result<()> {
+fn verify_inner(layout: &Layout, name: &str, count: usize, r: &dyn Reporter) -> Result<()> {
     let profile = load_profile(layout, name)?;
     let rustic = Rustic::new(layout, name);
 
-    println!("從來源路徑挑選檔案…");
+    r.info("從來源路徑挑選檔案…");
     let samples = sample_files(&profile.sources(), count * 3, 8 * 1024 * 1024);
     if samples.is_empty() {
         bail!("在來源路徑下找不到可供比對的小檔案");
     }
     // 每次 dump 都要重新啟動 rustic 與 rclone、連上遠端，所以逐檔印出結果。
-    println!(
+    r.info(&format!(
         "比對 {count} 個檔案，每個約數秒。候選 {} 個，不在快照裡的會由下一個遞補：",
         samples.len()
-    );
+    ));
 
     let mut checked = 0usize;
     let mut mismatched = Vec::new();
@@ -281,7 +308,7 @@ fn verify_inner(layout: &Layout, name: &str, count: usize) -> Result<()> {
         let snapshot_path = path.display().to_string();
         let run = rustic.capture_bytes("dump", &["dump", &format!("latest:{snapshot_path}")])?;
         if !run.status.success() {
-            println!("  · {snapshot_path} 不在最新快照裡（被排除規則擋掉，或建立於快照之後）");
+            r.info(&format!("  · {snapshot_path} 不在最新快照裡（被排除規則擋掉，或建立於快照之後）"));
             unavailable += 1;
             continue;
         }
@@ -289,9 +316,9 @@ fn verify_inner(layout: &Layout, name: &str, count: usize) -> Result<()> {
             .with_context(|| format!("讀取 {} 失敗", path.display()))?;
         let (a, b) = (sha256(&run.stdout), sha256(&local));
         if a == b {
-            println!("  ✔ {snapshot_path}");
+            r.info(&format!("  ✔ {snapshot_path}"));
         } else {
-            println!("  ✘ {snapshot_path}\n      快照 {a}\n      磁碟 {b}");
+            r.info(&format!("  ✘ {snapshot_path}\n      快照 {a}\n      磁碟 {b}"));
             mismatched.push(snapshot_path);
         }
         checked += 1;
@@ -313,7 +340,7 @@ fn verify_inner(layout: &Layout, name: &str, count: usize) -> Result<()> {
             mismatched.len()
         );
     }
-    println!("\n✔ 比對了 {checked} 個檔案，內容全部一致。");
+    r.info(&format!("\n✔ 比對了 {checked} 個檔案，內容全部一致。"));
     Ok(())
 }
 
@@ -357,7 +384,7 @@ pub fn remove(layout: &Layout, name: &str, assume_yes: bool) -> Result<()> {
 ///
 /// 不支援 VSS 的唯一行為改變就是「被獨占鎖定的檔案讀不到」。這個數字異常增長，
 /// 代表有東西常駐鎖檔。
-fn report_skipped(stderr: &str) {
+fn report_skipped(stderr: &str, r: &dyn Reporter) {
     let skipped: Vec<&str> = stderr
         .lines()
         .filter(|l| {
@@ -373,14 +400,14 @@ fn report_skipped(stderr: &str) {
     if skipped.is_empty() {
         return;
     }
-    println!("\n· 有 {} 個檔案沒有進到快照：", skipped.len());
+    r.info(&format!("\n· 有 {} 個檔案沒有進到快照：", skipped.len()));
     for line in skipped.iter().take(10) {
-        println!("    {}", line.trim());
+        r.info(&format!("    {}", line.trim()));
     }
     if skipped.len() > 10 {
-        println!("    …另有 {} 筆，完整內容在 state\\ 裡", skipped.len() - 10);
+        r.info(&format!("    …另有 {} 筆，完整內容在 state\\ 裡", skipped.len() - 10));
     }
-    println!("  （不支援 VSS，被獨占鎖定的檔案讀不到。這個數字異常增長代表有東西常駐鎖檔。）");
+    r.info("  （不支援 VSS，被獨占鎖定的檔案讀不到。這個數字異常增長代表有東西常駐鎖檔。）");
 }
 
 fn sha256(bytes: &[u8]) -> String {

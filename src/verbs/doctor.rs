@@ -108,7 +108,7 @@ pub fn doctor(layout: &Layout, only: Option<&str>) -> Result<()> {
         }
 
         // rustic 設定檔是 deny_unknown_fields：手改打錯的欄位名只有 rustic 自己抓得到。
-        match std::process::Command::new(crate::rustic::exe_path())
+        match crate::process::command(crate::rustic::exe_path())
             .arg("-P")
             .arg(&profile.path)
             .arg("show-config")

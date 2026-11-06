@@ -85,7 +85,7 @@ pub fn each(layout: &Layout, only: Option<&str>) -> Result<Vec<String>> {
 /// `rclone_config` 指定要讀哪一份 rclone.conf；`None` 讓 rclone 自己搜。`doctor` 一定
 /// 要傳 profile 裡的那個值，否則驗到的是另一個檔案（DESIGN.md §3.3）。
 pub fn rclone_remotes(rclone_config: Option<&str>) -> Result<Vec<String>> {
-    let mut cmd = std::process::Command::new("rclone");
+    let mut cmd = crate::process::command("rclone");
     cmd.arg("listremotes");
     if let Some(c) = rclone_config {
         cmd.env("RCLONE_CONFIG", c);

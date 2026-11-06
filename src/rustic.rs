@@ -3,15 +3,18 @@
 //! 不直接用 `rustic_core`：保留 `rustic -P d-drive snapshots` 這條手動逃生口，
 //! 而且 `rustic_core` 自述 API 仍在 early stage。
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::paths::{JobPaths, Layout, write_text};
+use crate::process;
 use crate::profile::Profile;
+use crate::report::{self, Reporter, Stream};
 
 /// 覆寫 rustic 執行檔位置。未設定時走 PATH。
 pub const RUSTIC_EXE_ENV: &str = "RUSTIC_HELPER_RUSTIC_EXE";
@@ -23,6 +26,7 @@ pub struct Rustic {
     exe: PathBuf,
     profile: PathBuf,
     paths: JobPaths,
+    reporter: Arc<dyn Reporter>,
 }
 
 /// 一次子行程執行的結果。
@@ -74,7 +78,14 @@ impl Rustic {
             exe: exe_path(),
             profile: layout.rustic_profile(name),
             paths: layout.job(name),
+            reporter: report::terminal(),
         }
+    }
+
+    /// 即時轉發的 rustic 輸出改送到 `r`。
+    pub fn with_reporter(mut self, r: Arc<dyn Reporter>) -> Self {
+        self.reporter = r;
+        self
     }
 
     pub fn profile_path(&self) -> &Path {
@@ -115,11 +126,18 @@ impl Rustic {
     /// 擷取原始位元組的 stdout（`dump` 出來的是檔案內容，不是文字）。
     pub fn capture_bytes(&self, verb: &str, args: &[&str]) -> Result<RunBytes> {
         self.check_profile()?;
-        let out = Command::new(&self.exe)
+        let child = process::command(&self.exe)
             .arg("-P")
             .arg(&self.profile)
             .args(args)
-            .output()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .with_context(|| format!("執行 {} 失敗", self.exe.display()))?;
+        let _guard = process::register(&child);
+        let out = child
+            .wait_with_output()
             .with_context(|| format!("執行 {} 失敗", self.exe.display()))?;
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
         let _ = self.write_log(verb, &stderr);
@@ -133,7 +151,7 @@ impl Rustic {
     /// `stream_to_terminal` 同時控制 stdout 與 stderr 的即時轉發：備份要看得到進度，
     /// 查詢類指令則只要拿到結果。兩股輸出無論如何都會被收集起來。
     fn spawn(&self, verb: &str, args: &[&str], stream_to_terminal: bool) -> Result<Run> {
-        let mut cmd = Command::new(&self.exe);
+        let mut cmd = process::command(&self.exe);
         cmd.arg("-P").arg(&self.profile).args(args);
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
@@ -143,17 +161,18 @@ impl Rustic {
                 self.exe.display()
             )
         })?;
+        let _guard = process::register(&child);
 
         let stderr_handle = {
             let stderr = child.stderr.take().expect("已要求 piped");
+            let reporter = self.reporter.clone();
             std::thread::spawn(move || {
                 let mut collected = String::new();
                 let reader = BufReader::new(stderr);
                 for line in reader.lines() {
                     let Ok(line) = line else { break };
                     if stream_to_terminal {
-                        let mut err = std::io::stderr();
-                        let _ = writeln!(err, "{line}");
+                        reporter.rustic_line(Stream::Stderr, &line);
                     }
                     collected.push_str(&line);
                     collected.push('\n');
@@ -164,13 +183,14 @@ impl Rustic {
 
         let stdout_handle = {
             let stdout = child.stdout.take().expect("已要求 piped");
+            let reporter = self.reporter.clone();
             std::thread::spawn(move || {
                 let mut collected = String::new();
                 let reader = BufReader::new(stdout);
                 for line in reader.lines() {
                     let Ok(line) = line else { break };
                     if stream_to_terminal {
-                        println!("{line}");
+                        reporter.rustic_line(Stream::Stdout, &line);
                     }
                     collected.push_str(&line);
                     collected.push('\n');
@@ -202,7 +222,7 @@ impl Rustic {
 
     /// `rustic --version` 的輸出，例如 `rustic 0.11.4`。
     pub fn version(&self) -> Result<String> {
-        let out = Command::new(&self.exe)
+        let out = process::command(&self.exe)
             .arg("--version")
             .output()
             .with_context(|| format!("執行 {} --version 失敗", self.exe.display()))?;
