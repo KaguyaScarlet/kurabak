@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::process::Command;
+use std::sync::RwLock;
 
 use anyhow::{Context as _, Result, bail};
 use gpui_kit::component::button::*;
@@ -14,6 +15,7 @@ use gpui_kit::component::table::*;
 use gpui_kit::component::tree::*;
 use gpui_kit::component::*;
 use gpui_kit::*;
+use rustic_helper::paths::Layout;
 use serde::Deserialize;
 
 #[derive(Deserialize, Clone)]
@@ -50,8 +52,48 @@ struct RepoFile {
     size: u64,
 }
 
+/// 目前選中 job 的 rustic 前置參數（`-P <profile>`），每個 rustic 指令都會帶上。
+static PREFIX: RwLock<Vec<String>> = RwLock::new(Vec::new());
+
+struct JobChoice {
+    label: String,
+    prefix: Vec<String>,
+}
+
+/// 命令列參數（若有）排第一，接著是 rustic-helper 建立的 job；
+/// 都沒有時退回 RUSTIC_REPOSITORY 等環境變數。
+fn discover_jobs() -> Vec<JobChoice> {
+    let mut jobs = vec![];
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        jobs.push(JobChoice {
+            label: args.join(" "),
+            prefix: args,
+        });
+    }
+    match Layout::discover().and_then(|l| Ok((l.job_names()?, l))) {
+        Ok((names, layout)) => {
+            for name in names {
+                let profile = layout.rustic_profile(&name);
+                jobs.push(JobChoice {
+                    label: name,
+                    prefix: vec!["-P".into(), profile.to_string_lossy().into_owned()],
+                });
+            }
+        }
+        Err(e) => eprintln!("列出 job 失敗：{e:#}"),
+    }
+    if jobs.is_empty() {
+        jobs.push(JobChoice {
+            label: "環境變數".into(),
+            prefix: vec![],
+        });
+    }
+    jobs
+}
+
 fn rustic(args: &[&str]) -> Result<Vec<u8>> {
-    let prefix: Vec<String> = std::env::args().skip(1).collect();
+    let prefix = PREFIX.read().unwrap().clone();
     let exe = std::env::var("RUSTIC_HELPER_RUSTIC_EXE").unwrap_or_else(|_| "rustic".into());
     let cmdline = format!("{exe} {} {}", prefix.join(" "), args.join(" "));
     eprintln!("> {cmdline}");
@@ -164,6 +206,8 @@ fn to_items(node: &Node, parent: &str, expanded: bool) -> Vec<TreeItem> {
 }
 
 struct RestoreApp {
+    jobs: Vec<JobChoice>,
+    job: usize,
     snapshots: Vec<Snapshot>,
     table: Entity<TableState<SnapshotTable>>,
     tree: Entity<TreeState>,
@@ -177,22 +221,7 @@ struct RestoreApp {
 
 impl RestoreApp {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (snapshots, status) = match load_snapshots() {
-            Ok(s) => {
-                let n = s.len();
-                (s, format!("共 {n} 個快照，點選一個開始瀏覽"))
-            }
-            Err(e) => (vec![], format!("讀取快照失敗：{e:#}")),
-        };
-        let table = cx.new(|cx| {
-            TableState::new(
-                SnapshotTable {
-                    rows: snapshots.clone(),
-                },
-                window,
-                cx,
-            )
-        });
+        let table = cx.new(|cx| TableState::new(SnapshotTable { rows: vec![] }, window, cx));
         let tree = cx.new(|cx| TreeState::new(cx));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("搜尋檔名（可輸入中文）"));
 
@@ -209,16 +238,59 @@ impl RestoreApp {
             }),
         ];
 
-        Self {
-            snapshots,
+        let mut this = Self {
+            jobs: discover_jobs(),
+            job: 0,
+            snapshots: vec![],
             table,
             tree,
             search,
             current: None,
             files: vec![],
-            status: status.into(),
+            status: "".into(),
             _subscriptions: subscriptions,
-        }
+        };
+        this.select_job(0, cx);
+        this
+    }
+
+    fn select_job(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.job = ix;
+        *PREFIX.write().unwrap() = self.jobs[ix].prefix.clone();
+        self.snapshots.clear();
+        self.current = None;
+        self.files.clear();
+        self.rebuild_tree(cx);
+        self.set_table_rows(cx);
+        self.set_status(format!("讀取 {} 的快照…", self.jobs[ix].label), cx);
+        cx.spawn(async move |this, cx| {
+            let res = cx.background_spawn(async move { load_snapshots() }).await;
+            this.update(cx, |this, cx| {
+                // 讀取期間換了 job 就丟掉這個結果
+                if this.job != ix {
+                    return;
+                }
+                match res {
+                    Ok(s) => {
+                        let n = s.len();
+                        this.snapshots = s;
+                        this.set_status(format!("共 {n} 個快照，點選一個開始瀏覽"), cx);
+                    }
+                    Err(e) => this.set_status(format!("讀取快照失敗：{e:#}"), cx),
+                }
+                this.set_table_rows(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn set_table_rows(&mut self, cx: &mut Context<Self>) {
+        let rows = self.snapshots.clone();
+        self.table.update(cx, |t, cx| {
+            t.delegate_mut().rows = rows;
+            t.refresh(cx);
+        });
     }
 
     fn set_status(&mut self, s: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -375,6 +447,16 @@ impl Render for RestoreApp {
                     .border_b_1()
                     .border_color(border)
                     .child(div().text_lg().child("rustic 還原（試作）"))
+                    .children(self.jobs.iter().enumerate().map(|(ix, job)| {
+                        let button = Button::new(("job", ix))
+                            .label(job.label.clone())
+                            .on_click(cx.listener(move |this, _, _, cx| this.select_job(ix, cx)));
+                        if ix == self.job {
+                            button.primary()
+                        } else {
+                            button.outline()
+                        }
+                    }))
                     .child(div().flex_1())
                     .child(
                         Button::new("usage")
