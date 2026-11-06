@@ -31,6 +31,8 @@ pub enum StatusState {
 pub enum ScheduleState {
     Unsupported,
     NotRegistered,
+    /// 已註冊，但 helper.toml 壞掉，讀不出下一次時刻
+    Unknown,
     Next(DateTime),
 }
 
@@ -154,8 +156,15 @@ pub fn load_card(
         },
     }
 
-    if let Some(job) = &job {
-        apply_schedule(&mut card, job, now, scheduled);
+    match &job {
+        Some(job) => apply_schedule(&mut card, job, now, scheduled),
+        None => {
+            card.schedule = match scheduled(&job::task_names(name)[0]) {
+                None => ScheduleState::Unsupported,
+                Some(false) => ScheduleState::NotRegistered,
+                Some(true) => ScheduleState::Unknown,
+            };
+        }
     }
     card
 }
@@ -346,6 +355,12 @@ exit-code = 0
         assert!(c.config_error.is_some());
         assert_eq!(c.name, "j");
         assert_eq!(c.status, StatusState::Missing);
+        assert_eq!(c.schedule, ScheduleState::Unknown);
+        assert_eq!(c.overdue_since, None);
+        let c = load_card(&layout, "j", now(), |_| Some(false));
+        assert_eq!(c.schedule, ScheduleState::NotRegistered);
+        let c = load_card(&layout, "j", now(), |_| None);
+        assert_eq!(c.schedule, ScheduleState::Unsupported);
     }
 
     #[test]
