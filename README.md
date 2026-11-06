@@ -8,6 +8,7 @@ Windows 上的 [rustic](https://rustic.cli.rs/) 備份工作管理工具。rusti
 - 還原演練：取回幾個檔案逐檔比對 SHA256
 - 把 repo 密碼與設定加密匯出，離線保存
 - `doctor`：抓出「rustic 不會報錯、但備份悄悄失效」的設定錯誤
+- 圖形介面（`rustic-helper-gui.exe`）：看備份狀態、不用打指令就能還原檔案
 
 設計決策與理由記在 [DESIGN.md](DESIGN.md)。
 
@@ -192,6 +193,52 @@ rclone 的輸出會轉發到 rustic 的 log 裡，所以 rustic 的等級要是 
 
 ---
 
+## GUI
+
+不想打指令的時候，可以用圖形介面看狀態與還原檔案。到 GitHub Releases 下載 `rustic-helper-gui.exe`
+（與 `rustic-helper.exe` 並列），放在任意位置雙擊即可。它讀的是 `rustic-helper new` 建立的 job，
+所以要先用命令列建好 job，GUI 本身不建立 job。
+
+### 首頁
+
+每個 job 一張卡片，每 30 秒與視窗重新取得焦點時自動更新，也可按「重新整理」。
+
+| 顏色 | 意思 |
+|---|---|
+| 紅 | 最近一次備份或維護失敗，或設定檔讀取失敗 |
+| 黃 | 超過排程時間 2 小時還沒備份、「還沒備份過」、「排程未註冊」、「已註冊排程，但 helper.toml 讀不到」 |
+| 灰 | 「此平台不支援排程」（非 Windows）等純資訊 |
+| 綠 | 最近一次執行成功 |
+
+讀不到狀態時卡片會寫「狀態未知」。失敗時按「詳細」看完整錯誤，「複製錯誤」把內容與對應指令複製起來，
+「看 log」開啟該次執行的 log。
+
+卡片上的操作：
+
+- **空間用量**：repo 大小與快照數。
+- **立刻備份**：手動跑一次備份，卡片上顯示進度。
+- **verify**：還原演練，取回 5 個檔案比對。
+- **還原檔案**：進入還原畫面。
+
+操作進行中關閉視窗會先詢問，確認後中止正在跑的 rustic。
+
+### 還原
+
+1. 左邊選快照。
+2. 右邊目錄樹可用搜尋框找檔名或資料夾；搜尋結果超過 2000 筆時不自動展開，請縮小範圍或手動展開。
+3. 選一個檔案或資料夾，按「還原到…」並選目的地資料夾。
+   還原資料夾時，會在目的地底下建立同名子資料夾。
+4. 目的地有檔案會被覆寫時，會先跳出確認。
+
+GUI 一律還原到你選的資料夾，不會直接還原回原位置。
+
+### GUI 的 log
+
+GUI 自己的錯誤與操作記錄在 `<root>\gui.log`（root 預設 `%LOCALAPPDATA%\rustic-helper\data`）。
+首頁的「開啟 log 資料夾」可以直接開啟。
+
+---
+
 ## 手改 profile 時會被擋下的錯誤
 
 以下幾種錯誤 rustic 都不會報錯。`doctor` 全部會檢查，其中幾項在執行對應的指令前也會檢查，不符就拒絕執行：
@@ -213,8 +260,10 @@ rclone 的輸出會轉發到 rustic 的 log 裡，所以 rustic 的等級要是 
 或到 Actions 頁面下載任一次 main 建置的 artifact。
 
 ```
-cargo build --release
+cargo build --release --workspace
 ```
+
+會同時產生 `rustic-helper.exe` 與 `rustic-helper-gui.exe`。
 
 交付形式是單一執行檔：模板與排除清單庫都以 `include_str!` 編進 exe，把
 `target/release/rustic-helper.exe` 複製到任意固定位置就是全部的安裝步驟。
@@ -250,6 +299,8 @@ cargo check --target x86_64-pc-windows-msvc --lib --bins
 
 `--all-targets` 在非 Windows 主機上會失敗，因為 dev-dependency 傳遞依賴的 `ring`
 需要 C 工具鏈才能為 Windows 目標建置。出貨的 exe 不含它，`--lib --bins` 通過就夠。
+
+GUI 在 macOS 上開發時用 `cargo run -p rustic-helper-gui`（沒有 Windows 工作排程，卡片會顯示「此平台不支援排程」）。
 
 ## 尚未實測的部分
 
