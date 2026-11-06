@@ -324,6 +324,8 @@ pub struct RunRecord {
     pub exit_code: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 impl Status {
@@ -338,10 +340,23 @@ impl Status {
             .unwrap_or_default()
     }
 
+    /// 檔案不存在回 `Ok(None)`；讀不了或解析失敗回 `Err`（訊息含路徑）。
+    pub fn try_load(paths: &JobPaths) -> Result<Option<Self>> {
+        let path = Self::path(paths);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e).with_context(|| format!("讀取 {} 失敗", path.display())),
+        };
+        toml::from_str(&text)
+            .map(Some)
+            .with_context(|| format!("解析 {} 失敗", path.display()))
+    }
+
     pub fn record(paths: &JobPaths, verb: &str, run: &Run) -> Result<()> {
-        let mut status = Self::load(paths);
-        status.last.insert(
-            verb.to_string(),
+        Self::store(
+            paths,
+            verb,
             RunRecord {
                 finished: now_string(),
                 exit_code: run.status.code().unwrap_or(-1),
@@ -350,8 +365,28 @@ impl Status {
                     .as_ref()
                     .and_then(|p| p.file_name())
                     .map(|n| n.to_string_lossy().into_owned()),
+                error: None,
             },
-        );
+        )
+    }
+
+    /// 記錄 rustic 執行前就失敗的一次執行，只保留訊息第一行。
+    pub fn record_error(paths: &JobPaths, verb: &str, message: &str) -> Result<()> {
+        Self::store(
+            paths,
+            verb,
+            RunRecord {
+                finished: now_string(),
+                exit_code: -1,
+                log: None,
+                error: Some(message.lines().next().unwrap_or_default().to_string()),
+            },
+        )
+    }
+
+    fn store(paths: &JobPaths, verb: &str, record: RunRecord) -> Result<()> {
+        let mut status = Self::load(paths);
+        status.last.insert(verb.to_string(), record);
         std::fs::create_dir_all(paths.state_dir())?;
         let text = toml::to_string_pretty(&status)?;
         write_text(&Self::path(paths), &text)
@@ -369,6 +404,34 @@ fn timestamp_for_filename() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 失敗代表壞掉的 status.toml 被當成「還沒跑過」，卡片會說謊。
+    #[test]
+    fn try_load_distinguishes_missing_and_broken() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(dir.path(), dir.path().join("cfg"));
+        let paths = layout.job("j");
+        assert!(Status::try_load(&paths).unwrap().is_none());
+        std::fs::create_dir_all(paths.state_dir()).unwrap();
+        std::fs::write(paths.state_dir().join("status.toml"), "not = [valid").unwrap();
+        assert!(Status::try_load(&paths).is_err());
+    }
+
+    /// 失敗代表 rustic 沒跑起來的失敗不會出現在卡片上。
+    #[test]
+    fn record_error_keeps_first_line_and_old_files_still_parse() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(dir.path(), dir.path().join("cfg"));
+        let paths = layout.job("j");
+        Status::record_error(&paths, "backup", "以下來源路徑不存在：\"D:\\\\\"\n第二行").unwrap();
+        let s = Status::try_load(&paths).unwrap().unwrap();
+        let r = &s.last["backup"];
+        assert_eq!(r.exit_code, -1);
+        assert_eq!(r.error.as_deref(), Some("以下來源路徑不存在：\"D:\\\\\""));
+        let old = "[last.backup]\nfinished = \"2026-11-01 03:00:00\"\nexit-code = 0\n";
+        let parsed: Status = toml::from_str(old).unwrap();
+        assert!(parsed.last["backup"].error.is_none());
+    }
 
     #[test]
     fn version_comparison() {
