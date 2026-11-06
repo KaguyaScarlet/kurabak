@@ -148,10 +148,11 @@ impl Rustic {
             .stderr(Stdio::piped())
             .spawn()
             .with_context(|| format!("執行 {} 失敗", self.exe.display()))?;
-        let _guard = process::register(&child);
+        let guard = process::register(&child);
         let out = child
             .wait_with_output()
             .with_context(|| format!("執行 {} 失敗", self.exe.display()))?;
+        drop(guard);
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
         let log = self.write_log(verb, &stderr).ok();
         // 被 kill_all 中止的結果不能當成 rustic 自己的失敗：verify 會把它報成「不在最新快照裡」
@@ -171,7 +172,9 @@ impl Rustic {
         process::ensure_open()?;
         let mut cmd = process::command(&self.exe);
         cmd.arg("-P").arg(&self.profile).args(args);
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
 
         let mut child = cmd.spawn().with_context(|| {
             format!(
@@ -179,7 +182,7 @@ impl Rustic {
                 self.exe.display()
             )
         })?;
-        let _guard = process::register(&child);
+        let guard = process::register(&child);
 
         let stderr_handle = {
             let stderr = child.stderr.take().expect("已要求 piped");
@@ -218,6 +221,8 @@ impl Rustic {
         };
 
         let status = child.wait().context("等待 rustic 結束失敗")?;
+        // wait 回傳後 pid 就可能被系統重用；登記留到 join 之後，kill_all 會殺到無關的行程。
+        drop(guard);
         let stderr = stderr_handle.join().unwrap_or_default();
         let stdout = stdout_handle.join().unwrap_or_default();
 
@@ -524,7 +529,14 @@ impl Status {
         status.last.insert(verb.to_string(), record);
         std::fs::create_dir_all(paths.state_dir())?;
         let text = toml::to_string_pretty(&status)?;
-        write_text(&Self::path(paths), &text)
+        // GUI 會在任何時刻讀這個檔：先寫暫存檔再 rename，讀的一方只會看到完整的舊檔或新檔。
+        // Windows 上 std::fs::rename 會覆寫既有檔案（MoveFileExW + MOVEFILE_REPLACE_EXISTING，
+        // 見 std::fs::rename 文件）。
+        let path = Self::path(paths);
+        let tmp = path.with_extension("toml.tmp");
+        write_text(&tmp, &text)?;
+        std::fs::rename(&tmp, &path)
+            .with_context(|| format!("寫入 {} 失敗", path.display()))
     }
 }
 
@@ -566,6 +578,23 @@ mod tests {
         let old = "[last.backup]\nfinished = \"2026-11-01 03:00:00\"\nexit-code = 0\n";
         let parsed: Status = toml::from_str(old).unwrap();
         assert!(parsed.last["backup"].error.is_none());
+    }
+
+    /// 失敗代表寫入後留下暫存檔，或第二次寫入（目標已存在）沒有蓋掉舊內容。
+    #[test]
+    fn store_replaces_status_without_leaving_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(dir.path(), dir.path().join("cfg"));
+        let paths = layout.job("j");
+        Status::record_error(&paths, "backup", "第一次").unwrap();
+        Status::record_ok(&paths, "backup").unwrap();
+        let s = Status::try_load(&paths).unwrap().unwrap();
+        assert_eq!(s.last["backup"].exit_code, 0);
+        let names: Vec<_> = std::fs::read_dir(paths.state_dir())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("status.toml")]);
     }
 
     #[test]
