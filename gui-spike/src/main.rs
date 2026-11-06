@@ -117,9 +117,24 @@ fn load_snapshots() -> Result<Vec<Snapshot>> {
     Ok(all)
 }
 
-/// 統一成 `/` 分隔、去掉頭尾的分隔符，讓 Windows 的 `D:\Photos` 與 Unix 路徑用同一套比對。
+/// 換成 `rustic ls` 列出的樹狀路徑形式：`/` 分隔、不含頭尾分隔符，磁碟代號去掉冒號。
+/// Windows 上快照來源 `D:\` 在 ls 裡是 `D`，`D:\Abyss` 是 `D/Abyss`。
 fn normalize(p: &str) -> String {
-    p.replace('\\', "/").trim_matches('/').to_string()
+    let p = p.replace('\\', "/");
+    let p = match p.as_bytes() {
+        [d, b':', ..] if d.is_ascii_alphabetic() => format!("{}{}", *d as char, &p[2..]),
+        _ => p,
+    };
+    p.trim_matches('/').to_string()
+}
+
+/// [`normalize`] 的反向：樹狀路徑換回 `restore <id>:<path>` 要的快照路徑。
+fn snapshot_path(tree_path: &str, windows: bool) -> String {
+    if !windows {
+        return format!("/{tree_path}");
+    }
+    let (drive, rest) = tree_path.split_once('/').unwrap_or((tree_path, ""));
+    format!("{drive}:\\{}", rest.replace('/', "\\"))
 }
 
 fn human_size(bytes: u64) -> String {
@@ -215,6 +230,8 @@ struct RestoreApp {
     current: Option<usize>,
     /// 目前快照內的路徑，相對於快照的備份來源
     files: Vec<String>,
+    /// `files` 是否已去掉快照來源前綴
+    files_relative: bool,
     status: SharedString,
     _subscriptions: Vec<Subscription>,
 }
@@ -247,6 +264,7 @@ impl RestoreApp {
             search,
             current: None,
             files: vec![],
+            files_relative: false,
             status: "".into(),
             _subscriptions: subscriptions,
         };
@@ -321,14 +339,19 @@ impl RestoreApp {
                         })
                         .collect();
                     // 前綴對不上時退回顯示完整路徑，至少看得出 ls 回了什麼
-                    anyhow::Ok(if files.is_empty() { raw } else { files })
+                    anyhow::Ok(if files.is_empty() {
+                        (raw, false)
+                    } else {
+                        (files, true)
+                    })
                 })
                 .await;
             this.update(cx, |this, cx| {
                 match res {
-                    Ok(files) => {
+                    Ok((files, relative)) => {
                         let n = files.len();
                         this.files = files;
+                        this.files_relative = relative;
                         this.set_status(format!("{n} 個項目"), cx);
                     }
                     Err(e) => {
@@ -368,17 +391,16 @@ impl RestoreApp {
             return self.set_status("請先在右邊選一個檔案或資料夾", cx);
         };
         let snap = &self.snapshots[ix];
-        let root = snap.paths.first().cloned().unwrap_or_default();
-        let source = if root.contains('\\') {
-            format!(
-                "{}:{}\\{}",
-                snap.id,
-                root.trim_end_matches('\\'),
-                item.id.replace('/', "\\")
-            )
+        let root_raw = snap.paths.first().cloned().unwrap_or_default();
+        let windows = root_raw.as_bytes().get(1) == Some(&b':');
+        let root = normalize(&root_raw);
+        // 樹裡的 id 相對於 root；ls 前綴對不上時（見 load_snapshot）id 本身就是完整樹狀路徑
+        let full = if self.files_relative && !root.is_empty() {
+            format!("{root}/{}", item.id)
         } else {
-            format!("{}:{}/{}", snap.id, root.trim_end_matches('/'), item.id)
+            item.id.to_string()
         };
+        let source = format!("{}:{}", snap.id, snapshot_path(&full, windows));
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -556,4 +578,21 @@ fn main() {
             })
             .expect("Failed to open window");
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 失敗代表樹狀路徑換不回 rustic restore 認得的快照路徑，還原會找不到節點。
+    #[::core::prelude::v1::test]
+    fn path_round_trip() {
+        assert_eq!(normalize(r"D:\"), "D");
+        assert_eq!(normalize(r"D:\Abyss"), "D/Abyss");
+        assert_eq!(normalize("D/Abyss/Avalon.kdbx"), "D/Abyss/Avalon.kdbx");
+        assert_eq!(snapshot_path("D/Abyss/Avalon.kdbx", true), r"D:\Abyss\Avalon.kdbx");
+        assert_eq!(snapshot_path("D", true), r"D:\");
+        assert_eq!(normalize("/private/tmp/src"), "private/tmp/src");
+        assert_eq!(snapshot_path("private/tmp/src/a", false), "/private/tmp/src/a");
+    }
 }
