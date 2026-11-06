@@ -46,6 +46,8 @@ pub struct RunBytes {
     pub status: std::process::ExitStatus,
     pub stdout: Vec<u8>,
     pub stderr: String,
+    /// stderr 原文落地的位置。
+    pub log: Option<PathBuf>,
 }
 
 impl Run {
@@ -90,6 +92,16 @@ impl Rustic {
 
     pub fn profile_path(&self) -> &Path {
         &self.profile
+    }
+
+    /// 給人看的完整指令列（`<exe> -P <profile> <args>`），引數不加引號。
+    pub fn command_line(&self, args: &[&str]) -> String {
+        format!(
+            "{} -P {} {}",
+            self.exe.display(),
+            self.profile.display(),
+            args.join(" ")
+        )
     }
 
     /// `-P` 指到不存在的檔案時，rustic 只在 `Warn` 等級記一行
@@ -141,7 +153,7 @@ impl Rustic {
             .wait_with_output()
             .with_context(|| format!("執行 {} 失敗", self.exe.display()))?;
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-        let _ = self.write_log(verb, &stderr);
+        let log = self.write_log(verb, &stderr).ok();
         // 被 kill_all 中止的結果不能當成 rustic 自己的失敗：verify 會把它報成「不在最新快照裡」
         // 然後去 dump 下一個檔案。
         process::ensure_open()?;
@@ -149,6 +161,7 @@ impl Rustic {
             status: out.status,
             stdout: out.stdout,
             stderr,
+            log,
         })
     }
 
@@ -319,12 +332,17 @@ pub fn classify_failure(stderr: &str) -> Retry {
     Retry::Soon
 }
 
-/// 以下四組字串全部是小寫，比對前 stderr 要先轉小寫。
+/// 以下各組字串全部是小寫，比對前 stderr 要先轉小寫。
 const FATAL: &[&str] = &[
     "wrong password",
     "no repository config file found",
     "password is required",
     "is not a directory",
+];
+/// repo 密碼錯誤。rustic 0.11.4 印的是錯誤碼 C002 的說明，不含 `wrong password`。
+const WRONG_PASSWORD: &[&str] = &[
+    "wrong password",
+    "no suitable key found for the given password",
 ];
 /// rclone 找不到設定檔裡的 remote。
 const REMOTE_MISSING: &[&str] = &[
@@ -360,8 +378,7 @@ pub fn explain_failure(stderr: &str) -> Option<&'static str> {
     if stderr.contains("以下來源路徑不存在") {
         return Some("備份來源找不到（磁碟沒接上？）");
     }
-    // rustic 0.11.4 密碼錯誤時印的是錯誤碼 C002 的說明，不含 `wrong password`
-    if lower.contains("wrong password") || lower.contains("no suitable key found for the given password") {
+    if contains_any(&lower, WRONG_PASSWORD) {
         return Some("repo 密碼錯誤");
     }
     if lower.contains("no repository config file found") {
@@ -596,7 +613,10 @@ mod tests {
         );
         assert_eq!(
             explain_failure(
-                "error: `rustic_core` experienced an error related to `credentials handling`.\n\nThe password that has been entered, seems to be incorrect. No suitable key found for the given password. Please check your password and try again."
+                "error: `rustic_core` experienced an error related to `credentials handling`.\n\n\
+                 The password that has been entered, seems to be incorrect. \
+                 No suitable key found for the given password. \
+                 Please check your password and try again."
             ),
             Some("repo 密碼錯誤")
         );

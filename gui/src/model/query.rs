@@ -94,10 +94,14 @@ fn parse_snapshots(json: &[u8]) -> Result<Vec<SnapshotInfo>> {
 pub fn ls(layout: &Layout, job: &str, snapshot_id: &str) -> Result<Vec<u8>> {
     let rustic = Rustic::new(layout, job);
     let args = ["ls", "--json", snapshot_id];
-    applog::line(&format!("{job}：rustic {}", args.join(" ")));
-    let out = rustic.capture_bytes("ls", &args)?;
+    let cmd = rustic.command_line(&args);
+    applog::line(&format!("{job}：{cmd}"));
+    let out = rustic
+        .capture_bytes("ls", &args)
+        .with_context(|| format!("無法執行 {cmd}"))
+        .inspect_err(|e| applog::line(&format!("{job}：{e:#}")))?;
     if !out.status.success() {
-        let msg = failure_text("ls", out.status.code(), &out.stderr);
+        let msg = failure_text(&cmd, out.status.code(), &out.stderr, out.log.as_deref());
         applog::line(&format!("{job}：{msg}"));
         bail!(msg);
     }
@@ -140,12 +144,15 @@ fn path_arg(p: &Path) -> Result<&str> {
 }
 
 fn capture(layout: &Layout, job: &str, verb: &str, args: &[&str]) -> Result<Run> {
-    applog::line(&format!("{job}：rustic {}", args.join(" ")));
-    let run = Rustic::new(layout, job)
+    let rustic = Rustic::new(layout, job);
+    let cmd = rustic.command_line(args);
+    applog::line(&format!("{job}：{cmd}"));
+    let run = rustic
         .capture(verb, args)
-        .inspect_err(|e| applog::line(&format!("{job}：rustic {verb} 無法執行：{e:#}")))?;
+        .with_context(|| format!("無法執行 {cmd}"))
+        .inspect_err(|e| applog::line(&format!("{job}：{e:#}")))?;
     if !run.ok() {
-        let msg = failure_text(verb, run.status.code(), &run.stderr);
+        let msg = failure_text(&cmd, run.status.code(), &run.stderr, run.log.as_deref());
         applog::line(&format!("{job}：{msg}"));
         bail!(msg);
     }
@@ -153,9 +160,14 @@ fn capture(layout: &Layout, job: &str, verb: &str, args: &[&str]) -> Result<Run>
     Ok(run)
 }
 
-fn failure_text(verb: &str, code: Option<i32>, stderr: &str) -> String {
+/// 錯誤面板第二層的內容（設計 §6.1）：執行的指令、exit code、log 位置、stderr 原文。
+fn failure_text(cmd: &str, code: Option<i32>, stderr: &str, log: Option<&Path>) -> String {
+    let log = match log {
+        Some(p) => format!("log：{}\n", p.display()),
+        None => String::new(),
+    };
     format!(
-        "rustic {verb} 失敗（exit code {}）\n{}",
+        "rustic 執行失敗（exit code {}）\n指令：{cmd}\n{log}\n{}",
         code.unwrap_or(-1),
         strip_ansi(stderr).trim_end()
     )
@@ -198,6 +210,23 @@ mod tests {
         assert_eq!(s[1].files, None);
         assert!(s[2].is_windows());
         assert!(!s[0].is_windows());
+    }
+
+    /// 失敗代表錯誤面板的完整內容少了指令、log 位置或 stderr 原文，
+    /// 或 stderr 的 ANSI 色碼沒去掉。
+    #[test]
+    fn failure_text_has_command_log_and_stderr() {
+        let t = failure_text(
+            "rustic -P /cfg/j.toml ls --json abc",
+            Some(1),
+            "\u{1b}[31merror:\u{1b}[0m boom\n",
+            Some(Path::new("/root/jobs/j/state/ls.log")),
+        );
+        assert_eq!(
+            t,
+            "rustic 執行失敗（exit code 1）\n指令：rustic -P /cfg/j.toml ls --json abc\n\
+             log：/root/jobs/j/state/ls.log\n\nerror: boom"
+        );
     }
 
     #[test]
@@ -285,5 +314,8 @@ mod tests {
             Some("repo 密碼錯誤"),
             "{err}"
         );
+        let profile = bad_layout.rustic_profile(&job);
+        assert!(err.contains(&format!("-P {} snapshots --json", profile.display())), "{err}");
+        assert!(err.contains("log："), "{err}");
     }
 }

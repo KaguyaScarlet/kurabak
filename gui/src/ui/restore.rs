@@ -10,6 +10,7 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::table::*;
 use gpui_kit::component::tree::*;
 use gpui_kit::component::*;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rustic_helper::paths::Layout;
 use rustic_helper::rustic::{explain_failure, first_error_line};
@@ -135,8 +136,21 @@ fn parse_item_id(id: &str) -> Option<(bool, &str)> {
     Some((is_dir, chars.as_str()))
 }
 
-/// 沒有搜尋時只展開根節點；有搜尋時全部展開。資料夾排在檔案前面。
-fn view_items(tree: &SnapshotTree, query: &str) -> Vec<ViewItem> {
+/// 搜尋結果在這個節點數以內才全部展開。gpui-base 0.9.0 `TreeState::add_entry`
+/// （src/tree.rs）對每個展開的項目 `item.clone()`，而 `TreeItem` 的 Clone 會連整棵子樹一起複製，
+/// 全展開的成本是所有節點深度的總和，且在 UI 執行緒上。
+const EXPAND_LIMIT: usize = 2000;
+
+struct Filtered {
+    items: Vec<ViewItem>,
+    /// 根節點以外、留在結果裡的節點數
+    matched: usize,
+    /// 有搜尋但結果超過 [`EXPAND_LIMIT`]，只展開根節點
+    too_many: bool,
+}
+
+/// 沒有搜尋或結果太多時只展開根節點；否則全部展開。資料夾排在檔案前面。
+fn view_items(tree: &SnapshotTree, query: &str) -> Filtered {
     fn convert(n: &Node, depth: usize, expand_all: bool) -> ViewItem {
         let mut kids: Vec<&Node> = n.children.iter().collect();
         kids.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
@@ -147,13 +161,19 @@ fn view_items(tree: &SnapshotTree, query: &str) -> Vec<ViewItem> {
             children: kids.into_iter().map(|c| convert(c, depth + 1, expand_all)).collect(),
         }
     }
+    fn count(n: &Node) -> usize {
+        n.children.iter().map(|c| 1 + count(c)).sum()
+    }
     let query = query.trim();
     let filtered = filter_tree(tree, query);
-    filtered
-        .roots
-        .iter()
-        .map(|r| convert(r, 0, !query.is_empty()))
-        .collect()
+    let matched: usize = filtered.roots.iter().map(count).sum();
+    let too_many = !query.is_empty() && matched > EXPAND_LIMIT;
+    let expand_all = !query.is_empty() && !too_many;
+    Filtered {
+        items: filtered.roots.iter().map(|r| convert(r, 0, expand_all)).collect(),
+        matched,
+        too_many,
+    }
 }
 
 fn into_tree_item(v: ViewItem) -> TreeItem {
@@ -182,6 +202,8 @@ pub struct RestoreView {
     filter_seq: u64,
     filtering: bool,
     shown_empty: bool,
+    /// 搜尋結果太多未自動展開時的符合筆數
+    too_many: Option<usize>,
     tree_state: Entity<TreeState>,
     search: Entity<InputState>,
     restoring: bool,
@@ -219,6 +241,7 @@ impl RestoreView {
             filter_seq: 0,
             filtering: false,
             shown_empty: false,
+            too_many: None,
             tree_state,
             search,
             restoring: false,
@@ -271,6 +294,7 @@ impl RestoreView {
         self.tree_seq += 1;
         self.filter_seq += 1;
         self.filtering = false;
+        self.too_many = None;
         let seq = self.tree_seq;
         self.tree = Some(Load::Loading);
         self.tree_state.update(cx, |t, cx| t.set_items(Vec::<TreeItem>::new(), cx));
@@ -312,7 +336,7 @@ impl RestoreView {
         self.filtering = true;
         let query = self.search.read(cx).value().to_string();
         cx.spawn(async move |this, cx| {
-            let items = cx
+            let f = cx
                 .background_spawn(async move { view_items(&tree, &query) })
                 .await;
             this.update(cx, |this, cx| {
@@ -320,8 +344,9 @@ impl RestoreView {
                     return;
                 }
                 this.filtering = false;
-                this.shown_empty = items.is_empty();
-                let items: Vec<TreeItem> = items.into_iter().map(into_tree_item).collect();
+                this.shown_empty = f.items.is_empty();
+                this.too_many = f.too_many.then_some(f.matched);
+                let items: Vec<TreeItem> = f.items.into_iter().map(into_tree_item).collect();
                 this.tree_state.update(cx, |t, cx| t.set_items(items, cx));
                 cx.notify();
             })
@@ -598,6 +623,17 @@ impl Render for RestoreView {
             .p_2()
             .gap_2()
             .child(Input::new(&self.search))
+            .when_some(self.too_many.filter(|_| !self.filtering), |col, n| {
+                col.child(
+                    div()
+                        .min_w_0()
+                        .text_sm()
+                        .text_color(cx.theme().warning)
+                        .child(format!(
+                            "符合 {n} 筆，結果太多未自動展開，請縮小搜尋範圍或手動展開"
+                        )),
+                )
+            })
             .child(
                 div()
                     .flex_1()
@@ -674,32 +710,54 @@ mod tests {
     #[::core::prelude::v1::test]
     fn view_items_sort_and_expand() {
         let t = sample();
-        let v = view_items(&t, "");
+        let v = view_items(&t, "").items;
         assert!(v[0].expanded);
         let labels: Vec<&str> = v[0].children.iter().map(|c| c.label.as_ref()).collect();
         assert_eq!(labels, ["文件", "a.txt"]);
         assert!(!v[0].children[0].expanded);
 
-        let v = view_items(&t, " 報告 ");
-        let docs = &v[0].children[0];
+        let f = view_items(&t, " 報告 ");
+        assert!(!f.too_many);
+        let docs = &f.items[0].children[0];
         assert!(docs.expanded && docs.children[0].expanded);
         assert_eq!(docs.children.len(), 1);
         assert_eq!(docs.children[0].children[0].label.as_ref(), "年度報告.docx");
     }
 
-    /// 失敗代表 UI 執行緒上把 10 萬筆項目轉成 TreeItem 太慢，切換快照或搜尋時畫面會卡住。
-    #[::core::prelude::v1::test]
-    fn tree_item_conversion_100k_under_budget() {
+    /// 10 萬個檔案、每 100 個一個資料夾的 Windows 快照。
+    fn big_tree() -> SnapshotTree {
         let mut paths = vec!["\"D\"".to_string()];
         for i in 0..100_000 {
             paths.push(format!("\"D/dir{}/file{i}.bin\"", i / 100));
         }
         let json = format!("[{}]", paths.join(","));
-        let t = build_tree(&[r"D:\".into()], json.as_bytes()).unwrap();
-        let items = view_items(&t, "file");
+        build_tree(&[r"D:\".into()], json.as_bytes()).unwrap()
+    }
 
+    /// 失敗代表搜尋結果很多時仍全部展開（UI 執行緒會複製整棵子樹而卡住），
+    /// 或結果不多時沒有自動展開。
+    #[::core::prelude::v1::test]
+    fn search_expands_only_small_results() {
+        let t = big_tree();
+        let f = view_items(&t, "file");
+        assert!(f.too_many);
+        assert_eq!(f.matched, 101_000);
+        assert!(f.items[0].expanded);
+        assert!(f.items[0].children.iter().all(|d| !d.expanded));
+
+        let f = view_items(&t, "dir7/");
+        assert!(!f.too_many);
+        assert_eq!(f.matched, 1 + 100);
+        assert!(f.items[0].children[0].expanded);
+    }
+
+    /// 失敗代表 UI 執行緒上把 10 萬筆項目轉成 TreeItem 太慢，打開大快照時畫面會卡住。
+    /// `TreeState::set_items` 的耗時由 `tests/tree_timing.rs` 量。
+    #[::core::prelude::v1::test]
+    fn tree_item_conversion_100k_under_budget() {
+        let f = view_items(&big_tree(), "");
         let start = std::time::Instant::now();
-        let items: Vec<TreeItem> = items.into_iter().map(into_tree_item).collect();
+        let items: Vec<TreeItem> = f.items.into_iter().map(into_tree_item).collect();
         let elapsed = start.elapsed();
 
         assert_eq!(items[0].children.len(), 1000);
