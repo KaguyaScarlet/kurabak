@@ -134,16 +134,10 @@ impl Home {
     }
 
     fn open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let opener = if cfg!(windows) { "explorer" } else { "open" };
-        match rustic_helper::process::command(opener).arg(&path).spawn() {
-            Ok(mut child) => {
-                std::thread::spawn(move || child.wait());
-            }
-            Err(e) => {
-                let msg = format!("無法開啟 {}：{e}", path.display());
-                applog::line(&msg);
-                self.set_notice(msg, cx);
-            }
+        if let Err(e) = super::open_path(&path) {
+            let msg = format!("無法開啟 {}：{e}", path.display());
+            applog::line(&msg);
+            self.set_notice(msg, cx);
         }
     }
 

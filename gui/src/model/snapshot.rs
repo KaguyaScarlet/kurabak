@@ -79,6 +79,15 @@ pub fn restore_target(dest_dir: &Path, node_name: &str, is_dir: bool) -> PathBuf
     }
 }
 
+/// 節點在目的地的名稱：樹狀路徑的最後一段。根節點的 `name` 是 source 原字串
+/// （`D:\`、`/home/a`），不能直接當資料夾名稱；整顆磁碟取磁碟代號，Unix 根目錄取 `root`。
+pub fn restore_name(tree_path: &str) -> &str {
+    match tree_path.rsplit('/').next() {
+        Some(n) if !n.is_empty() => n,
+        _ => "root",
+    }
+}
+
 pub struct RestoreSummary {
     pub to_restore: u64,
     pub to_modify: u64,
@@ -243,6 +252,15 @@ mod tests {
     fn restore_target_appends_folder_name() {
         assert_eq!(restore_target(Path::new("/dl"), "文件", true), Path::new("/dl/文件"));
         assert_eq!(restore_target(Path::new("/dl"), "a.txt", false), Path::new("/dl"));
+    }
+
+    /// 失敗代表還原整個來源時，目的地資料夾名稱是 `D:\` 或空字串，內容散進使用者選的資料夾。
+    #[test]
+    fn restore_name_for_roots() {
+        assert_eq!(restore_name("D"), "D");
+        assert_eq!(restore_name("private/tmp/src"), "src");
+        assert_eq!(restore_name("D/文件/a.txt"), "a.txt");
+        assert_eq!(restore_name(""), "root");
     }
 
     /// 失敗代表覆寫前的確認永遠不會出現。

@@ -181,10 +181,10 @@ fn apply_schedule(
         Some(false) => ScheduleState::NotRegistered,
         Some(true) => ScheduleState::Next(job.backup.next_after(last.unwrap_or(now))),
     };
-    if let (ScheduleState::Next(_), Some(last)) = (&card.schedule, last) {
-        if job::is_overdue(&job.backup, last, now) {
-            card.overdue_since = Some(job.backup.next_after(last));
-        }
+    if let (ScheduleState::Next(_), Some(last)) = (&card.schedule, last)
+        && job::is_overdue(&job.backup, last, now)
+    {
+        card.overdue_since = Some(job.backup.next_after(last));
     }
 }
 

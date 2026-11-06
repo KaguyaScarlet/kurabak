@@ -7,18 +7,22 @@ mod ui;
 use gpui_kit::*;
 use rustic_helper::paths::Layout;
 use ui::home::{Home, HomeEvent};
+use ui::restore::{RestoreEvent, RestoreView};
 
 struct Shell {
+    layout: Option<Layout>,
     home: Entity<Home>,
+    restore: Option<(Entity<RestoreView>, Subscription)>,
     _events: Subscription,
 }
 
 impl Shell {
     fn new(layout: anyhow::Result<Layout>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let kept = layout.as_ref().ok().cloned();
         let home = cx.new(|cx| Home::new(layout, window, cx));
-        let events = cx.subscribe(&home, |_, home, ev: &HomeEvent, cx| {
+        let events = cx.subscribe_in(&home, window, |this, home, ev: &HomeEvent, window, cx| {
             let (what, job) = match ev {
-                HomeEvent::OpenRestore(j) => ("還原檔案", j),
+                HomeEvent::OpenRestore(j) => return this.open_restore(j.clone(), window, cx),
                 HomeEvent::Usage(j) => ("空間用量", j),
                 HomeEvent::Backup(j) => ("立刻備份", j),
                 HomeEvent::Verify(j) => ("verify", j),
@@ -27,13 +31,39 @@ impl Shell {
             applog::line(&msg);
             home.update(cx, |home, cx| home.set_notice(msg, cx));
         });
-        Self { home, _events: events }
+        Self {
+            layout: kept,
+            home,
+            restore: None,
+            _events: events,
+        }
+    }
+
+    fn open_restore(&mut self, job: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(layout) = self.layout.clone() else {
+            return;
+        };
+        applog::line(&format!("{job}：開啟還原畫面"));
+        let view = cx.new(|cx| RestoreView::new(layout, job, window, cx));
+        let sub = cx.subscribe(&view, |this, _, ev: &RestoreEvent, cx| match ev {
+            RestoreEvent::Back => {
+                this.restore = None;
+                this.home.update(cx, |home, cx| home.refresh(cx));
+                cx.notify();
+            }
+        });
+        self.restore = Some((view, sub));
+        cx.notify();
     }
 }
 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child(self.home.clone())
+        let view: AnyView = match &self.restore {
+            Some((v, _)) => v.clone().into(),
+            None => self.home.clone().into(),
+        };
+        div().size_full().child(view)
     }
 }
 

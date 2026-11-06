@@ -360,7 +360,8 @@ pub fn explain_failure(stderr: &str) -> Option<&'static str> {
     if stderr.contains("以下來源路徑不存在") {
         return Some("備份來源找不到（磁碟沒接上？）");
     }
-    if lower.contains("wrong password") {
+    // rustic 0.11.4 密碼錯誤時印的是錯誤碼 C002 的說明，不含 `wrong password`
+    if lower.contains("wrong password") || lower.contains("no suitable key found for the given password") {
         return Some("repo 密碼錯誤");
     }
     if lower.contains("no repository config file found") {
@@ -399,7 +400,7 @@ pub fn first_error_line(stderr: &str) -> Option<String> {
 }
 
 /// 去掉 `ESC [ ... 字母` 形式的 CSI 序列。
-fn strip_ansi(s: &str) -> String {
+pub fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
@@ -591,6 +592,12 @@ mod tests {
         );
         assert_eq!(
             explain_failure("error: wrong password"),
+            Some("repo 密碼錯誤")
+        );
+        assert_eq!(
+            explain_failure(
+                "error: `rustic_core` experienced an error related to `credentials handling`.\n\nThe password that has been entered, seems to be incorrect. No suitable key found for the given password. Please check your password and try again."
+            ),
             Some("repo 密碼錯誤")
         );
         assert_eq!(
