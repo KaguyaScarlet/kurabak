@@ -52,13 +52,18 @@ struct RepoFile {
 
 fn rustic(args: &[&str]) -> Result<Vec<u8>> {
     let prefix: Vec<String> = std::env::args().skip(1).collect();
-    let out = Command::new("rustic")
+    let exe = std::env::var("RUSTIC_HELPER_RUSTIC_EXE").unwrap_or_else(|_| "rustic".into());
+    let cmdline = format!("{exe} {} {}", prefix.join(" "), args.join(" "));
+    eprintln!("> {cmdline}");
+    let out = Command::new(&exe)
         .args(&prefix)
         .args(args)
         .output()
-        .context("無法執行 rustic")?;
+        .with_context(|| format!("無法執行 `{cmdline}`"))?;
     if !out.status.success() {
-        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        eprintln!("{stderr}");
+        bail!("`{cmdline}` 失敗（{}）：{}", out.status, stderr.trim());
     }
     Ok(out.stdout)
 }
@@ -177,7 +182,7 @@ impl RestoreApp {
                 let n = s.len();
                 (s, format!("共 {n} 個快照，點選一個開始瀏覽"))
             }
-            Err(e) => (vec![], format!("讀取快照失敗：{e}")),
+            Err(e) => (vec![], format!("讀取快照失敗：{e:#}")),
         };
         let table = cx.new(|cx| {
             TableState::new(
@@ -424,6 +429,15 @@ impl Render for RestoreApp {
                     .border_t_1()
                     .border_color(border)
                     .child(div().flex_1().text_sm().child(self.status.clone()))
+                    .child(
+                        Button::new("copy-status")
+                            .label("複製訊息")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    this.status.to_string(),
+                                ))
+                            })),
+                    )
                     .child(
                         Button::new("restore")
                             .primary()
