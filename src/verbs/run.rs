@@ -10,7 +10,7 @@ use crate::job::InitParams;
 use crate::paths::{Layout, write_text};
 use crate::profile::check_repository;
 use crate::report::{self, Reporter};
-use crate::rustic::{Retry, Rustic, Status, classify_failure};
+use crate::rustic::{Retry, Rustic, Status, classify_failure, explain_failure, first_error_line};
 
 use super::{confirm, load_job, load_profile};
 
@@ -181,7 +181,8 @@ fn record_failure(
     result: Result<()>,
 ) -> Result<()> {
     if let Err(e) = &result {
-        if !site.recorded {
+        // 不存在的 job（打錯名稱）沒有 helper.toml；記錄會替它建出 jobs/<名稱>/state/。
+        if !site.recorded && layout.job(name).helper_file().is_file() {
             if let Err(rec) = Status::record_error(&layout.job(name), site.verb, &format!("{e:#}")) {
                 eprintln!("警告：無法把失敗寫入狀態檔：{rec:#}");
             }
@@ -300,6 +301,7 @@ fn verify_inner(layout: &Layout, name: &str, count: usize, r: &dyn Reporter) -> 
     let mut checked = 0usize;
     let mut mismatched = Vec::new();
     let mut unavailable = 0usize;
+    let mut last_failure: Option<(String, Option<PathBuf>)> = None;
 
     for path in samples {
         if checked >= count {
@@ -308,8 +310,12 @@ fn verify_inner(layout: &Layout, name: &str, count: usize, r: &dyn Reporter) -> 
         let snapshot_path = path.display().to_string();
         let run = rustic.capture_bytes("dump", &["dump", &format!("latest:{snapshot_path}")])?;
         if !run.status.success() {
+            if let Some(msg) = repo_level_dump_failure(&run.stderr, run.log.as_deref()) {
+                bail!(msg);
+            }
             r.info(&format!("  · {snapshot_path} 不在最新快照裡（被排除規則擋掉，或建立於快照之後）"));
             unavailable += 1;
+            last_failure = Some((run.stderr, run.log));
             continue;
         }
         let local = std::fs::read(&path)
@@ -325,10 +331,18 @@ fn verify_inner(layout: &Layout, name: &str, count: usize, r: &dyn Reporter) -> 
     }
 
     if checked == 0 {
+        let last = match &last_failure {
+            Some((stderr, log)) => format!(
+                "\n最後一次 dump 的錯誤：{}{}",
+                first_error_line(stderr).unwrap_or_default(),
+                log_suffix(log.as_deref())
+            ),
+            None => String::new(),
+        };
         bail!(
             "取樣到的 {} 個檔案全都不在最新快照裡，無法驗證。\n\
              可能是還沒跑過 backup，也可能是快照裡的路徑形式與來源路徑不同。\n\
-             用 `rustic -P {name} ls latest` 看快照裡實際的路徑長什麼樣。",
+             用 `rustic -P {name} ls latest` 看快照裡實際的路徑長什麼樣。{last}",
             unavailable
         );
     }
@@ -342,6 +356,20 @@ fn verify_inner(layout: &Layout, name: &str, count: usize, r: &dyn Reporter) -> 
     }
     r.info(&format!("\n✔ 比對了 {checked} 個檔案，內容全部一致。"));
     Ok(())
+}
+
+/// dump 失敗的原因認得出是 repo 層級（密碼錯、授權失效、remote 不存在…）時回傳要給使用者的訊息；
+/// 認不出來回傳 `None`，由呼叫端當成「這個檔案不在快照裡」。
+fn repo_level_dump_failure(stderr: &str, log: Option<&Path>) -> Option<String> {
+    let plain = explain_failure(stderr)?;
+    Some(format!("{plain}（rustic dump 失敗{}）", log_suffix(log)))
+}
+
+fn log_suffix(log: Option<&Path>) -> String {
+    match log {
+        Some(p) => format!("，log：{}", p.display()),
+        None => String::new(),
+    }
 }
 
 /// 移除一個 job（DESIGN.md §8）。
@@ -527,8 +555,17 @@ mod tests {
         );
     }
 
-    fn layout_with_profile(dir: &Path, sources: &str) -> Layout {
+    /// `jobs/j/helper.toml` 存在、profile 不存在的 layout。
+    fn layout_with_job(dir: &Path) -> Layout {
         let layout = Layout::new(dir.join("root"), dir.join("cfg"));
+        let paths = layout.job("j");
+        std::fs::create_dir_all(paths.dir()).unwrap();
+        std::fs::write(paths.helper_file(), "").unwrap();
+        layout
+    }
+
+    fn layout_with_profile(dir: &Path, sources: &str) -> Layout {
+        let layout = layout_with_job(dir);
         std::fs::create_dir_all(layout.rustic_config_dir()).unwrap();
         std::fs::write(
             layout.rustic_profile("j"),
@@ -567,7 +604,7 @@ mod tests {
     #[test]
     fn verify_records_missing_profile() {
         let dir = tempfile::tempdir().unwrap();
-        let layout = Layout::new(dir.path().join("root"), dir.path().join("cfg"));
+        let layout = layout_with_job(dir.path());
         assert!(verify(&layout, "j", 5).is_err());
         let s = Status::try_load(&layout.job("j")).unwrap().unwrap();
         assert!(s.last["verify"].error.as_deref().unwrap().contains("不存在"));
@@ -577,10 +614,40 @@ mod tests {
     #[test]
     fn maintain_records_precheck_failure_under_forget() {
         let dir = tempfile::tempdir().unwrap();
-        let layout = Layout::new(dir.path().join("root"), dir.path().join("cfg"));
+        let layout = layout_with_job(dir.path());
         assert!(maintain(&layout, "j").is_err());
         let s = Status::try_load(&layout.job("j")).unwrap().unwrap();
         assert_ne!(s.last["forget"].exit_code, 0);
         assert!(s.last["forget"].error.is_some());
+    }
+
+    /// 失敗代表打錯 job 名稱跑 backup 會憑空建出 jobs/<名稱>/，之後被當成一個 job。
+    #[test]
+    fn failure_on_unknown_job_creates_no_job_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(dir.path().join("root"), dir.path().join("cfg"));
+        assert!(backup(&layout, "typo", false).is_err());
+        assert!(!layout.job("typo").dir().exists());
+    }
+
+    /// 失敗代表密碼錯、授權失效這類 repo 層級的錯誤被 verify 當成「檔案不在快照裡」，
+    /// 或一般的路徑找不到被誤報成 repo 壞掉。
+    #[test]
+    fn dump_failure_tells_repo_level_errors_from_missing_paths() {
+        let log = Path::new("state/dump-1.log");
+        let wrong_password =
+            "[ERROR] error: C002: No suitable key found for the given password.";
+        assert_eq!(
+            repo_level_dump_failure(wrong_password, Some(log)).as_deref(),
+            Some(format!("repo 密碼錯誤（rustic dump 失敗，log：{}）", log.display()).as_str())
+        );
+        let auth = "oauth2: cannot fetch token: \"invalid_grant\"";
+        assert!(
+            repo_level_dump_failure(auth, None)
+                .unwrap()
+                .starts_with("Google Drive 授權失效")
+        );
+        let missing = "[ERROR] error: path /src/a.txt not found in snapshot";
+        assert_eq!(repo_level_dump_failure(missing, Some(log)), None);
     }
 }
