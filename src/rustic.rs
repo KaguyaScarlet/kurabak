@@ -126,6 +126,7 @@ impl Rustic {
     /// 擷取原始位元組的 stdout（`dump` 出來的是檔案內容，不是文字）。
     pub fn capture_bytes(&self, verb: &str, args: &[&str]) -> Result<RunBytes> {
         self.check_profile()?;
+        process::ensure_open()?;
         let child = process::command(&self.exe)
             .arg("-P")
             .arg(&self.profile)
@@ -141,6 +142,9 @@ impl Rustic {
             .with_context(|| format!("執行 {} 失敗", self.exe.display()))?;
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
         let _ = self.write_log(verb, &stderr);
+        // 被 kill_all 中止的結果不能當成 rustic 自己的失敗：verify 會把它報成「不在最新快照裡」
+        // 然後去 dump 下一個檔案。
+        process::ensure_open()?;
         Ok(RunBytes {
             status: out.status,
             stdout: out.stdout,
@@ -151,6 +155,7 @@ impl Rustic {
     /// `stream_to_terminal` 同時控制 stdout 與 stderr 的即時轉發：備份要看得到進度，
     /// 查詢類指令則只要拿到結果。兩股輸出無論如何都會被收集起來。
     fn spawn(&self, verb: &str, args: &[&str], stream_to_terminal: bool) -> Result<Run> {
+        process::ensure_open()?;
         let mut cmd = process::command(&self.exe);
         cmd.arg("-P").arg(&self.profile).args(args);
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -204,6 +209,8 @@ impl Rustic {
         let stdout = stdout_handle.join().unwrap_or_default();
 
         let log = self.write_log(verb, &stderr).ok();
+        // 同 capture_bytes：被 kill_all 中止的結果改成錯誤回傳。
+        process::ensure_open()?;
         Ok(Run {
             status,
             stderr,
@@ -222,6 +229,7 @@ impl Rustic {
 
     /// `rustic --version` 的輸出，例如 `rustic 0.11.4`。
     pub fn version(&self) -> Result<String> {
+        process::ensure_open()?;
         let out = process::command(&self.exe)
             .arg("--version")
             .output()
