@@ -64,7 +64,7 @@ fn outcome(paths: &JobPaths, verb: &str, rec: &RunRecord) -> Result<Outcome, Str
 
 fn failure_reason(rec: &RunRecord, log: Option<&std::path::Path>) -> String {
     if let Some(e) = &rec.error {
-        return e.clone();
+        return explain_failure(e).map(|s| format!("{s}：{e}")).unwrap_or(e.clone());
     }
     if let Some(text) = log.and_then(|p| std::fs::read_to_string(p).ok()) {
         if let Some(s) = explain_failure(&text) {
@@ -179,7 +179,7 @@ fn apply_schedule(
     card.schedule = match scheduled(&job.backup_task_name()) {
         None => ScheduleState::Unsupported,
         Some(false) => ScheduleState::NotRegistered,
-        Some(true) => ScheduleState::Next(job.backup.next_after(last.unwrap_or(now))),
+        Some(true) => ScheduleState::Next(job.backup.next_after(now)),
     };
     if let (ScheduleState::Next(_), Some(last)) = (&card.schedule, last)
         && job::is_overdue(&job.backup, last, now)
@@ -263,16 +263,31 @@ pub fn copy_text(name: &str, failures: &[Failure]) -> String {
     out
 }
 
+/// 錯誤面板最多顯示每個 log 的最後這麼多位元組。
+const LOG_TAIL_BYTES: u64 = 256 * 1024;
+
 /// 錯誤面板的完整內容（設計 §6.1）：每項失敗的原因、log 位置與 log 內容（去掉 ANSI 色碼）。
 pub fn failure_detail(failures: &[Failure]) -> String {
+    failure_detail_capped(failures, LOG_TAIL_BYTES)
+}
+
+fn failure_detail_capped(failures: &[Failure], cap: u64) -> String {
     let parts: Vec<String> = failures
         .iter()
         .map(|f| {
             let mut s = f.line();
             if let Some(p) = &f.log {
                 s.push_str(&format!("\nlog：{}\n\n", p.display()));
-                match std::fs::read_to_string(p) {
-                    Ok(text) => s.push_str(strip_ansi(&text).trim_end()),
+                match read_tail(p, cap) {
+                    Ok((text, truncated)) => {
+                        if truncated {
+                            s.push_str(&format!(
+                                "（log 太長，只顯示最後 {} KiB，完整內容請開啟上面的檔案）\n",
+                                cap / 1024
+                            ));
+                        }
+                        s.push_str(strip_ansi(&text).trim_end());
+                    }
                     Err(e) => s.push_str(&format!("（讀不到 log：{e}）")),
                 }
             }
@@ -280,6 +295,21 @@ pub fn failure_detail(failures: &[Failure]) -> String {
         })
         .collect();
     parts.join("\n\n")
+}
+
+/// 檔案最後 `cap` 位元組；有截斷時第二個值為 true。截斷處可能切在 UTF-8 字元中間，
+/// 以 lossy 轉換處理。
+fn read_tail(path: &std::path::Path, cap: u64) -> std::io::Result<(String, bool)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let truncated = len > cap;
+    if truncated {
+        file.seek(SeekFrom::Start(len - cap))?;
+    }
+    let mut bytes = Vec::new();
+    file.take(cap).read_to_end(&mut bytes)?;
+    Ok((String::from_utf8_lossy(&bytes).into_owned(), truncated))
 }
 
 /// "5 小時前"、"3 天前"、"剛剛"（< 1 分鐘）
@@ -347,8 +377,25 @@ log = "check.log"
         )
         .unwrap();
         let c = load_card(&layout, "j", now(), |_| None);
-        assert_eq!(c.backup.unwrap().reason.as_deref(), Some("以下來源路徑不存在：D:\\x"));
+        assert_eq!(
+            c.backup.unwrap().reason.as_deref(),
+            Some("備份來源找不到（磁碟沒接上？）：以下來源路徑不存在：D:\\x")
+        );
         assert_eq!(c.maintain.unwrap().reason.as_deref(), Some("repo 密碼錯誤"));
+    }
+
+    /// 失敗代表超過上限的 log 被整個讀進面板，或截斷了卻沒有告訴使用者。
+    #[test]
+    fn failure_detail_shows_only_log_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("big.log");
+        std::fs::write(&log, format!("{}\nlast line\n", "x".repeat(4096))).unwrap();
+        let f = [Failure { label: "備份".into(), reason: "壞了".into(), log: Some(log.clone()) }];
+        let text = failure_detail_capped(&f, 2048);
+        assert!(text.contains("只顯示最後 2 KiB"), "{text}");
+        assert!(text.ends_with("last line"));
+        assert!(text.len() < 2048 + 300, "{}", text.len());
+        assert!(!failure_detail_capped(&f, 1 << 20).contains("只顯示最後"));
     }
 
     /// 失敗代表 log 讀不到時卡片被拖垮，或失敗被顯示成成功。
@@ -406,7 +453,8 @@ exit-code = 0
         assert!(c.backup.unwrap().ok);
     }
 
-    /// 失敗代表從沒跑過排程的 job 被誤報逾期，或真的沒跑的不報。
+    /// 失敗代表從沒跑過排程的 job 被誤報逾期，或真的沒跑的不報，
+    /// 或逾期時「下次備份」顯示成已經過去的時刻。
     #[test]
     fn overdue_only_when_scheduled() {
         let (_d, layout) = setup(Some(
@@ -414,7 +462,7 @@ exit-code = 0
         ));
         let c = load_card(&layout, "j", now(), |_| Some(true));
         assert_eq!(c.overdue_since, Some(datetime(2026, 11, 2, 3, 0, 0, 0)));
-        assert_eq!(c.schedule, ScheduleState::Next(datetime(2026, 11, 2, 3, 0, 0, 0)));
+        assert_eq!(c.schedule, ScheduleState::Next(datetime(2026, 11, 7, 3, 0, 0, 0)));
         let c = load_card(&layout, "j", now(), |_| Some(false));
         assert_eq!(c.overdue_since, None);
         assert_eq!(c.schedule, ScheduleState::NotRegistered);

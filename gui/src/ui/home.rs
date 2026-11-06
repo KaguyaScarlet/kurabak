@@ -99,8 +99,8 @@ impl Home {
         this
     }
 
-    /// 重新讀所有 job 的本機狀態。Windows 上會為每個 job 查一次排程（啟動 schtasks），
-    /// 所以放到背景執行。
+    /// 重新讀所有 job 的本機狀態。Windows 上會為每個 job 經 COM 查一次工作排程器
+    /// （`schedule::exists`），所以放到背景執行。
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(layout) = self.layout.clone() else {
             return;
@@ -185,8 +185,8 @@ impl Home {
         cx.notify();
     }
 
-    fn show_detail(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(card) = self.cards.get(ix) else {
+    fn show_detail(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(card) = self.cards.iter().find(|c| c.name == name) else {
             return;
         };
         let fails = failures(card);
@@ -436,13 +436,14 @@ impl Home {
                 if let Some(l) = &live_failure {
                     text.insert_str(card.name.len(), &format!("\n{l}"));
                 }
+                let name = card.name.clone();
                 row.child(
                     Button::new(("detail", ix))
                         .flex_shrink_0()
                         .small()
                         .label("詳細")
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.show_detail(ix, window, cx)
+                            this.show_detail(&name, window, cx)
                         })),
                 )
                 .child(
@@ -653,6 +654,7 @@ mod tests {
         assert_eq!(card_log(&c), Some(PathBuf::from("b.log")));
     }
 
+    /// 失敗代表卡片上的結果行少了成敗符號、時間或相對時間，或失敗沒有標出「失敗」。
     #[::core::prelude::v1::test]
     fn outcome_line_text() {
         let now = datetime(2026, 11, 6, 8, 0, 0, 0);

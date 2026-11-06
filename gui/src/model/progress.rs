@@ -21,8 +21,8 @@ struct RawStatus {
 }
 
 /// 在一行中找 `{"message_type":"status"` 開頭的 JSON 並解析；其他行回傳 None。
-/// rustic 0.11.4 的進度 JSON 與 `[INFO]` 訊息都寫在 stderr，可能擠在同一行，
-/// 所以從前綴出現的位置開始解析，忽略 JSON 之後的內容。
+/// rustic 0.11.4 的進度 JSON 可能出現在 stdout 或 stderr（呼叫端不區分兩者），
+/// 也可能和 `[INFO]` 訊息擠在同一行，所以從前綴出現的位置開始解析，忽略 JSON 之後的內容。
 pub fn parse_progress_line(line: &str) -> Option<BackupProgress> {
     let start = line.find(STATUS_PREFIX)?;
     let mut values = serde_json::Deserializer::from_str(&line[start..]).into_iter::<RawStatus>();
