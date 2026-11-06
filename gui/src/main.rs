@@ -22,6 +22,15 @@ struct Shell {
 }
 
 impl Shell {
+    /// 首頁的操作，或還原畫面的 dry-run／還原正在進行
+    fn busy(&self, cx: &App) -> bool {
+        let restoring = self
+            .restore
+            .as_ref()
+            .is_some_and(|(v, _)| v.read(cx).is_restoring());
+        close_needs_confirm(self.home.read(cx).ops_running(), restoring)
+    }
+
     fn new(layout: anyhow::Result<Layout>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let kept = layout.as_ref().ok().cloned();
         let home = cx.new(|cx| Home::new(layout, window, cx));
@@ -34,7 +43,7 @@ impl Shell {
             };
             home.update(cx, |home, cx| home.start_op(job.clone(), kind, cx));
         });
-        confirm_close_when_busy(home.clone(), window, cx);
+        confirm_close_when_busy(cx.weak_entity(), window, cx);
         Self {
             layout: kept,
             home,
@@ -66,10 +75,11 @@ const ABORT_WAIT: Duration = Duration::from_secs(5);
 
 /// 有操作執行中時，關閉視窗要先確認（設計 §5.4）。確認後中止所有 rustic 子行程並結束程式：
 /// `process::kill_all` 不可復原，之後本程式無法再啟動 rustic，所以不能只關掉視窗。
-fn confirm_close_when_busy(home: Entity<Home>, window: &mut Window, cx: &mut App) {
+fn confirm_close_when_busy(shell: WeakEntity<Shell>, window: &mut Window, cx: &mut App) {
     let asking = Rc::new(Cell::new(false));
+    let busy = move |cx: &App| shell.upgrade().is_some_and(|s| s.read(cx).busy(cx));
     window.on_window_should_close(cx, move |window, cx| {
-        if !home.read(cx).ops_running() {
+        if !busy(cx) {
             return true;
         }
         if asking.replace(true) {
@@ -83,7 +93,7 @@ fn confirm_close_when_busy(home: Entity<Home>, window: &mut Window, cx: &mut App
             &["中斷並關閉", "取消"],
             cx,
         );
-        let (home, asking) = (home.clone(), asking.clone());
+        let (busy, asking) = (busy.clone(), asking.clone());
         cx.spawn(async move |cx| {
             if answer.await != Ok(0) {
                 applog::line("使用者取消關閉");
@@ -94,7 +104,7 @@ fn confirm_close_when_busy(home: Entity<Home>, window: &mut Window, cx: &mut App
             rustic_helper::process::kill_all();
             let step = Duration::from_millis(100);
             let mut waited = Duration::ZERO;
-            while waited < ABORT_WAIT && cx.update(|cx| home.read(cx).ops_running()) {
+            while waited < ABORT_WAIT && cx.update(|cx| busy(cx)) {
                 cx.background_executor().timer(step).await;
                 waited += step;
             }
@@ -106,6 +116,12 @@ fn confirm_close_when_busy(home: Entity<Home>, window: &mut Window, cx: &mut App
         .detach();
         false
     });
+}
+
+/// 還原的 dry-run 與 restore 也會啟動 rustic；Windows 上父行程結束時子行程不會跟著結束，
+/// 沒確認就關閉會留下繼續寫檔的 rustic（設計 §5.4）。
+fn close_needs_confirm(home_running: bool, restoring: bool) -> bool {
+    home_running || restoring
 }
 
 impl Render for Shell {
@@ -140,4 +156,18 @@ fn main() {
             gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Shell::new(layout, window, cx)))
                 .expect("Failed to open window");
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 失敗代表首頁操作或還原進行中時，關閉視窗不會先確認就直接中斷。
+    #[::core::prelude::v1::test]
+    fn close_confirm_covers_home_ops_and_restore() {
+        assert!(!close_needs_confirm(false, false));
+        assert!(close_needs_confirm(true, false));
+        assert!(close_needs_confirm(false, true));
+        assert!(close_needs_confirm(true, true));
+    }
 }

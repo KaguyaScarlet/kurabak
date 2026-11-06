@@ -370,6 +370,11 @@ impl RestoreView {
         })
     }
 
+    /// 還原前的 dry-run、覆寫確認或還原本身正在進行
+    pub fn is_restoring(&self) -> bool {
+        self.restoring
+    }
+
     fn set_status(&mut self, status: Status, cx: &mut Context<Self>) {
         self.status = status;
         cx.notify();
