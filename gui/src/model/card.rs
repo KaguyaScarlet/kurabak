@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use jiff::civil::DateTime;
 use rustic_helper::job::{self, Job};
 use rustic_helper::paths::{JobPaths, Layout};
-use rustic_helper::rustic::{RunRecord, Status, explain_failure, first_error_line};
+use rustic_helper::rustic::{RunRecord, Status, explain_failure, first_error_line, strip_ansi};
 use rustic_helper::verbs::load_job;
 
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
@@ -206,6 +206,82 @@ fn real_scheduled(_task: &str) -> Option<bool> {
     None
 }
 
+/// 卡片上的一項失敗。
+#[derive(Debug, Clone, PartialEq)]
+pub struct Failure {
+    pub label: String,
+    pub reason: String,
+    pub log: Option<PathBuf>,
+}
+
+impl Failure {
+    /// 卡片上顯示的那一句
+    pub fn line(&self) -> String {
+        format!("{}：{}", self.label, self.reason)
+    }
+}
+
+/// 卡片上所有的失敗項目，依設定檔、狀態檔、備份、維護、verify 的順序。
+pub fn failures(card: &JobCard) -> Vec<Failure> {
+    let mut all = vec![];
+    let mut push = |label: &str, reason: &str, log: Option<&PathBuf>| {
+        all.push(Failure {
+            label: label.to_string(),
+            reason: reason.to_string(),
+            log: log.cloned(),
+        })
+    };
+    if let Some(e) = &card.config_error {
+        push("設定檔讀取失敗", e, None);
+    }
+    if let StatusState::Broken(e) = &card.status {
+        push("狀態未知", e, None);
+    }
+    let backup = if card.backup_is_seed { "備份（seed）" } else { "備份" };
+    for (label, o) in [
+        (backup, &card.backup),
+        ("維護", &card.maintain),
+        ("verify", &card.verify),
+    ] {
+        if let Some(Outcome { reason: Some(r), log, .. }) = o {
+            push(label, r, log.as_ref());
+        }
+    }
+    all
+}
+
+/// 「複製錯誤」的內容：job 名稱，每項失敗一句，有 log 的附上路徑。
+pub fn copy_text(name: &str, failures: &[Failure]) -> String {
+    let mut out = name.to_string();
+    for f in failures {
+        out.push('\n');
+        out.push_str(&f.line());
+        if let Some(p) = &f.log {
+            out.push_str(&format!("\nlog：{}", p.display()));
+        }
+    }
+    out
+}
+
+/// 錯誤面板的完整內容（設計 §6.1）：每項失敗的原因、log 位置與 log 內容（去掉 ANSI 色碼）。
+pub fn failure_detail(failures: &[Failure]) -> String {
+    let parts: Vec<String> = failures
+        .iter()
+        .map(|f| {
+            let mut s = f.line();
+            if let Some(p) = &f.log {
+                s.push_str(&format!("\nlog：{}\n\n", p.display()));
+                match std::fs::read_to_string(p) {
+                    Ok(text) => s.push_str(strip_ansi(&text).trim_end()),
+                    Err(e) => s.push_str(&format!("（讀不到 log：{e}）")),
+                }
+            }
+            s
+        })
+        .collect();
+    parts.join("\n\n")
+}
+
 /// "5 小時前"、"3 天前"、"剛剛"（< 1 分鐘）
 pub fn relative(t: DateTime, now: DateTime) -> String {
     let secs = now.duration_since(t).as_secs();
@@ -369,6 +445,44 @@ exit-code = 0
         let cards = load_cards(&layout, now()).unwrap();
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0].name, "j");
+    }
+
+    /// 失敗代表卡片的「複製錯誤」或錯誤面板少了 log 位置、log 原文，或 ANSI 色碼沒去掉，
+    /// 使用者無法把失敗原因完整貼給別人。
+    #[test]
+    fn failure_detail_has_log_path_and_contents() {
+        let (_d, layout) = setup(Some(
+            r#"
+[last.backup]
+finished = "2026-11-06 03:00:00"
+exit-code = -1
+error = "來源不見了"
+
+[last.verify]
+finished = "2026-11-06 05:00:00"
+exit-code = 1
+log = "verify.log"
+"#,
+        ));
+        let log = layout.job("j").state_dir().join("verify.log");
+        std::fs::write(&log, "\u{1b}[31merror:\u{1b}[0m boom\n").unwrap();
+        let c = load_card(&layout, "j", now(), |_| None);
+        let f = failures(&c);
+        assert_eq!(
+            f.iter().map(Failure::line).collect::<Vec<_>>(),
+            ["備份：來源不見了", "verify：boom"]
+        );
+        assert_eq!(
+            copy_text("j", &f),
+            format!("j\n備份：來源不見了\nverify：boom\nlog：{}", log.display())
+        );
+        assert_eq!(
+            failure_detail(&f),
+            format!(
+                "備份：來源不見了\n\nverify：boom\nlog：{}\n\nerror: boom",
+                log.display()
+            )
+        );
     }
 
     #[test]

@@ -10,6 +10,7 @@ use rustic_helper::rustic::{Run, Rustic, strip_ansi};
 use serde::Deserialize;
 
 use crate::applog;
+use crate::model::progress::{repo_size, snapshot_count};
 use crate::model::snapshot::{RestoreSummary, parse_restore_summary};
 
 pub struct SnapshotInfo {
@@ -136,6 +137,27 @@ pub fn restore(layout: &Layout, job: &str, source: &str, target: &Path) -> Resul
     let target = path_arg(target)?;
     capture(layout, job, "restore", &["restore", source, target])?;
     Ok(())
+}
+
+pub struct RepoUsage {
+    pub bytes: u64,
+    pub snapshots: u64,
+}
+
+/// `rustic repoinfo --json`：repo 佔用的大小與快照數。會連遠端。
+pub fn repo_usage(layout: &Layout, job: &str) -> Result<RepoUsage> {
+    let run = capture(layout, job, "repoinfo", &["repoinfo", "--json"])?;
+    let json = run.stdout.as_bytes();
+    let usage = RepoUsage {
+        bytes: repo_size(json)?,
+        snapshots: snapshot_count(json)?,
+    };
+    applog::line(&format!(
+        "{job}：空間用量 {}，{} 個快照",
+        human_size(usage.bytes),
+        usage.snapshots
+    ));
+    Ok(usage)
 }
 
 fn path_arg(p: &Path) -> Result<&str> {

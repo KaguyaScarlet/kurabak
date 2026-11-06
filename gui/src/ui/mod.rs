@@ -1,3 +1,4 @@
+pub mod actions;
 pub mod error_panel;
 pub mod home;
 pub mod restore;

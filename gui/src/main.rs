@@ -4,8 +4,13 @@ mod applog;
 mod model;
 mod ui;
 
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
 use gpui_kit::*;
 use rustic_helper::paths::Layout;
+use ui::actions::OpKind;
 use ui::home::{Home, HomeEvent};
 use ui::restore::{RestoreEvent, RestoreView};
 
@@ -21,16 +26,15 @@ impl Shell {
         let kept = layout.as_ref().ok().cloned();
         let home = cx.new(|cx| Home::new(layout, window, cx));
         let events = cx.subscribe_in(&home, window, |this, home, ev: &HomeEvent, window, cx| {
-            let (what, job) = match ev {
+            let (kind, job) = match ev {
                 HomeEvent::OpenRestore(j) => return this.open_restore(j.clone(), window, cx),
-                HomeEvent::Usage(j) => ("空間用量", j),
-                HomeEvent::Backup(j) => ("立刻備份", j),
-                HomeEvent::Verify(j) => ("verify", j),
+                HomeEvent::Usage(j) => (OpKind::Usage, j),
+                HomeEvent::Backup(j) => (OpKind::Backup, j),
+                HomeEvent::Verify(j) => (OpKind::Verify, j),
             };
-            let msg = format!("{job}：{what} 尚未實作");
-            applog::line(&msg);
-            home.update(cx, |home, cx| home.set_notice(msg, cx));
+            home.update(cx, |home, cx| home.start_op(job.clone(), kind, cx));
         });
+        confirm_close_when_busy(home.clone(), window, cx);
         Self {
             layout: kept,
             home,
@@ -55,6 +59,53 @@ impl Shell {
         self.restore = Some((view, sub));
         cx.notify();
     }
+}
+
+/// 被中止的操作要寫進 status.toml（lib 在子行程結束後記錄），所以中止後先等它們收尾再結束程式。
+const ABORT_WAIT: Duration = Duration::from_secs(5);
+
+/// 有操作執行中時，關閉視窗要先確認（設計 §5.4）。確認後中止所有 rustic 子行程並結束程式：
+/// `process::kill_all` 不可復原，之後本程式無法再啟動 rustic，所以不能只關掉視窗。
+fn confirm_close_when_busy(home: Entity<Home>, window: &mut Window, cx: &mut App) {
+    let asking = Rc::new(Cell::new(false));
+    window.on_window_should_close(cx, move |window, cx| {
+        if !home.read(cx).ops_running() {
+            return true;
+        }
+        if asking.replace(true) {
+            return false;
+        }
+        applog::line("關閉視窗：有操作正在執行，詢問是否中斷");
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "有操作正在執行，關閉會中斷它。",
+            None,
+            &["中斷並關閉", "取消"],
+            cx,
+        );
+        let (home, asking) = (home.clone(), asking.clone());
+        cx.spawn(async move |cx| {
+            if answer.await != Ok(0) {
+                applog::line("使用者取消關閉");
+                asking.set(false);
+                return;
+            }
+            applog::line("使用者確認關閉：中止所有 rustic 子行程");
+            rustic_helper::process::kill_all();
+            let step = Duration::from_millis(100);
+            let mut waited = Duration::ZERO;
+            while waited < ABORT_WAIT && cx.update(|cx| home.read(cx).ops_running()) {
+                cx.background_executor().timer(step).await;
+                waited += step;
+            }
+            if waited >= ABORT_WAIT {
+                applog::line("等候被中止的操作收尾逾時，直接結束");
+            }
+            cx.update(|cx| cx.quit());
+        })
+        .detach();
+        false
+    });
 }
 
 impl Render for Shell {

@@ -1,10 +1,10 @@
 //! 首頁：每個 job 一張卡片（mockup 版面 A）。資料只讀本機檔案。
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::component::button::*;
+use gpui_kit::component::progress::Progress;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -12,7 +12,12 @@ use jiff::civil::DateTime;
 use rustic_helper::paths::Layout;
 
 use crate::applog;
-use crate::model::card::{JobCard, Outcome, ScheduleState, StatusState, load_cards, relative};
+use crate::model::card::{
+    JobCard, Outcome, ScheduleState, StatusState, copy_text, failure_detail, failures, load_cards,
+    relative,
+};
+use crate::model::query::human_size;
+use crate::ui::actions::{self, Finished, OpEvent, OpKind, Ops};
 use crate::ui::error_panel::{ErrorPanel, error_panel};
 
 const REFRESH_EVERY: Duration = Duration::from_secs(30);
@@ -35,8 +40,11 @@ pub struct Home {
     load_error: Option<String>,
     error_view: Option<(String, Entity<ErrorPanel>)>,
     loading: bool,
-    /// 有操作執行中的 job；這些卡片的按鈕停用
-    busy: HashSet<String>,
+    /// 讀取中又被要求重新讀取：讀取開始後才寫入的 status.toml 要再讀一次
+    reload_again: bool,
+    ops: Ops,
+    /// 「詳細」打開的錯誤面板
+    detail: Option<Entity<ErrorPanel>>,
     notice: Option<SharedString>,
     _poll: Task<()>,
     _activation: Subscription,
@@ -80,7 +88,9 @@ impl Home {
             load_error,
             error_view: None,
             loading: false,
-            busy: HashSet::new(),
+            reload_again: false,
+            ops: Ops::default(),
+            detail: None,
             notice: None,
             _poll: poll,
             _activation: activation,
@@ -96,6 +106,7 @@ impl Home {
             return;
         };
         if self.loading {
+            self.reload_again = true;
             return;
         }
         self.loading = true;
@@ -107,6 +118,9 @@ impl Home {
             this.update(cx, |this, cx| {
                 this.loading = false;
                 this.loaded_at = at;
+                if std::mem::take(&mut this.reload_again) {
+                    this.refresh(cx);
+                }
                 match res {
                     Ok(cards) => {
                         this.cards = cards;
@@ -128,6 +142,73 @@ impl Home {
         .detach();
     }
 
+    pub fn ops_running(&self) -> bool {
+        self.ops.any_running()
+    }
+
+    /// 該 job 已有操作在跑時不做任何事（按鈕本來就停用）。
+    pub fn start_op(&mut self, job: String, kind: OpKind, cx: &mut Context<Self>) {
+        let Some(layout) = self.layout.clone() else {
+            return;
+        };
+        if !self.ops.start(&job, kind) {
+            return;
+        }
+        cx.notify();
+        let rx = match actions::spawn(layout, job.clone(), kind) {
+            Ok(rx) => rx,
+            Err(e) => {
+                let msg = format!("無法建立執行緒：{e}");
+                applog::line(&format!("{job}：{}{msg}", kind.label()));
+                self.on_op_event(&job, OpEvent::Done(Err(msg)), cx);
+                return;
+            }
+        };
+        cx.spawn(async move |this, cx| {
+            while let Ok(ev) = rx.recv().await {
+                let done = matches!(ev, OpEvent::Done(_));
+                if this.update(cx, |this, cx| this.on_op_event(&job, ev, cx)).is_err() || done {
+                    return;
+                }
+            }
+            let msg = "執行緒意外結束，沒有回報結果（gui.log 可能有 panic 訊息）".to_string();
+            this.update(cx, |this, cx| this.on_op_event(&job, OpEvent::Done(Err(msg)), cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn on_op_event(&mut self, job: &str, ev: OpEvent, cx: &mut Context<Self>) {
+        if self.ops.apply(job, ev) {
+            self.refresh(cx);
+        }
+        cx.notify();
+    }
+
+    fn show_detail(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(card) = self.cards.get(ix) else {
+            return;
+        };
+        let fails = failures(card);
+        let live = self.ops.finished(&card.name);
+        let mut parts: Vec<String> = live.and_then(Finished::failure_detail).into_iter().collect();
+        if !fails.is_empty() {
+            parts.push(failure_detail(&fails));
+        }
+        let summary = live
+            .and_then(Finished::failure_line)
+            .or_else(|| fails.first().map(|f| f.line()))
+            .unwrap_or_default();
+        let panel = error_panel(
+            &format!("{}：{summary}", card.name),
+            &parts.join("\n\n"),
+            window,
+            cx,
+        );
+        self.detail = Some(panel);
+        cx.notify();
+    }
+
     pub fn set_notice(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.notice = Some(text.into());
         cx.notify();
@@ -143,15 +224,15 @@ impl Home {
 
     fn render_card(&self, ix: usize, card: &JobCard, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (ok, bad, warn, muted) = (
+        let (ok, bad, warn, muted, fg) = (
             theme.success,
             theme.danger,
             theme.warning,
             theme.muted_foreground,
+            theme.foreground,
         );
         let now = self.loaded_at;
         let mut lines: Vec<AnyElement> = vec![];
-        let mut errors: Vec<String> = vec![];
         let line = |text: String, color: Hsla| -> AnyElement {
             div()
                 .min_w_0()
@@ -174,15 +255,13 @@ impl Home {
 
         if let Some(e) = &card.config_error {
             let text = format!("設定檔讀取失敗：{e}");
-            lines.push(reason(("config-error", ix), text.clone(), bad));
-            errors.push(text);
+            lines.push(reason(("config-error", ix), text, bad));
         }
 
         match &card.status {
             StatusState::Broken(e) => {
                 let text = format!("狀態未知：{e}");
-                lines.push(reason(("status-error", ix), text.clone(), bad));
-                errors.push(text);
+                lines.push(reason(("status-error", ix), text, bad));
             }
             StatusState::Ok | StatusState::Missing => {
                 let label = if card.backup_is_seed {
@@ -197,7 +276,6 @@ impl Home {
                         lines.push(line(outcome_text(label, o, now), color));
                         if let Some(r) = &o.reason {
                             lines.push(reason(("backup-reason", ix), r.clone(), bad));
-                            errors.push(format!("{label}：{r}"));
                         }
                         if let Some(due) = card.overdue_since {
                             lines.push(line(
@@ -224,7 +302,6 @@ impl Home {
                             ));
                             if let Some(r) = &o.reason {
                                 lines.push(reason((id, ix), r.clone(), bad));
-                                errors.push(format!("{label}：{r}"));
                             }
                         }
                     }
@@ -240,8 +317,64 @@ impl Home {
         };
         lines.push(line(schedule, color));
 
-        let failed = !errors.is_empty();
-        let busy = self.busy.contains(&card.name);
+        let running = self.ops.running(&card.name);
+        if let Some(run) = running {
+            match run.kind {
+                OpKind::Usage => lines.push(line("查詢空間用量中…".into(), muted)),
+                OpKind::Backup => {
+                    let text = match run.progress {
+                        Some(p) => format!(
+                            "備份中 {:.0}%（{} / {}）",
+                            p.percent,
+                            human_size(p.bytes_done),
+                            human_size(p.total_bytes)
+                        ),
+                        None => "備份中，準備中…".into(),
+                    };
+                    lines.push(line(text, muted));
+                    let bar = Progress::new(("backup-progress", ix));
+                    lines.push(match run.progress {
+                        Some(p) => bar.value(p.percent as f32).into_any_element(),
+                        None => bar.loading(true).into_any_element(),
+                    });
+                }
+                OpKind::Verify => {
+                    lines.push(line("verify 中…".into(), muted));
+                    lines.push(
+                        div()
+                            .id(("verify-lines", ix))
+                            .min_w_0()
+                            .max_h(px(96.))
+                            .overflow_y_scroll()
+                            .text_sm()
+                            .children(run.lines.iter().map(|l| div().child(l.clone())))
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+        let live = self.ops.finished(&card.name);
+        match live {
+            Some(Finished::Usage(u)) => lines.push(line(
+                format!("空間用量 {}，{} 個快照", human_size(u.bytes), u.snapshots),
+                fg,
+            )),
+            Some(f) => {
+                if let Some(text) = f.failure_line() {
+                    lines.push(reason(("live-error", ix), format!("✘ {text}"), bad));
+                }
+            }
+            None => {}
+        }
+
+        let fails = failures(card);
+        let live_failure = live.and_then(Finished::failure_line);
+        let failed = !fails.is_empty() || live_failure.is_some();
+        let busy = running.is_some();
+        let usage_label = match running {
+            Some(r) if r.kind == OpKind::Usage => "讀取中…",
+            _ => "空間用量",
+        };
         let log = card_log(card);
         let name = card.name.clone();
         let emit = |ev: fn(String) -> HomeEvent| {
@@ -255,6 +388,7 @@ impl Home {
             .mt_2()
             .child(
                 Button::new(("restore", ix))
+                    .flex_shrink_0()
                     .primary()
                     .small()
                     .label("還原檔案")
@@ -263,13 +397,15 @@ impl Home {
             )
             .child(
                 Button::new(("usage", ix))
+                    .flex_shrink_0()
                     .small()
-                    .label("空間用量")
+                    .label(usage_label)
                     .disabled(busy)
                     .on_click(emit(HomeEvent::Usage)),
             )
             .child(
                 Button::new(("backup", ix))
+                    .flex_shrink_0()
                     .small()
                     .label("立刻備份")
                     .disabled(busy)
@@ -277,6 +413,7 @@ impl Home {
             )
             .child(
                 Button::new(("verify", ix))
+                    .flex_shrink_0()
                     .small()
                     .label("verify")
                     .disabled(busy)
@@ -284,6 +421,7 @@ impl Home {
             )
             .child(
                 Button::new(("log", ix))
+                    .flex_shrink_0()
                     .small()
                     .label("看 log")
                     .disabled(log.is_none())
@@ -294,9 +432,22 @@ impl Home {
                     })),
             )
             .when(failed, |row| {
-                let text = format!("{}\n{}", card.name, errors.join("\n"));
+                let mut text = copy_text(&card.name, &fails);
+                if let Some(l) = &live_failure {
+                    text.insert_str(card.name.len(), &format!("\n{l}"));
+                }
                 row.child(
+                    Button::new(("detail", ix))
+                        .flex_shrink_0()
+                        .small()
+                        .label("詳細")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.show_detail(ix, window, cx)
+                        })),
+                )
+                .child(
                     Button::new(("copy", ix))
+                        .flex_shrink_0()
                         .small()
                         .label("複製錯誤")
                         .on_click(move |_, _, cx| {
@@ -385,7 +536,10 @@ impl Render for Home {
                     .flex_shrink_0()
                     .small()
                     .label("重新整理")
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.ops.clear_finished();
+                        this.refresh(cx);
+                    })),
             )
             .when_some(root, |bar, root| {
                 bar.child(
@@ -419,12 +573,27 @@ impl Render for Home {
                 .enumerate()
                 .map(|(ix, c)| self.render_card(ix, c, cx).into_any_element())
                 .collect();
-            div()
-                .grid()
-                .grid_cols(3)
-                .gap_3()
-                .p_3()
-                .children(cards)
+            let detail = self.detail.as_ref().map(|panel| {
+                v_flex()
+                    .gap_1()
+                    .px_3()
+                    .pt_3()
+                    .child(panel.clone())
+                    .child(
+                        h_flex().justify_end().child(
+                            Button::new("close-detail")
+                                .small()
+                                .label("關閉詳細")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.detail = None;
+                                    cx.notify();
+                                })),
+                        ),
+                    )
+            });
+            v_flex()
+                .children(detail)
+                .child(div().grid().grid_cols(3).gap_3().p_3().children(cards))
                 .into_any_element()
         };
 
