@@ -384,6 +384,15 @@ impl Status {
         )
     }
 
+    /// 記錄一次沒有 rustic `Run` 的成功執行（如 verify）。
+    pub fn record_ok(paths: &JobPaths, verb: &str) -> Result<()> {
+        Self::store(
+            paths,
+            verb,
+            RunRecord { finished: now_string(), exit_code: 0, log: None, error: None },
+        )
+    }
+
     fn store(paths: &JobPaths, verb: &str, record: RunRecord) -> Result<()> {
         let mut status = Self::load(paths);
         status.last.insert(verb.to_string(), record);

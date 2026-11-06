@@ -159,8 +159,43 @@ fn sleep_with_notice(d: Duration) {
     std::thread::sleep(d);
 }
 
+/// 動詞失敗時要寫進 status.toml 的位置；`recorded` 為 true 代表 rustic 已執行且已由 `Status::record` 記過。
+struct FailureSite {
+    verb: &'static str,
+    recorded: bool,
+}
+
+impl FailureSite {
+    fn new(verb: &'static str) -> Self {
+        Self { verb, recorded: false }
+    }
+}
+
+/// `result` 失敗且尚未記錄時寫入 `error`；寫入本身失敗不會蓋掉原本的錯誤。
+fn record_failure(
+    layout: &Layout,
+    name: &str,
+    site: &FailureSite,
+    result: Result<()>,
+) -> Result<()> {
+    if let Err(e) = &result {
+        if !site.recorded {
+            if let Err(rec) = Status::record_error(&layout.job(name), site.verb, &format!("{e:#}")) {
+                eprintln!("警告：無法把失敗寫入狀態檔：{rec:#}");
+            }
+        }
+    }
+    result
+}
+
 /// 增量備份（排程用）。
 pub fn backup(layout: &Layout, name: &str, dry_run: bool) -> Result<()> {
+    let mut site = FailureSite::new("backup");
+    let result = backup_inner(layout, name, dry_run, &mut site);
+    record_failure(layout, name, &site, result)
+}
+
+fn backup_inner(layout: &Layout, name: &str, dry_run: bool, site: &mut FailureSite) -> Result<()> {
     let profile = load_profile(layout, name)?;
     profile.check_sources_exist()?;
     profile.check_iglobs()?;
@@ -172,6 +207,7 @@ pub fn backup(layout: &Layout, name: &str, dry_run: bool) -> Result<()> {
     }
     let run = rustic.run("backup", &args)?;
     Status::record(&paths, "backup", &run)?;
+    site.recorded = true;
     run.require_success("備份")?;
     report_skipped(&run.stderr);
     Ok(())
@@ -179,6 +215,12 @@ pub fn backup(layout: &Layout, name: &str, dry_run: bool) -> Result<()> {
 
 /// forget + prune + check。
 pub fn maintain(layout: &Layout, name: &str) -> Result<()> {
+    let mut site = FailureSite::new("forget");
+    let result = maintain_inner(layout, name, &mut site);
+    record_failure(layout, name, &site, result)
+}
+
+fn maintain_inner(layout: &Layout, name: &str, site: &mut FailureSite) -> Result<()> {
     let profile = load_profile(layout, name)?;
     profile.check_labels(name)?;
     let paths = layout.job(name);
@@ -189,8 +231,11 @@ pub fn maintain(layout: &Layout, name: &str) -> Result<()> {
         ("check", vec!["check"]),
     ] {
         println!("\n── {verb} ──");
+        site.verb = verb;
+        site.recorded = false;
         let run = rustic.run(verb, &args)?;
         Status::record(&paths, verb, &run)?;
+        site.recorded = true;
         run.require_success(verb)?;
     }
     println!("\n✔ 維護完成。");
@@ -202,6 +247,15 @@ pub fn maintain(layout: &Layout, name: &str) -> Result<()> {
 /// 取樣是從**來源路徑**挑檔案而不是從快照列表挑：這樣比對的兩邊一邊是磁碟上的真實
 /// 檔案、一邊是 repo 裡的內容，真的驗到了「還原出來的東西跟原檔一樣」。
 pub fn verify(layout: &Layout, name: &str, count: usize) -> Result<()> {
+    let site = FailureSite::new("verify");
+    let result = verify_inner(layout, name, count);
+    if result.is_ok() {
+        Status::record_ok(&layout.job(name), "verify")?;
+    }
+    record_failure(layout, name, &site, result)
+}
+
+fn verify_inner(layout: &Layout, name: &str, count: usize) -> Result<()> {
     let profile = load_profile(layout, name)?;
     let rustic = Rustic::new(layout, name);
 
@@ -444,5 +498,62 @@ mod tests {
             sha256(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    fn layout_with_profile(dir: &Path, sources: &str) -> Layout {
+        let layout = Layout::new(dir.join("root"), dir.join("cfg"));
+        std::fs::create_dir_all(layout.rustic_config_dir()).unwrap();
+        std::fs::write(
+            layout.rustic_profile("j"),
+            format!("[[backup.snapshots]]\nsources = [{sources}]\n"),
+        )
+        .unwrap();
+        layout
+    }
+
+    /// 失敗代表 D: 沒接上時排程備份失敗了，卡片卻還顯示上次成功。
+    #[test]
+    fn backup_records_precheck_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("沒有這個來源");
+        let layout = layout_with_profile(dir.path(), &format!("{:?}", missing.display().to_string()));
+        assert!(backup(&layout, "j", false).is_err());
+        let s = Status::try_load(&layout.job("j")).unwrap().unwrap();
+        assert_ne!(s.last["backup"].exit_code, 0);
+        assert!(s.last["backup"].error.as_deref().unwrap().contains("來源路徑不存在"));
+    }
+
+    /// 失敗代表 verify 的結果永遠不會出現在卡片上。
+    #[test]
+    fn verify_records_failure_when_no_samples() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty = dir.path().join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        let layout = layout_with_profile(dir.path(), &format!("{:?}", empty.display().to_string()));
+        assert!(verify(&layout, "j", 5).is_err());
+        let s = Status::try_load(&layout.job("j")).unwrap().unwrap();
+        assert_ne!(s.last["verify"].exit_code, 0);
+        assert!(s.last["verify"].error.as_deref().unwrap().contains("找不到可供比對的小檔案"));
+    }
+
+    /// 失敗代表 profile 不存在時 verify 沒有留下紀錄。
+    #[test]
+    fn verify_records_missing_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(dir.path().join("root"), dir.path().join("cfg"));
+        assert!(verify(&layout, "j", 5).is_err());
+        let s = Status::try_load(&layout.job("j")).unwrap().unwrap();
+        assert!(s.last["verify"].error.as_deref().unwrap().contains("不存在"));
+    }
+
+    /// 失敗代表維護在第一步之前就失敗時，卡片的維護結果看不到錯誤。
+    #[test]
+    fn maintain_records_precheck_failure_under_forget() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(dir.path().join("root"), dir.path().join("cfg"));
+        assert!(maintain(&layout, "j").is_err());
+        let s = Status::try_load(&layout.job("j")).unwrap().unwrap();
+        assert_ne!(s.last["forget"].exit_code, 0);
+        assert!(s.last["forget"].error.is_some());
     }
 }
