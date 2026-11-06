@@ -1,0 +1,368 @@
+//! job 卡片：只讀本機的 helper.toml、status.toml 與 log 檔，組出首頁要顯示的狀態。
+
+use std::path::PathBuf;
+
+use jiff::civil::DateTime;
+use rustic_helper::job::{self, Job};
+use rustic_helper::paths::{JobPaths, Layout};
+use rustic_helper::rustic::{RunRecord, Status, explain_failure, first_error_line};
+use rustic_helper::verbs::load_job;
+
+const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
+const MAINTAIN_VERBS: [&str; 3] = ["forget", "prune", "check"];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outcome {
+    pub finished: DateTime,
+    pub ok: bool,
+    /// 失敗時的一句話：error 欄位 → explain_failure(log 內容) → first_error_line(log 內容) → "失敗（exit code N）"
+    pub reason: Option<String>,
+    pub log: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum StatusState {
+    Ok,
+    Missing,
+    Broken(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ScheduleState {
+    Unsupported,
+    NotRegistered,
+    Next(DateTime),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct JobCard {
+    pub name: String,
+    /// helper.toml 讀不到或壞掉的原因；有值時卡片仍要顯示
+    pub config_error: Option<String>,
+    pub status: StatusState,
+    /// backup 紀錄；沒有時退而用 seed 紀錄，並把 backup_is_seed 設為 true
+    pub backup: Option<Outcome>,
+    pub backup_is_seed: bool,
+    /// forget/prune/check 中 finished 最晚者的時間；任一失敗 → ok=false、reason 取失敗那一項
+    pub maintain: Option<Outcome>,
+    pub verify: Option<Outcome>,
+    pub schedule: ScheduleState,
+    /// Some(下一次應執行時刻) 表示逾期
+    pub overdue_since: Option<DateTime>,
+}
+
+fn outcome(paths: &JobPaths, verb: &str, rec: &RunRecord) -> Result<Outcome, String> {
+    let finished = DateTime::strptime(TIME_FORMAT, &rec.finished)
+        .map_err(|_| format!("{verb} 的時間格式無法解析：{}", rec.finished))?;
+    let log = rec.log.as_ref().map(|n| paths.state_dir().join(n));
+    let ok = rec.exit_code == 0;
+    let reason = (!ok).then(|| failure_reason(rec, log.as_deref()));
+    Ok(Outcome { finished, ok, reason, log })
+}
+
+fn failure_reason(rec: &RunRecord, log: Option<&std::path::Path>) -> String {
+    if let Some(e) = &rec.error {
+        return e.clone();
+    }
+    if let Some(text) = log.and_then(|p| std::fs::read_to_string(p).ok()) {
+        if let Some(s) = explain_failure(&text) {
+            return s.to_string();
+        }
+        if let Some(s) = first_error_line(&text) {
+            return s;
+        }
+    }
+    format!("失敗（exit code {}）", rec.exit_code)
+}
+
+fn maintain_outcome(paths: &JobPaths, status: &Status) -> Result<Option<Outcome>, String> {
+    let mut all = Vec::new();
+    for verb in MAINTAIN_VERBS {
+        if let Some(rec) = status.last.get(verb) {
+            all.push(outcome(paths, verb, rec)?);
+        }
+    }
+    let Some(latest) = all.iter().map(|o| o.finished).max() else {
+        return Ok(None);
+    };
+    let failed = all.iter().filter(|o| !o.ok).max_by_key(|o| o.finished);
+    Ok(Some(match failed {
+        Some(f) => Outcome { finished: latest, ..f.clone() },
+        None => Outcome { finished: latest, ok: true, reason: None, log: None },
+    }))
+}
+
+struct Records {
+    backup: Option<Outcome>,
+    backup_is_seed: bool,
+    maintain: Option<Outcome>,
+    verify: Option<Outcome>,
+}
+
+fn records(paths: &JobPaths, status: &Status) -> Result<Records, String> {
+    let (backup, backup_is_seed) = match status.last.get("backup") {
+        Some(r) => (Some(outcome(paths, "backup", r)?), false),
+        None => match status.last.get("seed") {
+            Some(r) => (Some(outcome(paths, "seed", r)?), true),
+            None => (None, false),
+        },
+    };
+    let verify = status
+        .last
+        .get("verify")
+        .map(|r| outcome(paths, "verify", r))
+        .transpose()?;
+    Ok(Records { backup, backup_is_seed, maintain: maintain_outcome(paths, status)?, verify })
+}
+
+pub fn load_card(
+    layout: &Layout,
+    name: &str,
+    now: DateTime,
+    scheduled: impl Fn(&str) -> Option<bool>,
+) -> JobCard {
+    let paths = layout.job(name);
+    let (job, config_error) = match load_job(layout, name) {
+        Ok(j) => (Some(j), None),
+        Err(e) => (None, Some(format!("{e:#}"))),
+    };
+
+    let mut card = JobCard {
+        name: name.to_string(),
+        config_error,
+        status: StatusState::Missing,
+        backup: None,
+        backup_is_seed: false,
+        maintain: None,
+        verify: None,
+        schedule: ScheduleState::Unsupported,
+        overdue_since: None,
+    };
+
+    match Status::try_load(&paths) {
+        Ok(None) => {}
+        Err(e) => card.status = StatusState::Broken(format!("{e:#}")),
+        Ok(Some(status)) => match records(&paths, &status) {
+            Ok(r) => {
+                card.status = StatusState::Ok;
+                card.backup = r.backup;
+                card.backup_is_seed = r.backup_is_seed;
+                card.maintain = r.maintain;
+                card.verify = r.verify;
+            }
+            Err(msg) => card.status = StatusState::Broken(msg),
+        },
+    }
+
+    if let Some(job) = &job {
+        apply_schedule(&mut card, job, now, scheduled);
+    }
+    card
+}
+
+fn apply_schedule(
+    card: &mut JobCard,
+    job: &Job,
+    now: DateTime,
+    scheduled: impl Fn(&str) -> Option<bool>,
+) {
+    let last = card.backup.as_ref().map(|o| o.finished);
+    card.schedule = match scheduled(&job.backup_task_name()) {
+        None => ScheduleState::Unsupported,
+        Some(false) => ScheduleState::NotRegistered,
+        Some(true) => ScheduleState::Next(job.backup.next_after(last.unwrap_or(now))),
+    };
+    if let (ScheduleState::Next(_), Some(last)) = (&card.schedule, last) {
+        if job::is_overdue(&job.backup, last, now) {
+            card.overdue_since = Some(job.backup.next_after(last));
+        }
+    }
+}
+
+pub fn load_cards(layout: &Layout, now: DateTime) -> anyhow::Result<Vec<JobCard>> {
+    Ok(layout
+        .job_names()?
+        .iter()
+        .map(|n| load_card(layout, n, now, real_scheduled))
+        .collect())
+}
+
+#[cfg(windows)]
+fn real_scheduled(task: &str) -> Option<bool> {
+    Some(rustic_helper::schedule::exists(task))
+}
+
+#[cfg(not(windows))]
+fn real_scheduled(_task: &str) -> Option<bool> {
+    None
+}
+
+/// "5 小時前"、"3 天前"、"剛剛"（< 1 分鐘）
+pub fn relative(t: DateTime, now: DateTime) -> String {
+    let secs = now.duration_since(t).as_secs();
+    match secs {
+        s if s < 60 => "剛剛".to_string(),
+        s if s < 3600 => format!("{} 分鐘前", s / 60),
+        s if s < 86400 => format!("{} 小時前", s / 3600),
+        s => format!("{} 天前", s / 86400),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jiff::civil::datetime;
+
+    const HELPER: &str = "backup = \"daily 03:00\"\nmaintain = \"weekly sun 04:00\"\n";
+
+    fn setup(status: Option<&str>) -> (tempfile::TempDir, Layout) {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(dir.path().join("root"), dir.path().join("cfg"));
+        let p = layout.job("j");
+        p.create_dirs().unwrap();
+        std::fs::write(p.helper_file(), HELPER).unwrap();
+        if let Some(s) = status {
+            std::fs::write(p.state_dir().join("status.toml"), s).unwrap();
+        }
+        (dir, layout)
+    }
+
+    fn now() -> DateTime {
+        datetime(2026, 11, 6, 12, 0, 0, 0)
+    }
+
+    /// 失敗代表壞掉的狀態檔被當成還沒跑過。
+    #[test]
+    fn broken_status_is_not_missing() {
+        let (_d, layout) = setup(Some("this is [not toml"));
+        let c = load_card(&layout, "j", now(), |_| None);
+        assert!(matches!(c.status, StatusState::Broken(_)));
+        assert!(c.backup.is_none());
+    }
+
+    /// 失敗代表 D: 沒接上的排程失敗在卡片上看不到原因。
+    #[test]
+    fn failure_reason_prefers_error_then_log() {
+        let (_d, layout) = setup(Some(
+            r#"
+[last.backup]
+finished = "2026-11-06 03:00:00"
+exit-code = -1
+error = "以下來源路徑不存在：D:\\x"
+
+[last.check]
+finished = "2026-11-06 04:00:00"
+exit-code = 1
+log = "check.log"
+"#,
+        ));
+        std::fs::write(
+            layout.job("j").state_dir().join("check.log"),
+            "Error: wrong password\n",
+        )
+        .unwrap();
+        let c = load_card(&layout, "j", now(), |_| None);
+        assert_eq!(c.backup.unwrap().reason.as_deref(), Some("以下來源路徑不存在：D:\\x"));
+        assert_eq!(c.maintain.unwrap().reason.as_deref(), Some("repo 密碼錯誤"));
+    }
+
+    /// 失敗代表 log 讀不到時卡片被拖垮，或失敗被顯示成成功。
+    #[test]
+    fn unreadable_log_falls_back_to_exit_code() {
+        let (_d, layout) = setup(Some(
+            "[last.backup]\nfinished = \"2026-11-06 03:00:00\"\nexit-code = 3\nlog = \"gone.log\"\n",
+        ));
+        let c = load_card(&layout, "j", now(), |_| None);
+        let b = c.backup.unwrap();
+        assert!(!b.ok);
+        assert_eq!(b.reason.as_deref(), Some("失敗（exit code 3）"));
+    }
+
+    /// 失敗代表時間字串壞掉的紀錄被靜默丟掉。
+    #[test]
+    fn unparsable_finished_is_broken() {
+        let (_d, layout) = setup(Some(
+            "[last.backup]\nfinished = \"yesterday\"\nexit-code = 0\n",
+        ));
+        let c = load_card(&layout, "j", now(), |_| None);
+        assert!(matches!(&c.status, StatusState::Broken(m) if m.contains("yesterday")), "{:?}", c.status);
+    }
+
+    #[test]
+    fn maintain_takes_latest_and_any_failure() {
+        let (_d, layout) = setup(Some(
+            r#"
+[last.forget]
+finished = "2026-11-01 04:00:00"
+exit-code = 0
+[last.prune]
+finished = "2026-11-01 04:10:00"
+exit-code = -1
+error = "prune 壞了"
+[last.check]
+finished = "2026-11-02 04:00:00"
+exit-code = 0
+"#,
+        ));
+        let c = load_card(&layout, "j", now(), |_| None);
+        let m = c.maintain.unwrap();
+        assert_eq!(m.finished, datetime(2026, 11, 2, 4, 0, 0, 0));
+        assert!(!m.ok);
+        assert_eq!(m.reason.as_deref(), Some("prune 壞了"));
+    }
+
+    #[test]
+    fn seed_stands_in_for_backup() {
+        let (_d, layout) = setup(Some(
+            "[last.seed]\nfinished = \"2026-11-05 03:00:00\"\nexit-code = 0\n",
+        ));
+        let c = load_card(&layout, "j", now(), |_| None);
+        assert!(c.backup_is_seed);
+        assert!(c.backup.unwrap().ok);
+    }
+
+    /// 失敗代表從沒跑過排程的 job 被誤報逾期，或真的沒跑的不報。
+    #[test]
+    fn overdue_only_when_scheduled() {
+        let (_d, layout) = setup(Some(
+            "[last.backup]\nfinished = \"2026-11-01 03:10:00\"\nexit-code = 0\n",
+        ));
+        let c = load_card(&layout, "j", now(), |_| Some(true));
+        assert_eq!(c.overdue_since, Some(datetime(2026, 11, 2, 3, 0, 0, 0)));
+        assert_eq!(c.schedule, ScheduleState::Next(datetime(2026, 11, 2, 3, 0, 0, 0)));
+        let c = load_card(&layout, "j", now(), |_| Some(false));
+        assert_eq!(c.overdue_since, None);
+        assert_eq!(c.schedule, ScheduleState::NotRegistered);
+        let c = load_card(&layout, "j", now(), |_| None);
+        assert_eq!(c.overdue_since, None);
+        assert_eq!(c.schedule, ScheduleState::Unsupported);
+    }
+
+    #[test]
+    fn broken_helper_toml_still_yields_card() {
+        let (_d, layout) = setup(None);
+        std::fs::write(layout.job("j").helper_file(), "backup = [").unwrap();
+        let c = load_card(&layout, "j", now(), |_| Some(true));
+        assert!(c.config_error.is_some());
+        assert_eq!(c.name, "j");
+        assert_eq!(c.status, StatusState::Missing);
+    }
+
+    #[test]
+    fn load_cards_lists_jobs() {
+        let (_d, layout) = setup(None);
+        let cards = load_cards(&layout, now()).unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].name, "j");
+    }
+
+    #[test]
+    fn relative_time_text() {
+        let t = datetime(2026, 11, 6, 12, 0, 0, 0);
+        assert_eq!(relative(t, datetime(2026, 11, 6, 12, 0, 30, 0)), "剛剛");
+        assert_eq!(relative(t, datetime(2026, 11, 6, 17, 0, 0, 0)), "5 小時前");
+        assert_eq!(relative(t, datetime(2026, 11, 9, 12, 0, 0, 0)), "3 天前");
+        assert_eq!(relative(t, datetime(2026, 11, 6, 12, 7, 0, 0)), "7 分鐘前");
+        assert_eq!(relative(t, datetime(2026, 11, 6, 11, 0, 0, 0)), "剛剛");
+    }
+}
