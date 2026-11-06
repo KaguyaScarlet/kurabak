@@ -1,0 +1,23 @@
+name: gui-spike
+
+on:
+  push:
+    branches: ["spike/**"]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: gui-spike
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gui-spike
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gui-spike
+          path: gui-spike/target/release/gui-spike.exe
