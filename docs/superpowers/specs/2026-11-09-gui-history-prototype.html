@@ -43,7 +43,7 @@
   .legend i { width:10px; height:13px; display:inline-block; border-radius:2px; vertical-align:middle; margin-right:4px; }
   .tip { position:fixed; z-index:9; pointer-events:none; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:7px 10px; font-size:12px; line-height:1.7; box-shadow:0 6px 20px #0003; display:none; }
   .split { display:flex; height:100%; }
-  .list { width:45%; border-right:1px solid var(--line); overflow:auto; }
+  .list { width:45%; border-right:1px solid var(--line); overflow:auto; position:relative; }
   .dd { font-size:12px; color:var(--mut); padding:6px 12px; background:var(--soft); border-bottom:1px solid var(--line); position:sticky; top:0; }
   .row { display:grid; grid-template-columns:18px 64px 50px 1fr 52px; gap:8px; padding:8px 12px; border-bottom:1px solid var(--line); cursor:pointer; align-items:center; }
   .row:hover { background:var(--soft); }
@@ -257,7 +257,16 @@ function renderTasks(scrollSel) {
   }
   $('body').innerHTML = `<div class="split"><div class="list" id="list">${list}</div><div class="det">${det}</div></div>`;
   if (t) { renderLog(t, true); const qi=$('q'); qi.oninput = () => { q=qi.value; renderLog(t,false); }; }
-  if (scrollSel) $('list').querySelector('.row.sel')?.scrollIntoView({block:'nearest'});
+  if (scrollSel) scrollSelToTop();
+}
+// 選中的任務捲到列表最上方，連同它所屬的日期標題一起露出
+function scrollSelToTop() {
+  const list = $('list'), row = list.querySelector('.row.sel');
+  if (!row) return;
+  let head = row.previousElementSibling;
+  while (head && !head.classList.contains('dd')) head = head.previousElementSibling;
+  const target = head && row.offsetTop - head.offsetTop < list.clientHeight / 2 ? head : row;
+  list.scrollTop = target.offsetTop;
 }
 function renderLog(t, jump) {
   const lines = t.running ? t.log : (t.log ||= makeLog(t));
