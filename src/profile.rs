@@ -52,6 +52,11 @@ impl Profile {
         rest.split_once(':').map(|(r, _)| r)
     }
 
+    /// `[global] log-file`。
+    pub fn log_file(&self) -> Option<&str> {
+        self.str_at("global", "log-file")
+    }
+
     /// `[global.env]` 裡的值。
     pub fn env(&self, name: &str) -> Option<&str> {
         self.value.get("global")?.get("env")?.get(name)?.as_str()
@@ -292,6 +297,14 @@ keep-last = 3
         assert_eq!(p.sources(), vec![r"D:\", r"E:\shared", r"F:\"]);
         assert_eq!(p.iglob_files().len(), 2);
         assert!(p.env("RCLONE_CONFIG").is_some());
+    }
+
+    /// 失敗代表 doctor 不會提醒既有 job 的 rustic.log 已經多餘。
+    #[test]
+    fn profile_reads_log_file() {
+        assert_eq!(profile(PROFILE).log_file(), None);
+        let p = profile("[global]\nlog-file = 'x'\n");
+        assert_eq!(p.log_file(), Some("x"));
     }
 
     /// 手改 profile 時最危險的錯：forget 不再只動自己的快照。

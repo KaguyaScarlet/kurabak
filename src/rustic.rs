@@ -405,28 +405,28 @@ pub fn explain_failure(stderr: &str) -> Option<&'static str> {
     if lower.contains("rclone version")
         && (lower.contains("no such file") || lower.contains("cannot find"))
     {
-        return Some("rclone 沒有安裝，或不在 PATH 裡");
+        return Some("找不到 rclone：未安裝或不在 PATH 中");
     }
     if stderr.contains("啟動 ") && stderr.contains(RUSTIC_EXE_ENV) {
-        return Some("rustic 沒有安裝，或不在 PATH 裡（也可以設定 RUSTIC_HELPER_RUSTIC_EXE）");
+        return Some("找不到 rustic：未安裝或不在 PATH 中（亦可設定 RUSTIC_HELPER_RUSTIC_EXE）");
     }
     if stderr.contains("以下來源路徑不存在") {
-        return Some("備份來源找不到（磁碟沒接上？）");
+        return Some("備份來源不存在（請確認磁碟已連接）");
     }
     if contains_any(&lower, WRONG_PASSWORD) {
         return Some("repo 密碼錯誤");
     }
     if lower.contains("no repository config file found") {
-        return Some("找不到 repository（路徑錯了，或還沒執行 init）");
+        return Some("找不到 repository（路徑錯誤或尚未執行 init）");
     }
     if contains_any(&lower, REMOTE_MISSING) {
         return Some("rclone remote 名稱不存在");
     }
     if contains_any(&lower, AUTH) {
-        return Some("Google Drive 授權失效，需要重新執行 rclone config reconnect");
+        return Some("Google Drive 授權已失效，請執行 rclone config reconnect");
     }
     if contains_any(&lower, QUOTA) {
-        return Some("Google Drive 今日上傳配額已用完，明天會自動恢復");
+        return Some("已達 Google Drive 每日上傳上限，次日自動恢復");
     }
     None
 }
@@ -744,7 +744,7 @@ mod tests {
         let rclone = "Experienced an error while running `rclone version` command.\nCaused by:\nNo such file or directory (os error 2)";
         assert_eq!(
             explain_failure(rclone),
-            Some("rclone 沒有安裝，或不在 PATH 裡")
+            Some("找不到 rclone：未安裝或不在 PATH 中")
         );
         assert_eq!(
             explain_failure("error: wrong password"),
@@ -761,11 +761,11 @@ mod tests {
         );
         assert_eq!(
             explain_failure("googleapi: Error 403: quotaExceeded"),
-            Some("Google Drive 今日上傳配額已用完，明天會自動恢復")
+            Some("已達 Google Drive 每日上傳上限，次日自動恢復")
         );
         assert_eq!(
             explain_failure("oauth2: \"invalid_grant\""),
-            Some("Google Drive 授權失效，需要重新執行 rclone config reconnect")
+            Some("Google Drive 授權已失效，請執行 rclone config reconnect")
         );
         assert_eq!(explain_failure("something new"), None);
         assert_eq!(

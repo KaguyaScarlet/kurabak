@@ -8,7 +8,6 @@
 # 這份模板不設定任何後端調校。要針對特定 remote 調校，在 [global.env] 加 RCLONE_* 變數。
 
 [global]
-log-file = '{{job_dir}}/logs/rustic.log'
 log-level = "info"
 log-level-logfile = "info"
 

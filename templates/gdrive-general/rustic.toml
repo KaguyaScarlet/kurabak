@@ -12,7 +12,6 @@
 # 全域選項
 # -------------------------------------------------------------------
 [global]
-log-file = '{{job_dir}}/logs/rustic.log'
 # 終端機與 log 檔的等級。rclone 的輸出以 info 等級轉發（`rclone output: ...`），
 # 低於 info 就看不到 rclone 的任何訊息。
 log-level = "info"

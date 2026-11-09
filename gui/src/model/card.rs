@@ -379,7 +379,7 @@ log = "check.log"
         let c = load_card(&layout, "j", now(), |_| None);
         assert_eq!(
             c.backup.unwrap().reason.as_deref(),
-            Some("備份來源找不到（磁碟沒接上？）：以下來源路徑不存在：D:\\x")
+            Some("備份來源不存在（請確認磁碟已連接）：以下來源路徑不存在：D:\\x")
         );
         assert_eq!(c.maintain.unwrap().reason.as_deref(), Some("repo 密碼錯誤"));
     }

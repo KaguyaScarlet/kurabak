@@ -6,7 +6,6 @@
 # 排程時間與 init 參數不在這裡，在 {{job_dir}}/helper.toml。
 
 [global]
-log-file = '{{job_dir}}/logs/rustic.log'
 log-level = "info"
 log-level-logfile = "info"
 

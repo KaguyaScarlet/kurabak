@@ -78,6 +78,11 @@ pub fn doctor(layout: &Layout, only: Option<&str>) -> Result<()> {
         check("所有來源路徑都存在", profile.check_sources_exist());
 
         check("沒有設定 RCLONE_LOG_FILE", profile.check_rclone_log_file());
+        if let Some(v) = profile.log_file() {
+            println!(
+                "  · profile 設定了 log-file（{v}）：任務 log 已改存 jobs\\{name}\\logs\\，這一行可以刪除"
+            );
+        }
 
         let rclone_config = profile.env("RCLONE_CONFIG");
         if let Some(c) = rclone_config {

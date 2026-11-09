@@ -788,7 +788,7 @@ mod tests {
         assert!(
             repo_level_dump_failure(auth, None)
                 .unwrap()
-                .starts_with("Google Drive 授權失效")
+                .starts_with("Google Drive 授權已失效")
         );
         let missing = "[ERROR] error: path /src/a.txt not found in snapshot";
         assert_eq!(repo_level_dump_failure(missing, Some(log)), None);
