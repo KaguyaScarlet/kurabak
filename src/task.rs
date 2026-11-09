@@ -271,14 +271,14 @@ impl TaskRun {
         };
         let appended = history::append(&self.paths, &rec);
 
-        // 先放鎖再刪檔：Windows 不能刪除被開著的檔案。
+        // 不得在刪除 .json 之前放鎖：running() 取得鎖後讀到 .json 會當成殘留，記一筆異常中斷。
+        let dir = self.paths.running_dir();
+        let _ = std::fs::remove_file(dir.join(format!("{}.json", self.id)));
         {
             let mut inner = self.inner();
             inner.log = None;
             inner.lock = None;
         }
-        let dir = self.paths.running_dir();
-        let _ = std::fs::remove_file(dir.join(format!("{}.json", self.id)));
         let _ = std::fs::remove_file(dir.join(format!("{}.lock", self.id)));
 
         appended?;
@@ -598,6 +598,31 @@ mod tests {
 
         assert!(running(&p).unwrap().is_empty());
         assert_eq!(history::load(&p).unwrap().records.len(), 1);
+    }
+
+    /// 失敗代表任務結束的瞬間被 running() 輪詢到時，正常結束的任務多出一筆「異常中斷」。
+    #[test]
+    fn polling_during_finish_never_records_crash() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = job(&dir);
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    running(&p).unwrap();
+                }
+            });
+            for i in 0..300 {
+                let t = TaskRun::start(&p, TaskKind::Verify, false).unwrap();
+                t.finish(&Ok(())).unwrap();
+                if i % 100 == 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(1100));
+                }
+            }
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        let h = history::load(&p).unwrap();
+        assert!(h.records.iter().all(|r| r.result == TaskResult::Ok));
     }
 
     /// 失敗代表 log 無限累積，或清理時刪了執行中任務的 log。
