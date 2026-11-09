@@ -15,6 +15,7 @@ use crate::paths::{JobPaths, Layout, write_text};
 use crate::process;
 use crate::profile::Profile;
 use crate::report::{self, Reporter, Stream};
+use crate::task::TaskRun;
 
 /// 覆寫 rustic 執行檔位置。未設定時走 PATH。
 pub const RUSTIC_EXE_ENV: &str = "RUSTIC_HELPER_RUSTIC_EXE";
@@ -27,6 +28,7 @@ pub struct Rustic {
     profile: PathBuf,
     paths: JobPaths,
     reporter: Arc<dyn Reporter>,
+    task: Option<Arc<TaskRun>>,
 }
 
 /// 一次子行程執行的結果。
@@ -36,7 +38,7 @@ pub struct Run {
     /// 子行程的 stderr 原文。進度輸出也在裡面 —— 有內容不代表失敗。
     pub stderr: String,
     pub stdout: String,
-    /// stderr 原文落地的位置。
+    /// 掛了任務時是任務 log；沒掛時只有 exit code 非 0 才有，指向 `state/` 底下存的 stderr 原文。
     pub log: Option<PathBuf>,
 }
 
@@ -46,7 +48,7 @@ pub struct RunBytes {
     pub status: std::process::ExitStatus,
     pub stdout: Vec<u8>,
     pub stderr: String,
-    /// stderr 原文落地的位置。
+    /// 同 [`Run::log`]。
     pub log: Option<PathBuf>,
 }
 
@@ -81,7 +83,14 @@ impl Rustic {
             profile: layout.rustic_profile(name),
             paths: layout.job(name),
             reporter: report::terminal(),
+            task: None,
         }
+    }
+
+    /// rustic 的每一行輸出寫進 `t` 的 log，不再另存 `state/` 底下的 log。
+    pub fn with_task(mut self, t: Arc<TaskRun>) -> Self {
+        self.task = Some(t);
+        self
     }
 
     /// 即時轉發的 rustic 輸出改送到 `r`。
@@ -123,7 +132,7 @@ impl Rustic {
         Profile::load(&self.profile)?.check_rclone_log_file()
     }
 
-    /// 執行一個 rustic 子命令，把 stderr 即時轉發給使用者，同時原文落地到 `state\`。
+    /// 執行一個 rustic 子命令，把 stderr 即時轉發給使用者，同時原文落地：掛了任務就進任務 log，否則只在失敗時存到 `state\`。
     pub fn run(&self, verb: &str, args: &[&str]) -> Result<Run> {
         self.check_profile()?;
         self.spawn(verb, args, true)
@@ -154,7 +163,16 @@ impl Rustic {
             .with_context(|| format!("執行 {} 失敗", self.exe.display()))?;
         drop(guard);
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-        let log = self.write_log(verb, &stderr).ok();
+        let log = match &self.task {
+            Some(t) => {
+                for l in stderr.lines() {
+                    t.rustic_line(l);
+                }
+                Some(t.log_path())
+            }
+            None if !out.status.success() => self.write_log(verb, &stderr).ok(),
+            None => None,
+        };
         // 被 kill_all 中止的結果不能當成 rustic 自己的失敗：verify 會把它報成「不在最新快照裡」
         // 然後去 dump 下一個檔案。
         process::ensure_open()?;
@@ -187,6 +205,7 @@ impl Rustic {
         let stderr_handle = {
             let stderr = child.stderr.take().expect("已要求 piped");
             let reporter = self.reporter.clone();
+            let task = self.task.clone();
             std::thread::spawn(move || {
                 let mut collected = String::new();
                 let reader = BufReader::new(stderr);
@@ -194,6 +213,9 @@ impl Rustic {
                     let Ok(line) = line else { break };
                     if stream_to_terminal {
                         reporter.rustic_line(Stream::Stderr, &line);
+                    }
+                    if let Some(t) = &task {
+                        t.rustic_line(&line);
                     }
                     collected.push_str(&line);
                     collected.push('\n');
@@ -205,6 +227,7 @@ impl Rustic {
         let stdout_handle = {
             let stdout = child.stdout.take().expect("已要求 piped");
             let reporter = self.reporter.clone();
+            let task = self.task.clone();
             std::thread::spawn(move || {
                 let mut collected = String::new();
                 let reader = BufReader::new(stdout);
@@ -212,6 +235,9 @@ impl Rustic {
                     let Ok(line) = line else { break };
                     if stream_to_terminal {
                         reporter.rustic_line(Stream::Stdout, &line);
+                    }
+                    if let Some(t) = &task {
+                        t.rustic_line(&line);
                     }
                     collected.push_str(&line);
                     collected.push('\n');
@@ -226,7 +252,11 @@ impl Rustic {
         let stderr = stderr_handle.join().unwrap_or_default();
         let stdout = stdout_handle.join().unwrap_or_default();
 
-        let log = self.write_log(verb, &stderr).ok();
+        let log = match &self.task {
+            Some(t) => Some(t.log_path()),
+            None if !status.success() => self.write_log(verb, &stderr).ok(),
+            None => None,
+        };
         // 同 capture_bytes：被 kill_all 中止的結果改成錯誤回傳。
         process::ensure_open()?;
         Ok(Run {
@@ -491,11 +521,7 @@ impl Status {
             RunRecord {
                 finished: now_string(),
                 exit_code: run.status.code().unwrap_or(-1),
-                log: run
-                    .log
-                    .as_ref()
-                    .and_then(|p| p.file_name())
-                    .map(|n| n.to_string_lossy().into_owned()),
+                log: run.log.as_ref().map(|p| relative_log(paths, p)),
                 error: None,
             },
         )
@@ -540,6 +566,21 @@ impl Status {
     }
 }
 
+/// 相對 job 目錄、以 `/` 分隔的 log 路徑；不在 job 目錄底下的退回只存檔名。
+fn relative_log(paths: &JobPaths, log: &Path) -> String {
+    match log.strip_prefix(paths.dir()) {
+        Ok(rel) => rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+        Err(_) => log
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    }
+}
+
 pub fn now_string() -> String {
     jiff::Zoned::now().strftime("%Y-%m-%d %H:%M:%S").to_string()
 }
@@ -551,6 +592,75 @@ fn timestamp_for_filename() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::history::TaskKind;
+    use crate::task::TaskRun;
+    use crate::test_support::{FakeRustic, job_fixture};
+
+    /// 失敗代表舊的 status.toml（只有檔名）指到錯的位置，「詳細」打不開舊 log。
+    #[test]
+    fn resolve_log_handles_old_and_new_records() {
+        let layout = Layout::new("/r", "/r/cfg");
+        let paths = layout.job("j");
+        assert_eq!(paths.resolve_log("backup-1.log"), paths.state_dir().join("backup-1.log"));
+        assert_eq!(
+            paths.resolve_log("logs/backup-1.log"),
+            paths.dir().join("logs").join("backup-1.log")
+        );
+    }
+
+    /// 失敗代表任務的 rustic 輸出沒有進任務 log，或又在 state/ 多寫了一份零碎 log。
+    #[test]
+    fn task_attached_run_writes_into_task_log_only() {
+        let _fake = FakeRustic::new(&["hello out"], &["[ERROR] boom"], 1);
+        let (_dir, layout) = job_fixture("j");
+        let paths = layout.job("j");
+        let task = TaskRun::start(&paths, TaskKind::Backup, true).unwrap();
+        let run = Rustic::new(&layout, "j").with_task(task.clone()).run("backup", &[]).unwrap();
+        assert!(!run.ok());
+        assert_eq!(run.log, Some(task.log_path()));
+        let text = std::fs::read_to_string(task.log_path()).unwrap();
+        assert!(text.contains("[ERROR] boom"), "{text}");
+        assert!(text.contains("hello out"), "{text}");
+        let leftovers: Vec<_> = std::fs::read_dir(paths.state_dir())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("backup-") && n.ends_with(".log"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        let bytes = Rustic::new(&layout, "j").with_task(task.clone()).capture_bytes("dump", &[]).unwrap();
+        assert_eq!(bytes.log, Some(task.log_path()));
+    }
+
+    /// 失敗代表 GUI 每次查詢成功都留下一個 log 檔。
+    #[test]
+    fn query_without_task_logs_only_on_failure() {
+        let (_dir, layout) = job_fixture("j");
+        let paths = layout.job("j");
+        let logs = || -> Vec<String> {
+            std::fs::read_dir(paths.state_dir())
+                .map(|rd| {
+                    rd.map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                        .filter(|n| n.ends_with(".log"))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        {
+            let _fake = FakeRustic::new(&["[]"], &[], 0);
+            let run = Rustic::new(&layout, "j").capture("snapshots", &[]).unwrap();
+            assert!(run.ok());
+            assert!(run.log.is_none());
+            assert!(logs().is_empty());
+        }
+        {
+            let _fake = FakeRustic::new(&[], &["[ERROR] boom"], 1);
+            let run = Rustic::new(&layout, "j").capture("snapshots", &[]).unwrap();
+            let log = run.log.expect("失敗要留 log");
+            assert_eq!(logs().len(), 1);
+            assert!(log.file_name().unwrap().to_string_lossy().starts_with("snapshots-"));
+            assert!(std::fs::read_to_string(log).unwrap().contains("[ERROR] boom"));
+        }
+    }
 
     /// 失敗代表壞掉的 status.toml 被當成「還沒跑過」，卡片會說謊。
     #[test]

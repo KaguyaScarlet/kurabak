@@ -56,7 +56,7 @@ pub struct JobCard {
 fn outcome(paths: &JobPaths, verb: &str, rec: &RunRecord) -> Result<Outcome, String> {
     let finished = DateTime::strptime(TIME_FORMAT, &rec.finished)
         .map_err(|_| format!("{verb} 的時間格式無法解析：{}", rec.finished))?;
-    let log = rec.log.as_ref().map(|n| paths.state_dir().join(n));
+    let log = rec.log.as_ref().map(|n| paths.resolve_log(n));
     let ok = rec.exit_code == 0;
     let reason = (!ok).then(|| failure_reason(rec, log.as_deref()));
     Ok(Outcome { finished, ok, reason, log })

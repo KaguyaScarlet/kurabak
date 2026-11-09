@@ -11,5 +11,7 @@ pub mod report;
 pub mod rustic;
 pub mod schedule;
 pub mod task;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub mod template;
 pub mod verbs;

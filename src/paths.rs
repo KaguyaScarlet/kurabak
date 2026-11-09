@@ -141,6 +141,16 @@ impl JobPaths {
         self.dir.join("state")
     }
 
+    /// 把 `status.toml` 記的 log 名稱解成路徑：含 `/` 的是相對 job 目錄的路徑，
+    /// 不含的是舊紀錄，只有 `state/` 底下的檔名。
+    pub fn resolve_log(&self, name: &str) -> PathBuf {
+        if name.contains('/') {
+            self.dir.join(name)
+        } else {
+            self.state_dir().join(name)
+        }
+    }
+
     /// 任務歷程，一行一筆 JSON。
     pub fn history_file(&self) -> PathBuf {
         self.state_dir().join("history.jsonl")
