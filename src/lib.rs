@@ -10,5 +10,6 @@ pub mod profile;
 pub mod report;
 pub mod rustic;
 pub mod schedule;
+pub mod task;
 pub mod template;
 pub mod verbs;

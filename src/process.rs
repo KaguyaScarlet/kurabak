@@ -76,6 +76,10 @@ impl Registry {
         Ok(())
     }
 
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
     /// 先放進登記表再讀 `closed`，與 `kill_all` 的「先設 `closed` 再讀登記表」相反：
     /// 兩邊交錯時至少有一邊會看到對方，子行程不會漏殺。不得調換這兩步的順序。
     pub fn register(&self, child: &Child) -> ChildGuard<'_> {
@@ -110,6 +114,11 @@ impl Default for Registry {
 /// [`kill_all`] 之後回傳 Err。啟動子行程前呼叫；子行程被中止後也用它把結果轉成錯誤。
 pub fn ensure_open() -> Result<()> {
     GLOBAL.ensure_open()
+}
+
+/// [`kill_all`] 之後為 true。
+pub fn is_closed() -> bool {
+    GLOBAL.is_closed()
 }
 
 /// spawn 後立刻登記，wait 結束後解除；回傳的 guard drop 時解除。

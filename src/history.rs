@@ -15,7 +15,7 @@ use crate::paths::JobPaths;
 /// 歷程保留天數，超過的紀錄在下一次 [`append`] 時清掉。
 pub const KEEP_DAYS: i64 = 365;
 
-const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
+pub(crate) const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
