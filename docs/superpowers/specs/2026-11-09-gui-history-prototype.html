@@ -229,10 +229,12 @@ function visibleTasks() {
   return tasks.filter(t=>(!filterJob||t.job===filterJob) && (!onlyFail||(!t.ok&&!t.running)))
     .sort((a,b)=>(b.running?1:0)-(a.running?1:0) || b.day-a.day || b.time.localeCompare(a.time));
 }
-function renderTasks(scrollSel) {
-  const chips = [`<button class="${!filterJob?'on':''}" onclick="filterJob=null;render()">所有 job</button>`]
-    .concat(jobs.map(j=>`<button class="${filterJob===j.name?'on':''}" onclick="filterJob='${j.name}';render()">${j.name}</button>`)).join('');
-  $('bar').innerHTML = `<button onclick="go('home')">← 總覽</button> 任務<span class="sp"></span>${chips}<button class="${onlyFail?'on':''}" onclick="onlyFail=!onlyFail;render()">僅顯示失敗</button>`;
+// mode：'top' 從其他頁進來，選中的任務捲到最上方；'reset' 換篩選，回到頂端；其他維持原本的捲動位置
+function renderTasks(mode) {
+  const prevScroll = $('list')?.scrollTop ?? 0;
+  const chips = [`<button class="${!filterJob?'on':''}" onclick="filterJob=null;render('reset')">所有 job</button>`]
+    .concat(jobs.map(j=>`<button class="${filterJob===j.name?'on':''}" onclick="filterJob='${j.name}';render('reset')">${j.name}</button>`)).join('');
+  $('bar').innerHTML = `<button onclick="go('home')">← 總覽</button> 任務<span class="sp"></span>${chips}<button class="${onlyFail?'on':''}" onclick="onlyFail=!onlyFail;render('reset')">僅顯示失敗</button>`;
   const vt = visibleTasks();
   if (!vt.find(t=>t.id===selId)) selId = vt[0]?.id;
   let list = '', group = null;
@@ -241,7 +243,7 @@ function renderTasks(scrollSel) {
     if (g!==group) { list += `<div class="dd">${g}</div>`; group=g; }
     const icon = t.running ? '⟳' : t.ok ? '<span class="ok">✔</span>' : '<span class="bad">✘</span>';
     const res = t.running ? `${t.time}　${t.pct}%` : t.ok ? `${t.time}　${t.added||''}${t.manual?'（手動）':''}` : `<span class="bad">${t.time}　${t.reason}</span>`;
-    list += `<div class="row ${t.id===selId?'sel':''}" data-id="${t.id}" onclick="selId=${t.id};q='';onlyErr=false;render(true)">${icon}<b>${t.job}</b><span>${t.kind}</span><span class="r">${res}</span><span class="mut">${t.dur||''}</span></div>`;
+    list += `<div class="row ${t.id===selId?'sel':''}" data-id="${t.id}" onclick="selId=${t.id};q='';onlyErr=false;render()">${icon}<b>${t.job}</b><span>${t.kind}</span><span class="r">${res}</span><span class="mut">${t.dur||''}</span></div>`;
   }
   const t = tasks.find(t=>t.id===selId);
   let det = '<div class="mut">無任務</div>';
@@ -257,7 +259,8 @@ function renderTasks(scrollSel) {
   }
   $('body').innerHTML = `<div class="split"><div class="list" id="list">${list}</div><div class="det">${det}</div></div>`;
   if (t) { renderLog(t, true); const qi=$('q'); qi.oninput = () => { q=qi.value; renderLog(t,false); }; }
-  if (scrollSel) scrollSelToTop();
+  if (mode === 'top') scrollSelToTop();
+  else $('list').scrollTop = mode === 'reset' ? 0 : prevScroll;
 }
 // 選中的任務捲到列表最上方，連同它所屬的日期標題一起露出
 function scrollSelToTop() {
@@ -279,7 +282,7 @@ function renderLog(t, jump) {
   if (t.running) { if (jump || atBottom) box.scrollTop = box.scrollHeight; }
   else if (jump) { const e = box.querySelector('.e'); if (e) box.scrollTop = e.offsetTop - 40; }
 }
-function render(scrollSel) { view==='home' ? renderHome() : renderTasks(scrollSel); }
+function render(mode) { view==='home' ? renderHome() : renderTasks(mode === true ? 'top' : mode); }
 
 // 執行中的備份：進度與 log 持續增加
 let k = 0;
