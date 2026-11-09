@@ -43,8 +43,6 @@ pub struct Home {
     /// 讀取中又被要求重新讀取：讀取開始後才寫入的 status.toml 要再讀一次
     reload_again: bool,
     ops: Ops,
-    /// 「詳細」打開的錯誤面板
-    detail: Option<Entity<ErrorPanel>>,
     notice: Option<SharedString>,
     _poll: Task<()>,
     _activation: Subscription,
@@ -90,7 +88,6 @@ impl Home {
             loading: false,
             reload_again: false,
             ops: Ops::default(),
-            detail: None,
             notice: None,
             _poll: poll,
             _activation: activation,
@@ -205,8 +202,10 @@ impl Home {
             window,
             cx,
         );
-        self.detail = Some(panel);
-        cx.notify();
+        let title = format!("{} 詳細", card.name);
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog.title(title.clone()).w(px(800.)).child(panel.clone())
+        });
     }
 
     pub fn set_notice(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -574,28 +573,7 @@ impl Render for Home {
                 .enumerate()
                 .map(|(ix, c)| self.render_card(ix, c, cx).into_any_element())
                 .collect();
-            let detail = self.detail.as_ref().map(|panel| {
-                v_flex()
-                    .gap_1()
-                    .px_3()
-                    .pt_3()
-                    .child(panel.clone())
-                    .child(
-                        h_flex().justify_end().child(
-                            Button::new("close-detail")
-                                .small()
-                                .label("關閉詳細")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.detail = None;
-                                    cx.notify();
-                                })),
-                        ),
-                    )
-            });
-            v_flex()
-                .children(detail)
-                .child(div().grid().grid_cols(3).gap_3().p_3().children(cards))
-                .into_any_element()
+            div().grid().grid_cols(3).gap_3().p_3().children(cards).into_any_element()
         };
 
         v_flex()
