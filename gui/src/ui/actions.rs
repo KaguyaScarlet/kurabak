@@ -9,7 +9,7 @@ use std::sync::Arc;
 use rustic_helper::paths::Layout;
 use rustic_helper::report::{Reporter, Stream};
 use rustic_helper::rustic::explain_failure;
-use rustic_helper::verbs::run::{backup_with, verify_with};
+use rustic_helper::verbs::run::{BackupOpts, backup_with, verify_with};
 use smol::channel::{Receiver, Sender, unbounded};
 
 use crate::applog;
@@ -202,8 +202,13 @@ pub fn spawn(layout: Layout, job: String, kind: OpKind) -> std::io::Result<Recei
                 OpKind::Usage => repo_usage(&layout, &job).map(|u| {
                     let _ = tx.try_send(OpEvent::Usage(u));
                 }),
-                OpKind::Backup => backup_with(&layout, &job, false, true, reporter),
-                OpKind::Verify => verify_with(&layout, &job, VERIFY_COUNT, reporter),
+                OpKind::Backup => backup_with(
+                    &layout,
+                    &job,
+                    BackupOpts { dry_run: false, json_progress: true, manual: true },
+                    reporter,
+                ),
+                OpKind::Verify => verify_with(&layout, &job, VERIFY_COUNT, true, reporter),
             };
             let res = res.map_err(|e| format!("{e:#}"));
             match &res {

@@ -75,7 +75,7 @@ mod tests {
         .unwrap();
 
         let rec = Arc::new(Recording::default());
-        assert!(crate::verbs::run::verify_with(&layout, "j", 5, rec.clone()).is_err());
+        assert!(crate::verbs::run::verify_with(&layout, "j", 5, false, rec.clone()).is_err());
         let lines = rec.lines.lock().unwrap();
         assert_eq!(lines.first().map(String::as_str), Some("從來源路徑挑選檔案…"));
     }

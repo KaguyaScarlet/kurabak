@@ -10,12 +10,81 @@ use crate::job::InitParams;
 use crate::paths::{Layout, write_text};
 use crate::profile::check_repository;
 use crate::report::{self, Reporter};
+use crate::history::TaskKind;
 use crate::rustic::{Retry, Rustic, Status, classify_failure, explain_failure, first_error_line};
+use crate::task::TaskRun;
 
 use super::{confirm, load_job, load_profile};
 
+/// 為這次動詞建立任務，回傳任務與動詞該用的 reporter（已接上任務 log）。
+///
+/// 沒有 `helper.toml` 的 job（打錯名稱）不建任務，否則會憑空建出 `jobs/<名稱>/`。
+/// 建立失敗只印警告，動詞照常執行，只是沒有任務 log 與歷程。
+fn begin_task(
+    layout: &Layout,
+    name: &str,
+    kind: TaskKind,
+    manual: bool,
+    r: Arc<dyn Reporter>,
+) -> (Option<Arc<TaskRun>>, Arc<dyn Reporter>) {
+    let paths = layout.job(name);
+    if !paths.helper_file().is_file() {
+        return (None, r);
+    }
+    match TaskRun::start(&paths, kind, manual) {
+        Ok(task) => {
+            let wrapped = task.reporter(r);
+            (Some(task), wrapped)
+        }
+        Err(e) => {
+            r.info(&format!("⚠ 無法建立任務 log：{e:#}"));
+            (None, r)
+        }
+    }
+}
+
+/// 收尾；寫歷程失敗只警告，不蓋掉動詞本身的結果。
+///
+/// 失敗時先把完整錯誤寫進 log：事前檢查與 verify 的失敗沒有 rustic 輸出，不寫就只剩結尾那行摘要。
+fn finish_task(task: Option<Arc<TaskRun>>, result: &Result<()>) {
+    if let Some(task) = task {
+        if let Err(e) = result {
+            task.line(&format!("{e:#}"));
+        }
+        if let Err(e) = task.finish(result) {
+            eprintln!("警告：無法寫入任務歷程：{e:#}");
+        }
+    }
+}
+
+/// 動詞用的 `Rustic`：輸出轉給 `r`，有任務時一併寫進任務 log。
+fn rustic_for(
+    layout: &Layout,
+    name: &str,
+    r: &Arc<dyn Reporter>,
+    task: &Option<Arc<TaskRun>>,
+) -> Rustic {
+    let rustic = Rustic::new(layout, name).with_reporter(r.clone());
+    match task {
+        Some(t) => rustic.with_task(t.clone()),
+        None => rustic,
+    }
+}
+
 /// 建立 repository。chunk／pack／compression 只能在這一步決定。
 pub fn init(layout: &Layout, name: &str) -> Result<()> {
+    let (task, r) = begin_task(layout, name, TaskKind::Init, false, report::terminal());
+    let result = init_inner(layout, name, &r, &task);
+    finish_task(task, &result);
+    result
+}
+
+fn init_inner(
+    layout: &Layout,
+    name: &str,
+    r: &Arc<dyn Reporter>,
+    task: &Option<Arc<TaskRun>>,
+) -> Result<()> {
     let job = load_job(layout, name)?;
     let profile = load_profile(layout, name)?;
     let paths = layout.job(name);
@@ -27,13 +96,13 @@ pub fn init(layout: &Layout, name: &str) -> Result<()> {
     )?;
     paths.create_dirs()?;
 
-    let rustic = Rustic::new(layout, name);
+    let rustic = rustic_for(layout, name, r, task);
     rustic.warn_if_too_old()?;
 
-    ensure_password_file(&paths.password_file())?;
+    ensure_password_file(&paths.password_file(), &**r)?;
 
     let args = init_args(&job.init);
-    println!("執行：rustic -P {} init {}", rustic.profile_path().display(), args.join(" "));
+    r.info(&format!("執行：rustic -P {} init {}", rustic.profile_path().display(), args.join(" ")));
     let argv: Vec<&str> = std::iter::once("init")
         .chain(args.iter().map(String::as_str))
         .collect();
@@ -41,13 +110,13 @@ pub fn init(layout: &Layout, name: &str) -> Result<()> {
     Status::record(&paths, "init", &run)?;
     run.require_success("rustic init")?;
 
-    export_repo_config(&rustic, &paths.repo_config_json())?;
-    println!(
+    export_repo_config(&rustic, &paths.repo_config_json(), &**r, task.as_deref())?;
+    r.info(&format!(
         "\n✔ repository 已建立。\n\
          ⚠ {} 遺失就再也打不開這個 repo，rustic 沒有救援機制。\n\
            現在就執行 `rustic-helper export --job {name}` 把它存到離線位置。",
         paths.password_file().display(),
-    );
+    ));
     Ok(())
 }
 
@@ -77,12 +146,12 @@ fn init_args(init: &InitParams) -> Vec<String> {
 /// 密碼檔存在就一律保留不動（DESIGN.md §13 防護 5）。
 ///
 /// 覆寫一個既有 repo 的密碼檔，等於讓那個 repo 永久打不開。
-fn ensure_password_file(path: &Path) -> Result<()> {
+fn ensure_password_file(path: &Path, r: &dyn Reporter) -> Result<()> {
     if path.is_file() {
-        println!(
+        r.info(&format!(
             "· 沿用既有的密碼檔 {}。\n  要新增金鑰請用 `rustic key add`，不要改這個檔案。",
             path.display()
-        );
+        ));
         return Ok(());
     }
     if let Some(parent) = path.parent() {
@@ -90,7 +159,7 @@ fn ensure_password_file(path: &Path) -> Result<()> {
     }
     let password = random_password()?;
     write_text(path, &format!("{password}\n"))?;
-    println!("· 已產生新的 repo 密碼：{}", path.display());
+    r.info(&format!("· 已產生新的 repo 密碼：{}", path.display()));
     Ok(())
 }
 
@@ -102,33 +171,55 @@ fn random_password() -> Result<String> {
 }
 
 /// 把 repo config 匯出成可讀性參考（DESIGN.md §4）。
-fn export_repo_config(rustic: &Rustic, dest: &Path) -> Result<()> {
+fn export_repo_config(
+    rustic: &Rustic,
+    dest: &Path,
+    r: &dyn Reporter,
+    task: Option<&TaskRun>,
+) -> Result<()> {
     let run = rustic.capture("cat-config", &["cat", "config"])?;
     if !run.ok() {
-        eprintln!("⚠ 無法匯出 repo config（不影響備份）");
+        let warning = "⚠ 無法匯出 repo config（不影響備份）";
+        eprintln!("{warning}");
+        if let Some(t) = task {
+            t.line(warning);
+        }
         return Ok(());
     }
     write_text(dest, &run.stdout)?;
-    println!("· repo config 已存到 {}", dest.display());
+    r.info(&format!("· repo config 已存到 {}", dest.display()));
     Ok(())
 }
 
 /// 首次全量上傳，帶重試迴圈（DESIGN.md §16）。
 pub fn seed(layout: &Layout, name: &str, max_attempts: u32) -> Result<()> {
+    let (task, r) = begin_task(layout, name, TaskKind::Seed, false, report::terminal());
+    let result = seed_inner(layout, name, max_attempts, &r, &task);
+    finish_task(task, &result);
+    result
+}
+
+fn seed_inner(
+    layout: &Layout,
+    name: &str,
+    max_attempts: u32,
+    r: &Arc<dyn Reporter>,
+    task: &Option<Arc<TaskRun>>,
+) -> Result<()> {
     let profile = load_profile(layout, name)?;
     profile.check_sources_exist()?;
     profile.check_iglobs()?;
     let paths = layout.job(name);
-    let rustic = Rustic::new(layout, name);
+    let rustic = rustic_for(layout, name, r, task);
 
     for attempt in 1..=max_attempts {
-        println!("\n── 種子備份，第 {attempt}/{max_attempts} 次嘗試 ──");
+        r.info(&format!("\n── 種子備份，第 {attempt}/{max_attempts} 次嘗試 ──"));
         let run = rustic.run("seed", &["backup"])?;
         Status::record(&paths, "seed", &run)?;
 
         if run.ok() {
-            report_skipped(&run.stderr, &*report::terminal());
-            println!("\n✔ 種子備份完成。");
+            report_skipped(&run.stderr, &**r);
+            r.info("\n✔ 種子備份完成。");
             return Ok(());
         }
 
@@ -140,24 +231,24 @@ pub fn seed(layout: &Layout, name: &str, max_attempts: u32) -> Result<()> {
             // 而是一天分四次試 —— 配額一放出來最多浪費 6 小時，而不是浪費一整天。
             Retry::AfterQuotaReset => {
                 let wait = Duration::from_secs(6 * 3600);
-                println!(
+                r.info(&format!(
                     "\n· 撞到每日上傳配額，等 {} 小時後再試（一天最多試 4 次）。",
                     wait.as_secs() / 3600
-                );
-                sleep_with_notice(wait);
+                ));
+                sleep_with_notice(wait, &**r);
             }
             Retry::Soon => {
                 let wait = Duration::from_secs(5 * 60);
-                println!("\n· 暫時性失敗，{} 分鐘後重試。", wait.as_secs() / 60);
-                sleep_with_notice(wait);
+                r.info(&format!("\n· 暫時性失敗，{} 分鐘後重試。", wait.as_secs() / 60));
+                sleep_with_notice(wait, &**r);
             }
         }
     }
     bail!("種子備份重試 {max_attempts} 次後仍未完成。state\\ 裡有每一次的完整輸出。")
 }
 
-fn sleep_with_notice(d: Duration) {
-    println!("  （現在是 {}，中斷後重跑 seed 會從斷點繼續）", crate::rustic::now_string());
+fn sleep_with_notice(d: Duration, r: &dyn Reporter) {
+    r.info(&format!("  （現在是 {}，中斷後重跑 seed 會從斷點繼續）", crate::rustic::now_string()));
     std::thread::sleep(d);
 }
 
@@ -193,40 +284,55 @@ fn record_failure(
 
 /// 增量備份（排程用）。
 pub fn backup(layout: &Layout, name: &str, dry_run: bool) -> Result<()> {
-    backup_with(layout, name, dry_run, false, report::terminal())
+    let opts = BackupOpts { dry_run, json_progress: false, manual: false };
+    backup_with(layout, name, opts, report::terminal())
 }
 
-/// `json_progress` 讓 rustic 把進度改寫成逐行 JSON（`--json-progress`），供 GUI 解析。
+pub struct BackupOpts {
+    /// 試跑不動 repo，不算一次備份，不建任務。
+    pub dry_run: bool,
+    /// 讓 rustic 把進度改寫成逐行 JSON（`--json-progress`），供 GUI 解析。
+    pub json_progress: bool,
+    /// 由使用者手動觸發（GUI），而非排程。
+    pub manual: bool,
+}
+
 pub fn backup_with(
     layout: &Layout,
     name: &str,
-    dry_run: bool,
-    json_progress: bool,
+    opts: BackupOpts,
     r: Arc<dyn Reporter>,
 ) -> Result<()> {
     let mut site = FailureSite::new("backup");
-    let result = backup_inner(layout, name, dry_run, json_progress, r, &mut site);
-    record_failure(layout, name, &site, result)
+    let (task, r) = if opts.dry_run {
+        (None, r)
+    } else {
+        begin_task(layout, name, TaskKind::Backup, opts.manual, r)
+    };
+    let result = backup_inner(layout, name, &opts, &r, &task, &mut site);
+    let result = record_failure(layout, name, &site, result);
+    finish_task(task, &result);
+    result
 }
 
 fn backup_inner(
     layout: &Layout,
     name: &str,
-    dry_run: bool,
-    json_progress: bool,
-    r: Arc<dyn Reporter>,
+    opts: &BackupOpts,
+    r: &Arc<dyn Reporter>,
+    task: &Option<Arc<TaskRun>>,
     site: &mut FailureSite,
 ) -> Result<()> {
     let profile = load_profile(layout, name)?;
     profile.check_sources_exist()?;
     profile.check_iglobs()?;
     let paths = layout.job(name);
-    let rustic = Rustic::new(layout, name).with_reporter(r.clone());
+    let rustic = rustic_for(layout, name, r, task);
     let mut args = vec!["backup"];
-    if dry_run {
+    if opts.dry_run {
         args.push("--dry-run");
     }
-    if json_progress {
+    if opts.json_progress {
         // rustic 0.11.4 輸出不是終端機時，沒指定 --progress-interval 只會印開始與結束兩筆進度。
         args.extend(["--json-progress", "--progress-interval", "1s"]);
     }
@@ -234,28 +340,46 @@ fn backup_inner(
     Status::record(&paths, "backup", &run)?;
     site.recorded = true;
     run.require_success("備份")?;
-    report_skipped(&run.stderr, &*r);
+    report_skipped(&run.stderr, &**r);
     Ok(())
 }
 
 /// forget + prune + check。
 pub fn maintain(layout: &Layout, name: &str) -> Result<()> {
-    let mut site = FailureSite::new("forget");
-    let result = maintain_inner(layout, name, &mut site);
-    record_failure(layout, name, &site, result)
+    maintain_with(layout, name, false, report::terminal())
 }
 
-fn maintain_inner(layout: &Layout, name: &str, site: &mut FailureSite) -> Result<()> {
+pub fn maintain_with(
+    layout: &Layout,
+    name: &str,
+    manual: bool,
+    r: Arc<dyn Reporter>,
+) -> Result<()> {
+    let mut site = FailureSite::new("forget");
+    let (task, r) = begin_task(layout, name, TaskKind::Maintain, manual, r);
+    let result = maintain_inner(layout, name, &r, &task, &mut site);
+    let result = record_failure(layout, name, &site, result);
+    finish_task(task, &result);
+    result
+}
+
+fn maintain_inner(
+    layout: &Layout,
+    name: &str,
+    r: &Arc<dyn Reporter>,
+    task: &Option<Arc<TaskRun>>,
+    site: &mut FailureSite,
+) -> Result<()> {
     let profile = load_profile(layout, name)?;
     profile.check_labels(name)?;
     let paths = layout.job(name);
-    let rustic = Rustic::new(layout, name);
+    let rustic = rustic_for(layout, name, r, task);
     for (verb, args) in [
         ("forget", vec!["forget"]),
         ("prune", vec!["prune"]),
         ("check", vec!["check"]),
     ] {
-        println!("\n── {verb} ──");
+        r.info(&format!("\n── {verb} ──"));
         site.verb = verb;
         site.recorded = false;
         let run = rustic.run(verb, &args)?;
@@ -263,7 +387,7 @@ fn maintain_inner(layout: &Layout, name: &str, site: &mut FailureSite) -> Result
         site.recorded = true;
         run.require_success(verb)?;
     }
-    println!("\n✔ 維護完成。");
+    r.info("\n✔ 維護完成。");
     Ok(())
 }
 
@@ -272,21 +396,36 @@ fn maintain_inner(layout: &Layout, name: &str, site: &mut FailureSite) -> Result
 /// 取樣是從**來源路徑**挑檔案而不是從快照列表挑：這樣比對的兩邊一邊是磁碟上的真實
 /// 檔案、一邊是 repo 裡的內容，真的驗到了「還原出來的東西跟原檔一樣」。
 pub fn verify(layout: &Layout, name: &str, count: usize) -> Result<()> {
-    verify_with(layout, name, count, report::terminal())
+    verify_with(layout, name, count, false, report::terminal())
 }
 
-pub fn verify_with(layout: &Layout, name: &str, count: usize, r: Arc<dyn Reporter>) -> Result<()> {
+pub fn verify_with(
+    layout: &Layout,
+    name: &str,
+    count: usize,
+    manual: bool,
+    r: Arc<dyn Reporter>,
+) -> Result<()> {
     let site = FailureSite::new("verify");
-    let result = verify_inner(layout, name, count, &*r);
+    let (task, r) = begin_task(layout, name, TaskKind::Verify, manual, r);
+    let mut result = verify_inner(layout, name, count, &r, &task);
     if result.is_ok() {
-        Status::record_ok(&layout.job(name), "verify")?;
+        result = Status::record_ok(&layout.job(name), "verify");
     }
-    record_failure(layout, name, &site, result)
+    let result = record_failure(layout, name, &site, result);
+    finish_task(task, &result);
+    result
 }
 
-fn verify_inner(layout: &Layout, name: &str, count: usize, r: &dyn Reporter) -> Result<()> {
+fn verify_inner(
+    layout: &Layout,
+    name: &str,
+    count: usize,
+    r: &Arc<dyn Reporter>,
+    task: &Option<Arc<TaskRun>>,
+) -> Result<()> {
     let profile = load_profile(layout, name)?;
-    let rustic = Rustic::new(layout, name);
+    let rustic = rustic_for(layout, name, r, task);
 
     r.info("從來源路徑挑選檔案…");
     let samples = sample_files(&profile.sources(), count * 3, 8 * 1024 * 1024);
@@ -354,6 +493,9 @@ fn verify_inner(layout: &Layout, name: &str, count: usize, r: &dyn Reporter) -> 
              沒改過卻不一致，代表 repo 或還原路徑有問題，先別依賴這份備份。",
             mismatched.len()
         );
+    }
+    if let Some(t) = task {
+        t.set_summary(format!("{checked}/{checked} 相符"));
     }
     r.info(&format!("\n✔ 比對了 {checked} 個檔案，內容全部一致。"));
     Ok(())
@@ -650,5 +792,59 @@ mod tests {
         );
         let missing = "[ERROR] error: path /src/a.txt not found in snapshot";
         assert_eq!(repo_level_dump_failure(missing, Some(log)), None);
+    }
+
+    /// 不做任何事的 reporter。
+    struct Quiet;
+    impl Reporter for Quiet {
+        fn info(&self, _text: &str) {}
+        fn rustic_line(&self, _stream: crate::report::Stream, _line: &str) {}
+    }
+
+    fn quiet() -> Arc<dyn Reporter> {
+        Arc::new(Quiet)
+    }
+
+    /// 失敗代表事前檢查的失敗（來源不存在）沒有進歷程，GUI 的格子會少一個紅格。
+    #[test]
+    fn preflight_failure_is_a_failed_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("沒有這個來源");
+        let layout = layout_with_profile(dir.path(), &format!("{:?}", missing.display().to_string()));
+        let opts = BackupOpts { dry_run: false, json_progress: false, manual: true };
+        let err = backup_with(&layout, "j", opts, quiet()).unwrap_err();
+
+        let history = crate::history::load(&layout.job("j")).unwrap();
+        assert_eq!(history.records.len(), 1);
+        let rec = &history.records[0];
+        assert_eq!(rec.kind, TaskKind::Backup);
+        assert_eq!(rec.result, crate::history::TaskResult::Failed);
+        assert!(rec.manual);
+        assert_eq!(rec.reason.as_deref(), explain_failure(&format!("{err:#}")));
+        assert!(rec.reason.is_some());
+        let log = std::fs::read_to_string(layout.job("j").dir().join(&rec.log)).unwrap();
+        assert!(log.contains("以下來源路徑不存在"), "{log}");
+    }
+
+    /// 失敗代表打錯 job 名稱也會建出 jobs/<名稱>/ 與歷程。
+    #[test]
+    fn unknown_job_creates_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(dir.path().join("root"), dir.path().join("cfg"));
+        assert!(maintain_with(&layout, "nope", false, quiet()).is_err());
+        assert!(!layout.job("nope").dir().exists());
+    }
+
+    /// 失敗代表 dry-run 也被當成一次備份記進歷程。
+    #[test]
+    fn dry_run_is_not_a_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let layout = layout_with_profile(dir.path(), &format!("{:?}", src.display().to_string()));
+        let _fake = crate::test_support::FakeRustic::new(&["ok"], &[], 0);
+        let opts = BackupOpts { dry_run: true, json_progress: false, manual: false };
+        backup_with(&layout, "j", opts, quiet()).unwrap();
+        assert!(crate::history::load(&layout.job("j")).unwrap().records.is_empty());
     }
 }
