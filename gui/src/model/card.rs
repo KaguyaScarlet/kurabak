@@ -8,6 +8,9 @@ use rustic_helper::paths::{JobPaths, Layout};
 use rustic_helper::rustic::{RunRecord, Status, explain_failure, first_error_line, strip_ansi};
 use rustic_helper::verbs::load_job;
 
+pub use super::overview::ScheduleState;
+use super::overview::real_scheduled;
+
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 const MAINTAIN_VERBS: [&str; 3] = ["forget", "prune", "check"];
 
@@ -28,15 +31,6 @@ pub enum StatusState {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum ScheduleState {
-    Unsupported,
-    NotRegistered,
-    /// 已註冊，但 helper.toml 壞掉，讀不出下一次時刻
-    Unknown,
-    Next(DateTime),
-}
-
-#[derive(Debug, Clone, PartialEq)]
 pub struct JobCard {
     pub name: String,
     /// helper.toml 讀不到或壞掉的原因；有值時卡片仍要顯示
@@ -53,10 +47,11 @@ pub struct JobCard {
     pub overdue_since: Option<DateTime>,
 }
 
-fn outcome(paths: &JobPaths, verb: &str, rec: &RunRecord) -> Result<Outcome, String> {
+/// `paths` 為 `None` 時不讀 log，失敗原因只取 error 欄位或 exit code。
+fn outcome(paths: Option<&JobPaths>, verb: &str, rec: &RunRecord) -> Result<Outcome, String> {
     let finished = DateTime::strptime(TIME_FORMAT, &rec.finished)
         .map_err(|_| format!("{verb} 的時間格式無法解析：{}", rec.finished))?;
-    let log = rec.log.as_ref().map(|n| paths.resolve_log(n));
+    let log = rec.log.as_ref().zip(paths).map(|(n, p)| p.resolve_log(n));
     let ok = rec.exit_code == 0;
     let reason = (!ok).then(|| failure_reason(rec, log.as_deref()));
     Ok(Outcome { finished, ok, reason, log })
@@ -77,7 +72,7 @@ fn failure_reason(rec: &RunRecord, log: Option<&std::path::Path>) -> String {
     format!("失敗（exit code {}）", rec.exit_code)
 }
 
-fn maintain_outcome(paths: &JobPaths, status: &Status) -> Result<Option<Outcome>, String> {
+pub(crate) fn maintain_outcome(paths: Option<&JobPaths>, status: &Status) -> Result<Option<Outcome>, String> {
     let mut all = Vec::new();
     for verb in MAINTAIN_VERBS {
         if let Some(rec) = status.last.get(verb) {
@@ -103,18 +98,18 @@ struct Records {
 
 fn records(paths: &JobPaths, status: &Status) -> Result<Records, String> {
     let (backup, backup_is_seed) = match status.last.get("backup") {
-        Some(r) => (Some(outcome(paths, "backup", r)?), false),
+        Some(r) => (Some(outcome(Some(paths), "backup", r)?), false),
         None => match status.last.get("seed") {
-            Some(r) => (Some(outcome(paths, "seed", r)?), true),
+            Some(r) => (Some(outcome(Some(paths), "seed", r)?), true),
             None => (None, false),
         },
     };
     let verify = status
         .last
         .get("verify")
-        .map(|r| outcome(paths, "verify", r))
+        .map(|r| outcome(Some(paths), "verify", r))
         .transpose()?;
-    Ok(Records { backup, backup_is_seed, maintain: maintain_outcome(paths, status)?, verify })
+    Ok(Records { backup, backup_is_seed, maintain: maintain_outcome(Some(paths), status)?, verify })
 }
 
 pub fn load_card(
@@ -194,16 +189,6 @@ pub fn load_cards(layout: &Layout, now: DateTime) -> anyhow::Result<Vec<JobCard>
         .iter()
         .map(|n| load_card(layout, n, now, real_scheduled))
         .collect())
-}
-
-#[cfg(windows)]
-fn real_scheduled(task: &str) -> Option<bool> {
-    Some(rustic_helper::schedule::exists(task))
-}
-
-#[cfg(not(windows))]
-fn real_scheduled(_task: &str) -> Option<bool> {
-    None
 }
 
 /// 卡片上的一項失敗。
