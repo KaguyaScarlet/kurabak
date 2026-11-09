@@ -141,6 +141,26 @@ impl JobPaths {
         self.dir.join("state")
     }
 
+    /// 任務歷程，一行一筆 JSON。
+    pub fn history_file(&self) -> PathBuf {
+        self.state_dir().join("history.jsonl")
+    }
+
+    /// 序列化歷程寫入的檔案鎖。只鎖這個檔，不鎖資料檔。
+    pub fn history_lock(&self) -> PathBuf {
+        self.state_dir().join("history.lock")
+    }
+
+    /// 歷程起點（第一次啟用歷程的時間）。
+    pub fn history_start_file(&self) -> PathBuf {
+        self.state_dir().join("history-start")
+    }
+
+    /// 執行中任務的標記目錄。
+    pub fn running_dir(&self) -> PathBuf {
+        self.state_dir().join("running")
+    }
+
     /// 建立 job 需要的所有目錄。
     pub fn create_dirs(&self) -> Result<()> {
         for d in [
