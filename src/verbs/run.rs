@@ -227,7 +227,8 @@ fn backup_inner(
         args.push("--dry-run");
     }
     if json_progress {
-        args.push("--json-progress");
+        // rustic 0.11.4 輸出不是終端機時，沒指定 --progress-interval 只會印開始與結束兩筆進度。
+        args.extend(["--json-progress", "--progress-interval", "1s"]);
     }
     let run = rustic.run("backup", &args)?;
     Status::record(&paths, "backup", &run)?;
