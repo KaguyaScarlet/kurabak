@@ -67,8 +67,11 @@ fn is_failure(r: &TaskRecord) -> bool {
 }
 
 /// 最近 [`DAYS`] 天的格子，舊到新。`backups` 裡非 backup／seed 的紀錄會被略過。
+/// `running`：執行中的 backup／seed 的開始時間。它們還沒有歷程紀錄（`TaskRun::finish` 才寫入），
+/// 算作已執行以免被判為未執行，但不決定任何格子的顏色。
 pub fn day_cells(
     backups: &[TaskRecord],
+    running: &[DateTime],
     schedule: Option<&Schedule>,
     registered: bool,
     history_start: Option<DateTime>,
@@ -80,11 +83,13 @@ pub fn day_cells(
         .filter_map(|r| parse(&r.started).map(|t| (t, r)))
         .collect();
     recs.sort_by_key(|(t, _)| *t);
-    let ran: Vec<DateTime> = recs
+    let mut ran: Vec<DateTime> = recs
         .iter()
         .filter(|(_, r)| r.result != TaskResult::Cancelled)
         .map(|(t, _)| *t)
+        .chain(running.iter().copied())
         .collect();
+    ran.sort();
     let missed = match (schedule, registered, history_start) {
         (Some(s), true, Some(start)) => missed_dates(&ran, s, start, now),
         _ => Vec::new(),
@@ -349,8 +354,14 @@ fn load_row(
     };
 
     let records = &hist.records;
+    let running_backups: Vec<DateTime> = running
+        .iter()
+        .filter(|t| matches!(t.kind, TaskKind::Backup | TaskKind::Seed))
+        .filter_map(|t| parse(&t.started))
+        .collect();
     let days = day_cells(
         records,
+        &running_backups,
         job.as_ref().map(|j| &j.backup),
         backup_reg == Some(true),
         start,
@@ -451,7 +462,7 @@ mod tests {
             rec(TaskKind::Backup, "2026-11-07 03:00:00", TaskResult::Cancelled),
         ];
         let s = sched("daily 03:00");
-        let days = day_cells(&recs, Some(&s), true, Some(datetime(2026, 11, 1, 0, 0, 0, 0)), now());
+        let days = day_cells(&recs, &[], Some(&s), true, Some(datetime(2026, 11, 1, 0, 0, 0, 0)), now());
         assert_eq!(days.len(), DAYS);
         assert_eq!(days.last().unwrap().date, date(2026, 11, 9));
         assert_eq!(cell(&days, date(2026, 11, 8)), DayCell::Success);
@@ -463,7 +474,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn fresh_upgrade_uses_status_and_no_false_missed() {
         let s = sched("daily 03:00");
-        let days = day_cells(&[], Some(&s), true, Some(datetime(2026, 11, 9, 10, 0, 0, 0)), now());
+        let days = day_cells(&[], &[], Some(&s), true, Some(datetime(2026, 11, 9, 10, 0, 0, 0)), now());
         assert!(days[..DAYS - 1].iter().all(|d| d.cell == DayCell::NoRecord), "{days:?}");
         assert_eq!(days[DAYS - 1].cell, DayCell::NotScheduled);
 
@@ -484,7 +495,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn no_runs_after_start_shows_missed() {
         let s = sched("daily 03:00");
-        let days = day_cells(&[], Some(&s), true, Some(datetime(2026, 11, 1, 0, 0, 0, 0)), now());
+        let days = day_cells(&[], &[], Some(&s), true, Some(datetime(2026, 11, 1, 0, 0, 0, 0)), now());
         for d in &days {
             let want = if d.date >= date(2026, 11, 1) { DayCell::Missed } else { DayCell::NoRecord };
             assert_eq!(d.cell, want, "{}", d.date);
@@ -499,7 +510,7 @@ mod tests {
             rec(TaskKind::Backup, "2026-11-02 10:00:00", TaskResult::Ok),
         ];
         let s = sched("every 3 days 02:00");
-        let days = day_cells(&recs, Some(&s), true, Some(datetime(2026, 10, 31, 0, 0, 0, 0)), now());
+        let days = day_cells(&recs, &[], Some(&s), true, Some(datetime(2026, 10, 31, 0, 0, 0, 0)), now());
         assert_eq!(cell(&days, date(2026, 11, 4)), DayCell::NotScheduled);
         assert_eq!(cell(&days, date(2026, 11, 5)), DayCell::Missed);
     }
@@ -509,7 +520,7 @@ mod tests {
     fn weekly_and_unregistered() {
         let s = sched("weekly mon,thu 02:00");
         let start = Some(datetime(2026, 10, 20, 0, 0, 0, 0));
-        let days = day_cells(&[], Some(&s), true, start, now());
+        let days = day_cells(&[], &[], Some(&s), true, start, now());
         for d in &days {
             let want = if d.date < date(2026, 10, 20) {
                 DayCell::NoRecord
@@ -520,11 +531,27 @@ mod tests {
             };
             assert_eq!(d.cell, want, "{}", d.date);
         }
-        let days = day_cells(&[], Some(&s), false, start, now());
+        let days = day_cells(&[], &[], Some(&s), false, start, now());
         for d in &days {
             let want = if d.date < date(2026, 10, 20) { DayCell::NoRecord } else { DayCell::NotScheduled };
             assert_eq!(d.cell, want, "{}", d.date);
         }
+    }
+
+    /// 失敗代表執行中（尚未寫入歷程）的排程備份過了寬限被判為未執行並計入異常，
+    /// 同一列同時顯示「備份中」與「異常」。
+    #[::core::prelude::v1::test]
+    fn running_backup_is_not_missed() {
+        let s = sched("daily 03:00");
+        let at = datetime(2026, 11, 9, 5, 1, 0, 0);
+        let start = Some(datetime(2026, 11, 9, 0, 0, 0, 0));
+        let running = [datetime(2026, 11, 9, 3, 0, 0, 0)];
+        let days = day_cells(&[], &running, Some(&s), true, start, at);
+        assert_eq!(days.last().unwrap().cell, DayCell::NotScheduled);
+        let mut r = row(MaintState::Ok(at), ScheduleState::Next(at));
+        r.stale = stale(&[], &days, None);
+        r.days = days;
+        assert!(!r.abnormal());
     }
 
     /// 失敗代表點格子選到的不是使用者想看的那一次。
