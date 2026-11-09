@@ -71,9 +71,20 @@ impl TaskRun {
 
         let now = jiff::Zoned::now();
         let base = format!("{}-{}", kind.as_str(), now.strftime(ID_TIME_FORMAT));
+        // id 不得重複：log 被清理後檔名會空出來，但歷程裡還有同 id 的紀錄，
+        // 且 running() 若剛好鎖到舊任務已被刪除的鎖檔，會把同 id 的新任務標記當殘留，記一筆異常中斷。
+        let used: std::collections::HashSet<String> = history::load(paths)?
+            .records
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
         let mut n = 1;
         let (id, log_file) = loop {
             let id = if n == 1 { base.clone() } else { format!("{base}-{n}") };
+            if used.contains(&id) {
+                n += 1;
+                continue;
+            }
             let path = logs.join(format!("{id}.log"));
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(f) => break (id, f),
@@ -622,7 +633,10 @@ mod tests {
             stop.store(true, std::sync::atomic::Ordering::SeqCst);
         });
         let h = history::load(&p).unwrap();
-        assert!(h.records.iter().all(|r| r.result == TaskResult::Ok));
+        let bad: Vec<_> = h.records.iter().filter(|r| r.result != TaskResult::Ok).collect();
+        let ids: Vec<&str> = h.records.iter().map(|r| r.id.as_str()).collect();
+        let uniq = ids.iter().collect::<std::collections::HashSet<_>>().len();
+        assert!(bad.is_empty(), "{:?} dup-ids={}", bad.iter().map(|r| &r.id).collect::<Vec<_>>(), ids.len() - uniq);
     }
 
     /// 失敗代表 log 無限累積，或清理時刪了執行中任務的 log。
