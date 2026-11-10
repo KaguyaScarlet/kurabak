@@ -118,8 +118,9 @@ impl Rustic {
     /// （DESIGN.md §3.1）。排程裡打錯一個字的症狀因此是「看起來有跑但行為完全不對」。
     /// 每個動詞在呼叫 rustic 前都必須先過這一關。
     ///
-    /// 同時擋掉 `RCLONE_LOG_FILE`（見 [`Profile::check_rclone_log_file`]）：排程工作是
-    /// `ExecutionTimeLimit PT0S` 加 `IgnoreNew`，卡住的那一次會讓之後每一次排程都被略過。
+    /// 同時擋掉 `RCLONE_LOG_FILE`（見 [`Profile::check_rclone_log_file`]）：GUI 排程器
+    /// 對每個 job 同時只跑一個作業（`ui/scheduler.rs`、`can_start`），卡住的那一次會讓
+    /// 之後的排程一直停在 `排程等待中`。
     pub fn check_profile(&self) -> Result<()> {
         if !self.profile.is_file() {
             bail!(

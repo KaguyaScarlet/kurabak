@@ -158,7 +158,7 @@ rustic.exe                          ← PATH 上任何位置
       ...
 
 %APPDATA%\rustic\config\
-  d-drive.toml                      ← rustic profile（手改）。排程用絕對路徑指它，
+  d-drive.toml                      ← rustic profile（手改）。rustic-helper 以絕對路徑 `-P` 指它，
   photos.toml                         你也可以 rustic -P d-drive 手動操作
 
 %APPDATA%\rclone\rclone.conf        ← 原地不動

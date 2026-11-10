@@ -348,7 +348,7 @@ pub fn slot(cx: &App, job: &str, kind: TaskKind) -> Option<SlotView> {
     }
 }
 
-/// 「立即備份」「立即維護」按鈕的文字：該作業的排程等待中時為 `排程等待中`（仍可按，按下即手動執行）。
+/// 「立即備份」「立即維護」按鈕的文字：該作業的排程等待中時為 `排程等待中`。總覽的按鈕仍可按（按下即手動執行）；job 頁在 `can_start` 擋下時停用按鈕。
 pub fn run_now_label(cx: &App, job: &str, kind: TaskKind, idle: &'static str) -> &'static str {
     match slot(cx, job, kind) {
         Some(SlotView::Waiting { .. }) => "排程等待中",

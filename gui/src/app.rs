@@ -174,6 +174,10 @@ pub fn install_notifications(cx: &mut App) {
 
 fn notify_failure(ev: &OpsEvent, tx: &Sender<Screen>, cx: &mut App) {
     let OpsEvent::Finished { job, kind, result, started } = ev;
+    // 使用者確認「中止並結束」後，被中止的作業會以 Err 結束；不為它發通知。
+    if rustic_helper::process::is_closed() {
+        return;
+    }
     let (Err(err), Some(task_kind)) = (result, notify::notified_kind(*kind)) else {
         return;
     };

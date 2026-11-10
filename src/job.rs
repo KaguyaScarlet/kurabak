@@ -111,14 +111,14 @@ pub struct Schedule {
     pub at: TimeOfDay,
 }
 
-/// 三種都是工作排程 `CalendarTrigger` 原生的形式（ScheduleByDay／ByWeek／ByMonth）。
+/// 排程頻率的三種形式：每 n 天、每週指定星期幾、每月指定幾號。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Every {
-    /// 每 n 天，1 即每天。上限 365 是工作排程 `DaysInterval` 的上限。
+    /// 每 n 天，1 即每天。範圍 1–365（[`Every::check`] 檢查）。
     Days(u16),
     /// 星期幾，0 = Sunday，已排序去重。
     Weekdays(Vec<u8>),
-    /// 每月幾號。只到 28：29–31 號在小月份會被工作排程直接跳過。
+    /// 每月幾號。只到 28：29–31 號不是每個月都有。
     MonthDay(u8),
 }
 
