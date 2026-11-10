@@ -91,7 +91,8 @@ pub struct History {
     pub bad_lines: usize,
 }
 
-/// 附加一筆紀錄。第一筆已超過 [`KEEP_DAYS`] 時，先把過期的整批清掉。
+/// 附加一筆紀錄。第一筆已超過 [`KEEP_DAYS`] 時，先把過期的整批清掉；清不掉就留到下一次，
+/// 這筆照樣寫入。檔尾不是換行（斷電留下的半行）時先補一個換行，新紀錄才不會黏在那半行後面。
 pub fn append(paths: &JobPaths, rec: &TaskRecord) -> Result<()> {
     std::fs::create_dir_all(paths.state_dir())
         .with_context(|| format!("建立目錄 {} 失敗", paths.state_dir().display()))?;
@@ -106,20 +107,37 @@ pub fn append(paths: &JobPaths, rec: &TaskRecord) -> Result<()> {
         .with_context(|| format!("鎖定 {} 失敗", lock_path.display()))?;
 
     let file = paths.history_file();
-    purge_expired(paths)?;
+    let _ = purge_expired(paths);
 
-    let mut line = serde_json::to_string(rec).context("序列化任務紀錄失敗")?;
-    line.push('\n');
     let mut f = OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .open(&file)
         .with_context(|| format!("開啟 {} 失敗", file.display()))?;
+    let mut line = String::new();
+    if !ends_with_newline(&mut f).with_context(|| format!("讀取 {} 失敗", file.display()))? {
+        line.push('\n');
+    }
+    line.push_str(&serde_json::to_string(rec).context("序列化任務紀錄失敗")?);
+    line.push('\n');
     f.write_all(line.as_bytes())
         .with_context(|| format!("寫入 {} 失敗", file.display()))?;
     f.flush()
         .with_context(|| format!("寫入 {} 失敗", file.display()))?;
     Ok(())
+}
+
+/// 空檔案視為以換行結尾。
+fn ends_with_newline(f: &mut std::fs::File) -> std::io::Result<bool> {
+    use std::io::{Read, Seek, SeekFrom};
+    if f.metadata()?.len() == 0 {
+        return Ok(true);
+    }
+    f.seek(SeekFrom::End(-1))?;
+    let mut last = [0u8; 1];
+    f.read_exact(&mut last)?;
+    Ok(last[0] == b'\n')
 }
 
 /// 呼叫端須持有 `history.lock`。
@@ -303,6 +321,34 @@ mod tests {
         append(&p, &rec("new", &days_ago(0))).unwrap();
         let ids: Vec<_> = load(&p).unwrap().records.into_iter().map(|r| r.id).collect();
         assert_eq!(ids, ["mid", "new"]);
+    }
+
+    /// 失敗代表斷電留下半行後，下一筆紀錄黏在那半行後面一起變成壞行。
+    #[test]
+    fn append_after_torn_line_starts_new_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = job(&dir);
+        let good = serde_json::to_string(&rec("a", &days_ago(0))).unwrap();
+        std::fs::write(p.history_file(), format!("{good}\n{{\"id\":\"torn\",\"ki")).unwrap();
+        append(&p, &rec("b", &days_ago(0))).unwrap();
+        let h = load(&p).unwrap();
+        let ids: Vec<_> = h.records.into_iter().map(|r| r.id).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert_eq!(h.bad_lines, 1);
+    }
+
+    /// 失敗代表一年期清理失敗時，新的紀錄跟著遺失。
+    #[test]
+    fn purge_failure_still_appends() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = job(&dir);
+        let old = serde_json::to_string(&rec("old", &days_ago(400))).unwrap();
+        std::fs::write(p.history_file(), format!("{old}\n")).unwrap();
+        // 暫存檔路徑被目錄佔住，清理寫不進去
+        std::fs::create_dir(p.history_file().with_extension("jsonl.tmp")).unwrap();
+        append(&p, &rec("new", &days_ago(0))).unwrap();
+        let ids: Vec<_> = load(&p).unwrap().records.into_iter().map(|r| r.id).collect();
+        assert_eq!(ids, ["old", "new"]);
     }
 
     /// 失敗代表歷程起點每次都被改寫（格子會把升級前的日子算成未執行）。

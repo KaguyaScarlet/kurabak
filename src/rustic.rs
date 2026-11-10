@@ -87,7 +87,7 @@ impl Rustic {
         }
     }
 
-    /// rustic 的每一行輸出寫進 `t` 的 log，不再另存 `state/` 底下的 log。
+    /// rustic 的每一行輸出寫進 `t` 的 log，不另存 `state/` 底下的 log。
     pub fn with_task(mut self, t: Arc<TaskRun>) -> Self {
         self.task = Some(t);
         self
@@ -596,7 +596,7 @@ mod tests {
     use crate::task::TaskRun;
     use crate::test_support::{FakeRustic, job_fixture};
 
-    /// 失敗代表舊的 status.toml（只有檔名）指到錯的位置，「詳細」打不開舊 log。
+    /// 失敗代表只有檔名的舊紀錄（log 在 `state/`）解析到錯的位置，開不到舊 log。
     #[test]
     fn resolve_log_handles_old_and_new_records() {
         let layout = Layout::new("/r", "/r/cfg");
@@ -662,7 +662,7 @@ mod tests {
         }
     }
 
-    /// 失敗代表壞掉的 status.toml 被當成「還沒跑過」，卡片會說謊。
+    /// 失敗代表壞掉的 status.toml 被當成「還沒跑過」，總覽不會顯示狀態檔讀取失敗。
     #[test]
     fn try_load_distinguishes_missing_and_broken() {
         let dir = tempfile::tempdir().unwrap();
@@ -674,7 +674,7 @@ mod tests {
         assert!(Status::try_load(&paths).is_err());
     }
 
-    /// 失敗代表 rustic 沒跑起來的失敗不會出現在卡片上。
+    /// 失敗代表 rustic 沒跑起來的失敗沒有記進 status.toml，或沒有 error 欄位的舊檔讀不進來。
     #[test]
     fn record_error_keeps_first_line_and_old_files_still_parse() {
         let dir = tempfile::tempdir().unwrap();

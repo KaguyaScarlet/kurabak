@@ -465,7 +465,7 @@ chunk-size = "2MiB"
         assert!(err.contains("every 3 days"), "{err}");
     }
 
-    /// 失敗代表卡片在排程正常時誤報逾期，或真的沒跑時不報。
+    /// 失敗代表排程正常時被判為逾期，或真的沒跑時不判為逾期。
     #[test]
     fn next_after_and_overdue() {
         use jiff::civil::date;

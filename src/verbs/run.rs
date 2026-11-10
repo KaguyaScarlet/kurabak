@@ -733,7 +733,7 @@ mod tests {
         layout
     }
 
-    /// 失敗代表 D: 沒接上時排程備份失敗了，卡片卻還顯示上次成功。
+    /// 失敗代表 D: 沒接上時排程備份失敗了，status.toml 卻還記著上次成功。
     #[test]
     fn backup_records_precheck_failure() {
         let dir = tempfile::tempdir().unwrap();
@@ -745,7 +745,7 @@ mod tests {
         assert!(s.last["backup"].error.as_deref().unwrap().contains("來源路徑不存在"));
     }
 
-    /// 失敗代表 verify 的結果永遠不會出現在卡片上。
+    /// 失敗代表找不到可比對的檔案時，verify 的失敗沒有記進 status.toml。
     #[test]
     fn verify_records_failure_when_no_samples() {
         let dir = tempfile::tempdir().unwrap();
@@ -768,7 +768,7 @@ mod tests {
         assert!(s.last["verify"].error.as_deref().unwrap().contains("不存在"));
     }
 
-    /// 失敗代表維護在第一步之前就失敗時，卡片的維護結果看不到錯誤。
+    /// 失敗代表維護在第一步之前就失敗時，status.toml 的 forget 紀錄沒有錯誤。
     #[test]
     fn maintain_records_precheck_failure_under_forget() {
         let dir = tempfile::tempdir().unwrap();

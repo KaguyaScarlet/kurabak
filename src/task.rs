@@ -386,7 +386,11 @@ pub fn running(paths: &JobPaths) -> Result<Vec<RunningTask>> {
         }
         // 取得鎖：持有者已不存在。
         if let Some(t) = read_marker(&path) {
-            let finished = mtime_string(&path);
+            // log 最後一次寫入最接近中斷的時間；.json 的修改時間是任務開始時間
+            let log_path = paths.dir().join(&t.log);
+            let finished = mtime_string(&log_path).unwrap_or_else(|| {
+                mtime_string(&path).unwrap_or_else(|| jiff::Zoned::now().strftime(TIME_FORMAT).to_string())
+            });
             let rec = TaskRecord {
                 id: t.id.clone(),
                 kind: t.kind,
@@ -420,14 +424,13 @@ fn read_marker(path: &std::path::Path) -> Option<RunningTask> {
     serde_json::from_str(&text).ok()
 }
 
-fn mtime_string(path: &std::path::Path) -> String {
-    let zoned = std::fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| jiff::Timestamp::try_from(t).ok())
-        .map(|t| t.to_zoned(jiff::tz::TimeZone::system()))
-        .unwrap_or_else(jiff::Zoned::now);
-    zoned.strftime(TIME_FORMAT).to_string()
+/// 檔案不存在或取不到修改時間回 `None`。
+fn mtime_string(path: &std::path::Path) -> Option<String> {
+    let t = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    let zoned = jiff::Timestamp::try_from(t)
+        .ok()?
+        .to_zoned(jiff::tz::TimeZone::system());
+    Some(zoned.strftime(TIME_FORMAT).to_string())
 }
 
 /// 檔名 `<kind>-<8 碼數字>-<6 碼數字>[-n].log` 拆成排序鍵 `(日期時間, n, 檔名)`。
@@ -614,6 +617,40 @@ mod tests {
 
         assert!(running(&p).unwrap().is_empty());
         assert_eq!(history::load(&p).unwrap().records.len(), 1);
+    }
+
+    /// 失敗代表異常中斷的紀錄以任務開始時間當結束時間（耗時永遠顯示不到 1 分鐘）。
+    #[test]
+    fn crashed_record_finishes_at_log_mtime() {
+        use std::time::{Duration, SystemTime};
+        let dir = tempfile::tempdir().unwrap();
+        let p = job(&dir);
+        std::fs::create_dir_all(p.running_dir()).unwrap();
+        let rt = RunningTask {
+            id: "backup-20261101-030000".into(),
+            kind: TaskKind::Backup,
+            started: "2026-11-01 03:00:00".into(),
+            log: "logs/backup-20261101-030000.log".into(),
+            manual: false,
+        };
+        let json = p.running_dir().join(format!("{}.json", rt.id));
+        std::fs::write(&json, serde_json::to_string(&rt).unwrap()).unwrap();
+        std::fs::write(p.running_dir().join(format!("{}.lock", rt.id)), "").unwrap();
+        let log = p.dir().join(&rt.log);
+        std::fs::write(&log, "03:00:00 開始備份 j\n").unwrap();
+        let base = SystemTime::now() - Duration::from_secs(86_400);
+        let set = |path: &std::path::Path, t: SystemTime| {
+            File::options().write(true).open(path).unwrap().set_modified(t).unwrap();
+        };
+        set(&json, base);
+        set(&log, base + Duration::from_secs(2 * 3600));
+        let expected = mtime_string(&log).unwrap();
+        assert_ne!(expected, mtime_string(&json).unwrap());
+
+        running(&p).unwrap();
+        let h = history::load(&p).unwrap();
+        assert_eq!(h.records[0].result, TaskResult::Crashed);
+        assert_eq!(h.records[0].finished, expected);
     }
 
     /// 失敗代表錯誤內容裡沒有、只出現在 log 前段的可辨識訊息，歷程裡就沒有白話原因。
