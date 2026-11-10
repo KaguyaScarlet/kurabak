@@ -324,8 +324,9 @@ impl TasksView {
             let at = now();
             let (loaded, fp) = cx
                 .background_spawn(async move {
-                    let loaded = load(&layout);
-                    (loaded, fingerprint(&layout))
+                    // 放在 load 之前：讀取期間開始或結束的任務，下一次 tick 比對會不同而重讀
+                    let fp = fingerprint(&layout);
+                    (load(&layout), fp)
                 })
                 .await;
             this.update(cx, |this, cx| {

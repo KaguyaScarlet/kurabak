@@ -181,6 +181,7 @@ impl JobView {
             let at = now();
             let (page, fp) = cx
                 .background_spawn(async move {
+                    // 放在 load_page 之前：讀取期間開始或結束的任務，下一次 tick 比對會不同而重讀
                     let fp = fingerprint(&layout);
                     (load_page(&layout, &name, at), fp)
                 })

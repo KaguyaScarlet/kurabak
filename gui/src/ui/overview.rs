@@ -285,9 +285,9 @@ impl Overview {
             let at = now();
             let res = cx
                 .background_spawn(async move {
-                    let rows = load_rows(&layout, at);
-                    // 放在 load_rows 之後：它寫入的歷程起點與回收的標記不算變動
-                    (rows, fingerprint(&layout))
+                    // 放在 load_rows 之前：讀取期間開始或結束的任務，下一次 tick 比對會不同而重讀
+                    let fp = fingerprint(&layout);
+                    (load_rows(&layout, at), fp)
                 })
                 .await;
             this.update(cx, |this, cx| {
