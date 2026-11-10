@@ -20,9 +20,7 @@ const KEEP_LINES: usize = 50;
 pub enum OpKind {
     Usage,
     Backup,
-    #[cfg_attr(not(test), expect(dead_code, reason = "立即維護在 job 頁；job 頁接上後此屬性會報錯，應一併移除"))]
     Maintain,
-    #[cfg_attr(not(test), expect(dead_code, reason = "verify 在 job 頁；job 頁接上後此屬性會報錯，應一併移除"))]
     Verify,
 }
 
@@ -288,7 +286,7 @@ mod tests {
         assert!(matches!(ops.usage.get("a"), Some(Err(e)) if e == "無法連線"));
 
         ops.start("a", OpKind::Usage, &[]).unwrap();
-        assert!(ops.usage.get("a").is_none());
+        assert!(!ops.usage.contains_key("a"));
         ops.apply("a", OpEvent::Usage(RepoUsage { bytes: 1, snapshots: 2 }), at);
         ops.apply("a", OpEvent::Done(Ok(())), at);
         assert!(matches!(ops.usage.get("a"), Some(Ok((u, t))) if u.snapshots == 2 && *t == at));

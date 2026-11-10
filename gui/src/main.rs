@@ -15,6 +15,7 @@ use rustic_helper::paths::Layout;
 use ui::overview::Overview;
 use ui::ops::OpsState;
 use ui::restore::{RestoreEvent, RestoreView};
+use ui::tasks::TasksView;
 use ui::{Back, NavEvent, Screen};
 
 struct Shell {
@@ -24,6 +25,7 @@ struct Shell {
     overview: Entity<Overview>,
     /// 還原畫面與它返回鍵回到的畫面
     restore: Option<(Entity<RestoreView>, Back, Subscription)>,
+    tasks: Option<(Entity<TasksView>, Subscription)>,
     _events: Subscription,
 }
 
@@ -52,6 +54,7 @@ impl Shell {
             screen: Screen::Overview,
             overview,
             restore: None,
+            tasks: None,
             _events: events,
         }
     }
@@ -66,12 +69,21 @@ impl Shell {
                 if !self.open_restore(job.clone(), back, window, cx) {
                     return;
                 }
+                self.tasks = None;
             }
             Screen::Overview => {
                 self.restore = None;
+                self.tasks = None;
                 self.overview.update(cx, |o, cx| o.refresh(cx));
             }
-            Screen::Job(_) | Screen::Tasks { .. } => self.restore = None,
+            Screen::Job(_) => {
+                self.restore = None;
+                self.tasks = None;
+            }
+            Screen::Tasks { job, select, back } => {
+                self.restore = None;
+                self.open_tasks(job.clone(), select.clone(), back.clone(), window, cx);
+            }
         }
         self.screen = screen;
         cx.notify();
@@ -106,7 +118,24 @@ impl Shell {
         true
     }
 
-    /// Job 頁與任務頁還沒有畫面時的替代內容。
+    fn open_tasks(
+        &mut self,
+        job: Option<String>,
+        select: Option<String>,
+        back: Back,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (layout, ops) = (self.layout.clone(), self.ops.clone());
+        let view = cx.new(|cx| TasksView::new(layout, ops, job, select, back, window, cx));
+        let sub = cx.subscribe_in(&view, window, |this, _, ev: &NavEvent, window, cx| {
+            let NavEvent::Go(screen) = ev;
+            this.go(screen.clone(), window, cx);
+        });
+        self.tasks = Some((view, sub));
+    }
+
+    /// Job 頁還沒有畫面時的替代內容。
     fn placeholder(&self, text: String, back: Screen, cx: &mut Context<Self>) -> AnyElement {
         v_flex()
             .size_full()
@@ -187,13 +216,11 @@ fn close_needs_confirm(ops_running: bool, restoring: bool) -> bool {
 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let view: AnyElement = match (&self.screen, &self.restore) {
-            (Screen::Restore(_), Some((v, _, _))) => AnyView::from(v.clone()).into_any_element(),
-            (Screen::Job(job), _) => {
+        let view: AnyElement = match (&self.screen, &self.restore, &self.tasks) {
+            (Screen::Restore(_), Some((v, _, _)), _) => AnyView::from(v.clone()).into_any_element(),
+            (Screen::Tasks { .. }, _, Some((v, _))) => AnyView::from(v.clone()).into_any_element(),
+            (Screen::Job(job), _, _) => {
                 self.placeholder(format!("{job}：job 頁尚未提供"), Screen::Overview, cx)
-            }
-            (Screen::Tasks { back, .. }, _) => {
-                self.placeholder("任務頁尚未提供".into(), back.screen(), cx)
             }
             _ => AnyView::from(self.overview.clone()).into_any_element(),
         };

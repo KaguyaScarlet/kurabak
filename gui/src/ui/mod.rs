@@ -1,9 +1,11 @@
 pub mod actions;
 pub mod error_panel;
 pub mod grid;
+pub mod log_view;
 pub mod ops;
 pub mod overview;
 pub mod restore;
+pub mod tasks;
 
 use std::path::Path;
 

@@ -23,10 +23,10 @@ use crate::ui::grid::{backup_grid, grid_width, legend, tone_color};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
 use crate::ui::{Back, NavEvent, Screen};
 
-const REFRESH_EVERY: Duration = Duration::from_secs(30);
+pub(crate) const REFRESH_EVERY: Duration = Duration::from_secs(30);
 /// 輪詢間隔：有任務執行中時每次都重讀，閒置時只比對 [`fingerprint`]，
 /// 讓排程（CLI）任務的開始與結束及時反映在畫面上。
-const BUSY_REFRESH_EVERY: Duration = Duration::from_secs(2);
+pub(crate) const BUSY_REFRESH_EVERY: Duration = Duration::from_secs(2);
 
 const JOB_W: f32 = 150.;
 const COL_MIN_W: f32 = 150.;
@@ -82,12 +82,12 @@ fn same_kind(op: OpKind, t: TaskKind) -> bool {
     }
 }
 
-type Stamp = Option<(SystemTime, u64)>;
-type Fingerprint = Vec<(String, [Stamp; 3])>;
+pub(crate) type Stamp = Option<(SystemTime, u64)>;
+pub(crate) type Fingerprint = Vec<(String, [Stamp; 3])>;
 
 /// 每個 job 的歷程檔、執行中標記目錄、status.toml 的修改時間與大小。任務開始（新增標記）、
 /// 結束（刪除標記、附加歷程、寫狀態檔）都會改變它。
-fn fingerprint(layout: &Layout) -> Fingerprint {
+pub(crate) fn fingerprint(layout: &Layout) -> Fingerprint {
     let stamp = |p: PathBuf| -> Stamp {
         let m = std::fs::metadata(p).ok()?;
         Some((m.modified().ok()?, m.len()))
