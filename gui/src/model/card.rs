@@ -10,6 +10,7 @@ use rustic_helper::verbs::load_job;
 
 pub use super::overview::ScheduleState;
 use super::overview::real_scheduled;
+use super::tasks::{LOG_TAIL_BYTES, read_tail};
 
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 const MAINTAIN_VERBS: [&str; 3] = ["forget", "prune", "check"];
@@ -248,9 +249,6 @@ pub fn copy_text(name: &str, failures: &[Failure]) -> String {
     out
 }
 
-/// 錯誤面板最多顯示每個 log 的最後這麼多位元組。
-const LOG_TAIL_BYTES: u64 = 256 * 1024;
-
 /// 錯誤面板的完整內容（設計 §6.1）：每項失敗的原因、log 位置與 log 內容（去掉 ANSI 色碼）。
 pub fn failure_detail(failures: &[Failure]) -> String {
     failure_detail_capped(failures, LOG_TAIL_BYTES)
@@ -280,21 +278,6 @@ fn failure_detail_capped(failures: &[Failure], cap: u64) -> String {
         })
         .collect();
     parts.join("\n\n")
-}
-
-/// 檔案最後 `cap` 位元組；有截斷時第二個值為 true。截斷處可能切在 UTF-8 字元中間，
-/// 以 lossy 轉換處理。
-fn read_tail(path: &std::path::Path, cap: u64) -> std::io::Result<(String, bool)> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut file = std::fs::File::open(path)?;
-    let len = file.metadata()?.len();
-    let truncated = len > cap;
-    if truncated {
-        file.seek(SeekFrom::Start(len - cap))?;
-    }
-    let mut bytes = Vec::new();
-    file.take(cap).read_to_end(&mut bytes)?;
-    Ok((String::from_utf8_lossy(&bytes).into_owned(), truncated))
 }
 
 /// "5 小時前"、"3 天前"、"剛剛"（< 1 分鐘）

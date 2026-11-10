@@ -54,7 +54,7 @@ pub struct DayInfo {
     pub tasks: Vec<TaskRecord>,
 }
 
-fn parse(s: &str) -> Option<DateTime> {
+pub(crate) fn parse(s: &str) -> Option<DateTime> {
     DateTime::strptime(TIME_FORMAT, s).ok()
 }
 
