@@ -4,6 +4,7 @@ mod app;
 mod applog;
 mod instance;
 mod model;
+mod tray;
 mod ui;
 
 use std::cell::Cell;
@@ -250,6 +251,7 @@ fn main() {
         let wake = primary.as_ref().map(|p| p.wake_requests());
         let state = AppState::new(layout, primary, cx);
         cx.set_global(state);
+        app::install_tray(cx);
         if let Some(wake) = wake {
             cx.spawn(async move |cx| {
                 while wake.recv().await.is_ok() {

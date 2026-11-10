@@ -14,6 +14,7 @@ use rustic_helper::history::TaskKind;
 use rustic_helper::paths::Layout;
 use rustic_helper::task::RunningTask;
 
+use crate::app::AppState;
 use crate::applog;
 use crate::model::progress::BackupProgress;
 use crate::model::overview::{
@@ -41,6 +42,8 @@ pub struct Overview {
     loaded_at: DateTime,
     load_error: Option<String>,
     error_view: Option<(String, Entity<ErrorPanel>)>,
+    /// 建立工作列圖示失敗（[`AppState::tray_error`]）
+    tray_error_view: Option<Entity<ErrorPanel>>,
     /// 每個 job 底下的錯誤面板，以內容為鍵，內容不變就沿用同一個（保留選取狀態）。
     row_errors: HashMap<String, (String, Entity<ErrorPanel>)>,
     loading: bool,
@@ -223,6 +226,7 @@ impl Overview {
             loaded_at: now(),
             load_error,
             error_view: None,
+            tray_error_view: None,
             row_errors: HashMap::new(),
             loading: false,
             reload_again: false,
@@ -365,6 +369,13 @@ impl Overview {
             }
         } else {
             self.error_view = None;
+        }
+        // 工作列圖示只在啟動時建立一次，失敗原因不會再變。
+        if self.tray_error_view.is_none()
+            && let Some(err) = cx.try_global::<AppState>().and_then(|s| s.tray_error.clone())
+        {
+            let summary = format!("無法建立工作列圖示：{}", err.lines().next().unwrap_or_default());
+            self.tray_error_view = Some(compact_error_panel(&summary, &err, window, cx));
         }
         let mut next = HashMap::new();
         for row in &self.rows {
@@ -630,6 +641,9 @@ impl Render for Overview {
             .text_color(cx.theme().foreground)
             .text_sm()
             .child(bar)
+            .when_some(self.tray_error_view.clone(), |v, panel| {
+                v.child(div().flex_shrink_0().p_3().child(panel))
+            })
             .child(
                 div()
                     .id("overview")

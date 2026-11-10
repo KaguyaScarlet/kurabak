@@ -9,6 +9,7 @@ use rustic_helper::paths::Layout;
 use crate::Shell;
 use crate::applog;
 use crate::instance::Primary;
+use crate::tray::{self, Tray};
 use crate::ui::ops::OpsState;
 
 pub struct AppState {
@@ -18,6 +19,9 @@ pub struct AppState {
     pub ops: Entity<OpsState>,
     /// 持有它才能保住 `gui.lock`；取得單一實體失敗時為 None，程式照常執行。
     _primary: Option<Primary>,
+    _tray: Option<Tray>,
+    /// 建立工作列圖示失敗的原因，顯示在總覽頂端。
+    pub tray_error: Option<String>,
     main: Option<MainWindow>,
     quit_asking: bool,
 }
@@ -54,8 +58,23 @@ impl AppState {
             layout_error,
             ops,
             _primary: primary,
+            _tray: None,
+            tray_error: None,
             main: None,
             quit_asking: false,
+        }
+    }
+}
+
+/// 建立工作列圖示並保存在 [`AppState`]。失敗時關閉視窗後就無法再叫出視窗，
+/// 所以除了寫 `gui.log`，也在總覽頂端顯示。
+pub fn install_tray(cx: &mut App) {
+    match tray::install(cx) {
+        Ok(t) => cx.global_mut::<AppState>()._tray = Some(t),
+        Err(e) => {
+            let msg = format!("{e:#}");
+            applog::line(&format!("無法建立工作列圖示：{msg}"));
+            cx.global_mut::<AppState>().tray_error = Some(msg);
         }
     }
 }
