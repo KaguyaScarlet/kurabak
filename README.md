@@ -212,8 +212,7 @@ rclone 的輸出會轉發到 rustic 的 log 裡，所以 rustic 的等級要是 
 | 綠（成功） | 當天有備份成功 |
 | 紅（失敗） | 當天的備份都失敗（當天中間失敗、之後成功者算成功；使用者中止的不算失敗） |
 | 黃（未執行） | 依排程當天應執行，超過排程時間 2 小時仍沒有備份紀錄 |
-| 灰（無排程） | 依排程當天不需執行 |
-| 淡灰（無紀錄） | 歷程起點之前的日子（例如剛升級時），無從判斷 |
+| 灰色虛線框（無排程） | 依排程當天不需執行；歷程起點之前的日子（例如剛升級時）也畫成這樣，游標移上去會寫「無紀錄」 |
 
 最上方的摘要顯示「所有 job 運作正常」或「N 個 job 異常」。符合下列任一項的 job 算異常：
 
@@ -330,7 +329,7 @@ cargo check --target x86_64-pc-windows-msvc --lib --bins
 `--all-targets` 在非 Windows 主機上會失敗，因為 dev-dependency 傳遞依賴的 `ring`
 需要 C 工具鏈才能為 Windows 目標建置。出貨的 exe 不含它，`--lib --bins` 通過就夠。
 
-GUI 在 macOS 上開發時用 `cargo run -p rustic-helper-gui`（沒有 Windows 工作排程，卡片會顯示「此平台不支援排程」）。
+GUI 在 macOS 上開發時用 `cargo run -p rustic-helper-gui`（沒有 Windows 工作排程，job 頁的排程狀態會顯示「此平台不支援排程」）。
 
 ## 尚未實測的部分
 
