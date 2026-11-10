@@ -244,7 +244,13 @@ impl TaskRun {
             Err(e) => {
                 let full = format!("{e:#}");
                 let first = full.lines().next().unwrap_or("").to_string();
-                let reason = crate::rustic::explain_failure(&full).map(str::to_string);
+                // 錯誤內容只帶 rustic stderr 的最後幾行，認得出的訊息可能只在 log 前段
+                let reason = crate::rustic::explain_failure(&full)
+                    .or_else(|| {
+                        let log = std::fs::read(self.log_path()).ok()?;
+                        crate::rustic::explain_failure(&String::from_utf8_lossy(&log))
+                    })
+                    .map(str::to_string);
                 let res = if crate::process::is_closed() {
                     TaskResult::Cancelled
                 } else {
@@ -608,6 +614,26 @@ mod tests {
 
         assert!(running(&p).unwrap().is_empty());
         assert_eq!(history::load(&p).unwrap().records.len(), 1);
+    }
+
+    /// 失敗代表錯誤內容裡沒有、只出現在 log 前段的可辨識訊息，歷程裡就沒有白話原因。
+    #[test]
+    fn reason_found_in_early_log_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = job(&dir);
+        let t = TaskRun::start(&p, TaskKind::Backup, false).unwrap();
+        t.rustic_line("[ERROR] oauth2: \"invalid_grant\" \"Token has been expired or revoked.\"");
+        for i in 0..30 {
+            t.rustic_line(&format!("[INFO] retry {i}"));
+        }
+        let msg = "備份 失敗（exit code 1）。\n[INFO] retry 29";
+        assert_eq!(crate::rustic::explain_failure(msg), None);
+        let rec = t.finish(&Err(anyhow!(msg))).unwrap();
+        assert_eq!(
+            rec.reason.as_deref(),
+            crate::rustic::explain_failure("invalid_grant")
+        );
+        assert!(rec.reason.is_some());
     }
 
     /// 失敗代表歷程檔讀不到時（權限、損毀）連任務都建不起來，GUI 操作失敗也沒有 log 可看。
