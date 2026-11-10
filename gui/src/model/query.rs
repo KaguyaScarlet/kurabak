@@ -71,7 +71,7 @@ pub fn snapshots(layout: &Layout, job: &str) -> Result<Vec<SnapshotInfo>> {
 
 fn parse_snapshots(json: &[u8]) -> Result<Vec<SnapshotInfo>> {
     let groups: Vec<Group> =
-        serde_json::from_slice(json).context("看不懂 rustic snapshots --json 的輸出")?;
+        serde_json::from_slice(json).context("無法解析 rustic snapshots --json 的輸出")?;
     let mut all: Vec<(Option<jiff::Timestamp>, SnapshotInfo)> = groups
         .into_iter()
         .flat_map(|g| g.snapshots)
@@ -124,12 +124,12 @@ pub fn restore_dry_run(
     match parse_restore_summary(&text) {
         Some(s) => {
             applog::line(&format!(
-                "{job}：dry-run {} 個要還原、{} 個會覆寫、目的地另有 {} 個",
+                "{job}：預檢結果為還原 {} 個、覆寫 {} 個，目的地另有 {} 個",
                 s.to_restore, s.to_modify, s.additional
             ));
             Ok(s)
         }
-        None => bail!("看不懂 rustic restore --dry-run 的輸出：\n{text}"),
+        None => bail!("無法解析 rustic restore --dry-run 的輸出：\n{text}"),
     }
 }
 

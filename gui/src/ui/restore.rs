@@ -216,7 +216,7 @@ impl RestoreView {
         let table = cx.new(|cx| TableState::new(SnapshotTable { rows: vec![] }, window, cx));
         let tree_state = cx.new(|cx| TreeState::new(cx));
         let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("搜尋檔名或資料夾（可輸入中文）"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("搜尋檔案或資料夾名稱"));
         let subscriptions = vec![
             cx.subscribe(&table, |this, _, ev: &TableEvent, cx| {
                 if let TableEvent::SelectRow(ix) = ev {
@@ -245,7 +245,7 @@ impl RestoreView {
             tree_state,
             search,
             restoring: false,
-            status: Status::Idle("點選左邊的快照，再從右邊選一個檔案或資料夾".into()),
+            status: Status::Idle("請選取左側的快照，再於右側選取檔案或資料夾".into()),
             _subscriptions: subscriptions,
         };
         this.load_snapshots(cx);
@@ -385,20 +385,20 @@ impl RestoreView {
             return;
         }
         let Some(sel) = self.selection(cx) else {
-            return self.set_status(Status::Idle("請先在右邊選一個檔案或資料夾".into()), cx);
+            return self.set_status(Status::Idle("請先於右側選取檔案或資料夾".into()), cx);
         };
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("還原到這裡".into()),
+            prompt: Some("還原至此資料夾".into()),
         });
         let (layout, job) = (self.layout.clone(), self.job.clone());
         cx.spawn_in(window, async move |this, cx| {
             let dest = match picked.await {
                 Ok(Ok(Some(dirs))) => dirs.into_iter().next(),
                 Ok(Err(e)) => {
-                    let msg = format!("無法開啟選擇資料夾的視窗：{e:#}");
+                    let msg = format!("無法開啟資料夾選擇視窗：{e:#}");
                     applog::line(&msg);
                     let _ = this.update(cx, |this, cx| this.set_status(Status::Idle(msg.into()), cx));
                     None
@@ -415,7 +415,7 @@ impl RestoreView {
                     return false;
                 }
                 this.restoring = true;
-                this.set_status(Status::Working("檢查目的地有沒有會被覆寫的檔案…".into()), cx);
+                this.set_status(Status::Working("正在檢查目的地是否有將被覆寫的檔案…".into()), cx);
                 true
             });
             if !matches!(started, Ok(true)) {
@@ -434,7 +434,7 @@ impl RestoreView {
                 Err(e) => {
                     this.update(cx, |this, cx| {
                         this.restoring = false;
-                        this.set_status(Status::Failed(Failure::new("還原前的檢查失敗", &e)), cx);
+                        this.set_status(Status::Failed(Failure::new("還原預檢失敗", &e)), cx);
                     })
                     .ok();
                     return;
@@ -442,7 +442,7 @@ impl RestoreView {
             };
 
             if summary.to_modify > 0 {
-                let message = format!("目的地有 {} 個檔案會被覆寫，繼續？", summary.to_modify);
+                let message = format!("目的地有 {} 個檔案將被覆寫，是否繼續？", summary.to_modify);
                 let detail = target.display().to_string();
                 let answer = cx
                     .prompt(PromptLevel::Warning, &message, Some(&detail), &["繼續", "取消"])
@@ -451,7 +451,7 @@ impl RestoreView {
                     applog::line(&format!("{job}：使用者取消覆寫，未還原"));
                     this.update(cx, |this, cx| {
                         this.restoring = false;
-                        this.set_status(Status::Idle("已取消，沒有還原任何檔案".into()), cx);
+                        this.set_status(Status::Idle("已取消，未還原任何檔案".into()), cx);
                     })
                     .ok();
                     return;
@@ -493,12 +493,12 @@ impl RestoreView {
     fn render_snapshots(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         match &mut self.snapshots {
-            Load::Loading => loading("讀取快照清單…").into_any_element(),
+            Load::Loading => loading("正在讀取快照清單…").into_any_element(),
             Load::Failed(f) => div().p_2().child(f.panel(window, cx)).into_any_element(),
             Load::Ready(s) if s.is_empty() => div()
                 .p_3()
                 .text_color(muted)
-                .child("這個 repo 還沒有任何快照")
+                .child("此 repo 尚無快照")
                 .into_any_element(),
             Load::Ready(_) => DataTable::new(&self.table).into_any_element(),
         }
@@ -508,11 +508,11 @@ impl RestoreView {
         let muted = cx.theme().muted_foreground;
         let text = |t: String| div().p_3().text_color(muted).child(t).into_any_element();
         match &mut self.tree {
-            None => text("先在左邊選一個快照".into()),
-            Some(Load::Loading) => loading("讀取快照內容…").into_any_element(),
+            None => text("請選取左側的快照".into()),
+            Some(Load::Loading) => loading("正在讀取快照內容…").into_any_element(),
             Some(Load::Failed(f)) => div().p_2().child(f.panel(window, cx)).into_any_element(),
             Some(Load::Ready(t)) if t.is_empty() => {
-                text("這個快照沒有任何檔案".into())
+                text("此快照沒有檔案".into())
             }
             Some(Load::Ready(_)) if self.shown_empty && !self.filtering => {
                 let q = self.search.read(cx).value();
@@ -560,13 +560,13 @@ impl RestoreView {
                             .min_w_0()
                             .text_sm()
                             .text_color(cx.theme().success)
-                            .child(format!("✔ 已還原到 {}", path.display())),
+                            .child(format!("✔ 已還原至 {}", path.display())),
                     )
                     .child(
                         Button::new("open-dest")
                             .flex_shrink_0()
                             .small()
-                            .label("打開資料夾")
+                            .label("開啟資料夾")
                             .on_click(
                                 cx.listener(move |this, _, _, cx| this.open_folder(path.clone(), cx)),
                             ),
@@ -592,7 +592,7 @@ impl Render for RestoreView {
         let selection = self.selection(cx);
         let restoring = self.restoring;
         let picked: SharedString = match &selection {
-            Some(s) => format!("已選：{}", s.label).into(),
+            Some(s) => format!("已選取：{}", s.label).into(),
             None => "尚未選取".into(),
         };
 
@@ -641,7 +641,7 @@ impl Render for RestoreView {
                         .text_sm()
                         .text_color(cx.theme().warning)
                         .child(format!(
-                            "符合 {n} 筆，結果太多未自動展開，請縮小搜尋範圍或手動展開"
+                            "符合 {n} 筆，結果過多未自動展開；請縮小搜尋範圍或手動展開"
                         )),
                 )
             })
@@ -667,7 +667,7 @@ impl Render for RestoreView {
                         Button::new("restore")
                             .flex_shrink_0()
                             .primary()
-                            .label("還原到…")
+                            .label("還原至…")
                             .disabled(selection.is_none() || restoring)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.restore_selected(window, cx)

@@ -53,7 +53,7 @@ struct RepoFile {
 
 fn repo_files(json: &[u8]) -> Result<Vec<RepoFile>> {
     let info: RepoInfo =
-        serde_json::from_slice(json).context("看不懂 rustic repoinfo --json 的輸出")?;
+        serde_json::from_slice(json).context("無法解析 rustic repoinfo --json 的輸出")?;
     Ok(info.files.repo)
 }
 
