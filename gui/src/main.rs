@@ -8,65 +8,119 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::component::button::*;
+use gpui_kit::component::*;
 use gpui_kit::*;
 use rustic_helper::paths::Layout;
-use ui::actions::OpKind;
-use ui::home::{Home, HomeEvent};
+use ui::home::Home;
+use ui::ops::OpsState;
 use ui::restore::{RestoreEvent, RestoreView};
+use ui::{Back, NavEvent, Screen};
 
 struct Shell {
     layout: Option<Layout>,
+    ops: Entity<OpsState>,
+    screen: Screen,
     home: Entity<Home>,
-    restore: Option<(Entity<RestoreView>, Subscription)>,
+    /// 還原畫面與它返回鍵回到的畫面
+    restore: Option<(Entity<RestoreView>, Back, Subscription)>,
     _events: Subscription,
 }
 
 impl Shell {
-    /// 首頁的操作，或還原畫面的 dry-run／還原正在進行
+    /// 有操作執行中，或還原畫面的 dry-run／還原正在進行
     fn busy(&self, cx: &App) -> bool {
         let restoring = self
             .restore
             .as_ref()
-            .is_some_and(|(v, _)| v.read(cx).is_restoring());
-        close_needs_confirm(self.home.read(cx).ops_running(), restoring)
+            .is_some_and(|(v, _, _)| v.read(cx).is_restoring());
+        close_needs_confirm(self.ops.read(cx).any_running(), restoring)
     }
 
     fn new(layout: anyhow::Result<Layout>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let kept = layout.as_ref().ok().cloned();
-        let home = cx.new(|cx| Home::new(layout, window, cx));
-        let events = cx.subscribe_in(&home, window, |this, home, ev: &HomeEvent, window, cx| {
-            let (kind, job) = match ev {
-                HomeEvent::OpenRestore(j) => return this.open_restore(j.clone(), window, cx),
-                HomeEvent::Usage(j) => (OpKind::Usage, j),
-                HomeEvent::Backup(j) => (OpKind::Backup, j),
-                HomeEvent::Verify(j) => (OpKind::Verify, j),
-            };
-            home.update(cx, |home, cx| home.start_op(job.clone(), kind, cx));
+        let ops = cx.new(|_| OpsState::new(kept.clone()));
+        let home = cx.new(|cx| Home::new(layout, ops.clone(), window, cx));
+        let events = cx.subscribe_in(&home, window, |this, _, ev: &NavEvent, window, cx| {
+            let NavEvent::Go(screen) = ev;
+            this.go(screen.clone(), window, cx);
         });
         confirm_close_when_busy(cx.weak_entity(), window, cx);
         Self {
             layout: kept,
+            ops,
+            screen: Screen::Overview,
             home,
             restore: None,
             _events: events,
         }
     }
 
-    fn open_restore(&mut self, job: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn go(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
+        match &screen {
+            Screen::Restore(job) => {
+                let back = match &self.screen {
+                    Screen::Job(j) => Back::Job(j.clone()),
+                    _ => Back::Overview,
+                };
+                if !self.open_restore(job.clone(), back, window, cx) {
+                    return;
+                }
+            }
+            Screen::Overview => {
+                self.restore = None;
+                self.home.update(cx, |home, cx| home.refresh(cx));
+            }
+            Screen::Job(_) | Screen::Tasks { .. } => self.restore = None,
+        }
+        self.screen = screen;
+        cx.notify();
+    }
+
+    /// 找不到資料目錄時回傳 false，不切換畫面。
+    fn open_restore(
+        &mut self,
+        job: String,
+        back: Back,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(layout) = self.layout.clone() else {
-            return;
+            return false;
         };
         applog::line(&format!("{job}：開啟還原畫面"));
         let view = cx.new(|cx| RestoreView::new(layout, job, window, cx));
-        let sub = cx.subscribe(&view, |this, _, ev: &RestoreEvent, cx| match ev {
+        let sub = cx.subscribe_in(&view, window, |this, _, ev: &RestoreEvent, window, cx| match ev {
             RestoreEvent::Back => {
-                this.restore = None;
-                this.home.update(cx, |home, cx| home.refresh(cx));
-                cx.notify();
+                let Some((_, back, _)) = &this.restore else {
+                    return;
+                };
+                let screen = back.screen();
+                this.go(screen, window, cx);
             }
         });
-        self.restore = Some((view, sub));
-        cx.notify();
+        self.restore = Some((view, back, sub));
+        true
+    }
+
+    /// Job 頁與任務頁還沒有畫面時的替代內容。
+    fn placeholder(&self, text: String, back: Screen, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .size_full()
+            .gap_2()
+            .p_3()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(
+                Button::new("back")
+                    .small()
+                    .label("← 返回")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.go(back.clone(), window, cx)
+                    })),
+            )
+            .child(div().child(text))
+            .into_any_element()
     }
 }
 
@@ -92,9 +146,9 @@ fn confirm_close_when_busy(shell: WeakEntity<Shell>, window: &mut Window, cx: &m
         applog::line("關閉視窗：有操作正在執行，詢問是否中斷");
         let answer = window.prompt(
             PromptLevel::Warning,
-            "有操作正在執行，關閉會中斷它。",
+            "有作業正在執行，關閉視窗將中止作業。",
             None,
-            &["中斷並關閉", "取消"],
+            &["中止並關閉", "取消"],
             cx,
         );
         let (busy, asking) = (busy.clone(), asking.clone());
@@ -124,15 +178,21 @@ fn confirm_close_when_busy(shell: WeakEntity<Shell>, window: &mut Window, cx: &m
 
 /// 還原的 dry-run 與 restore 也會啟動 rustic；Windows 上父行程結束時子行程不會跟著結束，
 /// 沒確認就關閉會留下繼續寫檔的 rustic（設計 §5.4）。
-fn close_needs_confirm(home_running: bool, restoring: bool) -> bool {
-    home_running || restoring
+fn close_needs_confirm(ops_running: bool, restoring: bool) -> bool {
+    ops_running || restoring
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let view: AnyView = match &self.restore {
-            Some((v, _)) => v.clone().into(),
-            None => self.home.clone().into(),
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let view: AnyElement = match (&self.screen, &self.restore) {
+            (Screen::Restore(_), Some((v, _, _))) => AnyView::from(v.clone()).into_any_element(),
+            (Screen::Job(job), _) => {
+                self.placeholder(format!("{job}：job 頁尚未提供"), Screen::Overview, cx)
+            }
+            (Screen::Tasks { back, .. }, _) => {
+                self.placeholder("任務頁尚未提供".into(), back.screen(), cx)
+            }
+            _ => AnyView::from(self.home.clone()).into_any_element(),
         };
         div().size_full().child(view)
     }
@@ -166,7 +226,7 @@ fn main() {
 mod tests {
     use super::*;
 
-    /// 失敗代表首頁操作或還原進行中時，關閉視窗不會先確認就直接中斷。
+    /// 失敗代表有操作或還原進行中時，關閉視窗不會先確認就直接中斷。
     #[::core::prelude::v1::test]
     fn close_confirm_covers_home_ops_and_restore() {
         assert!(!close_needs_confirm(false, false));
