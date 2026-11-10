@@ -5,6 +5,7 @@ mod applog;
 mod autostart;
 mod instance;
 mod model;
+mod notify;
 mod settings;
 mod tray;
 mod ui;
@@ -195,6 +196,7 @@ fn confirm_close_when_restoring(shell: WeakEntity<Shell>, window: &mut Window, c
         let shell = shell.read(cx);
         if !close_needs_confirm(shell.ops.read(cx).any_running(), shell.restoring(cx)) {
             applog::line("關閉主視窗，程式在背景繼續執行");
+            app::close_hint(cx);
             return true;
         }
         if asking.replace(true) {
@@ -283,6 +285,7 @@ fn main() {
         let state = AppState::new(layout, primary, cx);
         cx.set_global(state);
         app::install_tray(cx);
+        app::install_notifications(cx);
         if let Some(wake) = wake {
             cx.spawn(async move |cx| {
                 while wake.recv().await.is_ok() {

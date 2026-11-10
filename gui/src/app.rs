@@ -4,11 +4,16 @@
 use std::time::Duration;
 
 use gpui_kit::*;
+use rustic_helper::history;
 use rustic_helper::paths::Layout;
+use smol::channel::Sender;
 
 use crate::Shell;
 use crate::applog;
 use crate::autostart;
+use crate::notify;
+use crate::ui::{Back, Screen};
+use crate::ui::ops::OpsEvent;
 use crate::settings::{self, Settings};
 use crate::instance::Primary;
 use crate::tray::{self, Tray};
@@ -148,6 +153,102 @@ pub fn install_tray(cx: &mut App) {
             applog::line(&format!("無法建立工作列圖示：{msg}"));
             cx.global_mut::<AppState>().tray_error = Some(msg);
         }
+    }
+}
+
+/// 本程式執行的備份、維護失敗時發通知（設計 §3.3）。訂閱放在 App 層級，沒有開視窗時也會通知。
+/// 通知的點擊回呼可能在別的執行緒上執行，經 channel 回到 gpui 再開視窗。
+pub fn install_notifications(cx: &mut App) {
+    let (tx, rx) = smol::channel::unbounded::<Screen>();
+    let ops = cx.global::<AppState>().ops.clone();
+    cx.subscribe(&ops, move |_, ev: &OpsEvent, cx| notify_failure(ev, &tx, cx))
+        .detach();
+    cx.spawn(async move |cx| {
+        while let Ok(screen) = rx.recv().await {
+            applog::line("點擊通知：開啟主視窗");
+            cx.update(|cx| open_screen(screen, cx));
+        }
+    })
+    .detach();
+}
+
+fn notify_failure(ev: &OpsEvent, tx: &Sender<Screen>, cx: &mut App) {
+    let OpsEvent::Finished { job, kind, result, started } = ev;
+    let (Err(err), Some(task_kind)) = (result, notify::notified_kind(*kind)) else {
+        return;
+    };
+    let records = match &cx.global::<AppState>().layout {
+        Some(layout) => history::load(&layout.job(job)).map(|h| h.records).unwrap_or_else(|e| {
+            applog::line(&format!("{job}：通知：歷程讀取失敗，點擊通知只開啟總覽：{e:#}"));
+            vec![]
+        }),
+        None => vec![],
+    };
+    let rec = notify::failed_task(&records, task_kind, *started);
+    let (title, body) = notify::failure_toast(job, *kind, rec, err);
+    let screen = match rec {
+        Some(r) => Screen::Tasks {
+            job: Some(job.clone()),
+            select: Some(r.id.clone()),
+            back: Back::Overview,
+        },
+        None => Screen::Overview,
+    };
+    let tx = tx.clone();
+    let on_click: Box<dyn FnOnce() + Send> = Box::new(move || {
+        if tx.try_send(screen).is_err() {
+            applog::line("點擊通知：程式正在結束，不開啟視窗");
+        }
+    });
+    if let Err(e) = notify::show(&title, &body, Some(on_click)) {
+        applog::line(&format!("無法顯示通知「{title}」：{e:#}"));
+    }
+}
+
+/// 開啟主視窗並切換到 `screen`。還原進行中時不切換，切換會丟掉還原畫面。
+fn open_screen(screen: Screen, cx: &mut App) {
+    show_main_window(cx);
+    let Some(main) = cx.global::<AppState>().main.clone() else {
+        return;
+    };
+    let Some(shell) = main.shell.upgrade() else {
+        applog::line("點擊通知：主視窗已關閉，不切換畫面");
+        return;
+    };
+    if shell.read(cx).restoring(cx) {
+        applog::line("點擊通知：還原進行中，不切換畫面");
+        return;
+    }
+    let res = main.handle.update(cx, |_, window, cx| {
+        shell.update(cx, |s, cx| s.go(screen, window, cx));
+    });
+    if let Err(e) = res {
+        applog::line(&format!("點擊通知：無法切換畫面：{e:#}"));
+    }
+}
+
+/// 第一次關閉主視窗時提示程式仍在背景執行（設計 §3.1），之後不再提示。
+/// 設定檔讀不到時仍提示，但不寫回，以免蓋掉使用者的設定檔；本次執行期間不再提示。
+/// 通知失敗時不記為已提示，下次關閉再試。
+pub fn close_hint(cx: &mut App) {
+    if cx.global::<AppState>().settings.close_hint_shown {
+        return;
+    }
+    if let Err(e) = notify::show(notify::CLOSE_HINT_TITLE, notify::CLOSE_HINT_BODY, None) {
+        applog::line(&format!("無法顯示關閉視窗的提示：{e:#}"));
+        return;
+    }
+    let state = cx.global_mut::<AppState>();
+    state.settings.close_hint_shown = true;
+    if state.settings_error.is_some() {
+        applog::line("設定檔無法讀取，不記錄已提示關閉視窗");
+        return;
+    }
+    let Some(root) = state.layout.as_ref().map(|l| l.root().to_path_buf()) else {
+        return;
+    };
+    if let Err(e) = settings::save(&root, &state.settings) {
+        applog::line(&format!("無法儲存設定：{e:#}"));
     }
 }
 
