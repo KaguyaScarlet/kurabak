@@ -99,7 +99,7 @@ fn state_of(r: TaskResult) -> TaskState {
 
 fn finished_item(layout: &Layout, job: &str, r: TaskRecord) -> Result<TaskItem, String> {
     let time = |label: &str, s: &str| {
-        parse(s).ok_or_else(|| format!("任務 {} 的{label}時間格式無法解析：{s}", r.id))
+        parse(s).ok_or_else(|| format!("任務 {} 的{label}時間無法解析：{s}", r.id))
     };
     let started = time("開始", &r.started)?;
     let finished = time("結束", &r.finished)?;
@@ -122,7 +122,7 @@ fn finished_item(layout: &Layout, job: &str, r: TaskRecord) -> Result<TaskItem, 
 
 fn running_item(layout: &Layout, job: &str, r: RunningTask) -> Result<TaskItem, String> {
     let started = parse(&r.started)
-        .ok_or_else(|| format!("任務 {} 的開始時間格式無法解析：{}", r.id, r.started))?;
+        .ok_or_else(|| format!("任務 {} 的開始時間無法解析：{}", r.id, r.started))?;
     Ok(TaskItem {
         job: job.to_string(),
         log: layout.job(job).resolve_log(&r.log),
@@ -159,19 +159,27 @@ pub fn load_items(layout: &Layout) -> (Vec<TaskItem>, Vec<String>) {
     };
     for name in names {
         let paths = layout.job(&name);
-        let mut job_items = Vec::new();
-        let result: Result<(), String> = (|| {
-            for r in task::running(&paths).map_err(|e| format!("{e:#}"))? {
-                job_items.push(running_item(layout, &name, r)?);
+        match task::running(&paths) {
+            Ok(list) => {
+                for r in list {
+                    match running_item(layout, &name, r) {
+                        Ok(i) => items.push(i),
+                        Err(e) => errors.push(format!("{name}：{e}")),
+                    }
+                }
             }
-            for r in history::load(&paths).map_err(|e| format!("{e:#}"))?.records {
-                job_items.push(finished_item(layout, &name, r)?);
+            Err(e) => errors.push(format!("{name}：{e:#}")),
+        }
+        match history::load(&paths) {
+            Ok(h) => {
+                for r in h.records {
+                    match finished_item(layout, &name, r) {
+                        Ok(i) => items.push(i),
+                        Err(e) => errors.push(format!("{name}：{e}")),
+                    }
+                }
             }
-            Ok(())
-        })();
-        match result {
-            Ok(()) => items.append(&mut job_items),
-            Err(e) => errors.push(format!("{name}：{e}")),
+            Err(e) => errors.push(format!("{name}：{e:#}")),
         }
     }
     sort_items(&mut items);
@@ -206,6 +214,9 @@ pub fn read_log(path: &Path) -> Result<LogText, String> {
             format!("無法讀取 log：{e}")
         }
     })?;
+    if text.trim().is_empty() {
+        return Err("log 沒有內容".to_string());
+    }
     let mut lines: Vec<String> = text
         .split('\n')
         .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
@@ -213,7 +224,7 @@ pub fn read_log(path: &Path) -> Result<LogText, String> {
     if text.ends_with('\n') {
         lines.pop();
     }
-    if truncated && !lines.is_empty() {
+    if truncated && lines.len() > 1 {
         lines.remove(0);
     }
     Ok(LogText { lines, truncated })
@@ -283,6 +294,39 @@ mod tests {
             snapshot: None,
             summary: None,
         }
+    }
+
+    /// 失敗代表空的 log 讓任務頁留白，而不是說明原因。
+    #[::core::prelude::v1::test]
+    fn empty_log_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("e.log");
+        std::fs::write(&p, "").unwrap();
+        assert_eq!(read_log(&p), Err("log 沒有內容".to_string()));
+        std::fs::write(&p, "\n  \n").unwrap();
+        assert_eq!(read_log(&p), Err("log 沒有內容".to_string()));
+    }
+
+    /// 失敗代表一筆時間壞掉的紀錄讓同 job 其他任務一起消失，或壞紀錄沒有被回報。
+    #[::core::prelude::v1::test]
+    fn bad_time_record_skips_only_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(dir.path().join("root"), dir.path().join("cfg"));
+        let p = layout.job("j");
+        p.create_dirs().unwrap();
+        std::fs::write(p.helper_file(), "").unwrap();
+        let rec = |id: &str, started: &str| {
+            format!(
+                r#"{{"id":"{id}","kind":"backup","started":"{started}","finished":"2026-11-09 03:05:00","result":"ok","log":"logs/{id}.log"}}"#
+            )
+        };
+        let body = format!("{}\n{}\n", rec("good", "2026-11-09 03:00:00"), rec("bad", "oops"));
+        std::fs::write(p.history_file(), body).unwrap();
+        let (items, errors) = load_items(&layout);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "good");
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].starts_with("j：任務 bad"), "{errors:?}");
     }
 
     /// 失敗代表 log 被清掉時任務頁留白，而不是說明原因。
