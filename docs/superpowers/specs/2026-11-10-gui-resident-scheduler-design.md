@@ -32,6 +32,8 @@
 - 程式狀態檔（`status.toml`、`history.jsonl`、`running/`）改用 SQLite：另一個獨立專案，排在本專案之後〔使用者同意我的建議〕。
 - 使用者設定檔（`helper.toml`、rustic profile）改格式：維持 TOML（rustic 只讀 TOML profile）〔使用者同意我的建議〕。
 - 編輯 job（第二階段）。
+- 把 `new` 與 `init` 綁成一步（init 成功才算加入 job；沿用既有 repo 時改為匯入密碼檔）：
+  留到第二階段的建立 job 精靈〔使用者〕。本專案以 repo 密碼檔是否存在判斷 job 是否可排程。
 - 撞到 Google Drive 每日上傳上限後自動等待重試：之後再調整〔使用者：用 CLI 時沒感覺自動重試有幫助，
   可能是錯誤關鍵字的判斷問題；而且未來不只用 Google Drive〕。排程與手動的備份都不重試，失敗就記一次失敗。
   CLI 的 `seed` 指令維持現狀，不在本專案修改。
