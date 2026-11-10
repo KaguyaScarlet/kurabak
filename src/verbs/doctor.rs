@@ -24,17 +24,10 @@ pub fn doctor(layout: &Layout, only: Option<&str>) -> Result<()> {
         println!("── {name} ──");
         let paths = layout.job(&name);
 
-        let job = load_job(layout, &name);
-        let job = match job {
-            Ok(j) => {
-                check("helper.toml 讀得進來", Ok(()));
-                Some(j)
-            }
-            Err(e) => {
-                check("", Err(e));
-                None
-            }
-        };
+        match load_job(layout, &name) {
+            Ok(_) => check("helper.toml 讀得進來", Ok(())),
+            Err(e) => check("", Err(e)),
+        }
 
         let profile = match load_profile(layout, &name) {
             Ok(p) => p,
@@ -140,15 +133,6 @@ pub fn doctor(layout: &Layout, only: Option<&str>) -> Result<()> {
             }
         }
 
-        if let Some(job) = job {
-            for task in [job.backup_task_name(), job.maintain_task_name()] {
-                if crate::schedule::exists(&task) {
-                    println!("  ✔ 排程工作 {task} 已註冊");
-                } else {
-                    println!("  · 排程工作 {task} 未註冊（`rustic-helper schedule --job {name}`）");
-                }
-            }
-        }
         println!();
     }
 

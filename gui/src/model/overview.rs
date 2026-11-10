@@ -17,26 +17,6 @@ const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 /// 格子天數，最後一格是今天。
 pub const DAYS: usize = 30;
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum ScheduleState {
-    Unsupported,
-    NotRegistered,
-    /// 已註冊，但 helper.toml 壞掉，讀不出下一次時刻
-    Unknown,
-    Next(DateTime),
-}
-
-/// 排程工作是否已註冊；非 Windows 沒有排程，回 `None`。
-#[cfg(windows)]
-pub(crate) fn real_scheduled(task: &str) -> Option<bool> {
-    Some(rustic_helper::schedule::exists(task))
-}
-
-#[cfg(not(windows))]
-pub(crate) fn real_scheduled(_task: &str) -> Option<bool> {
-    None
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DayCell {
     Success,
@@ -73,7 +53,7 @@ pub fn day_cells(
     backups: &[TaskRecord],
     running: &[DateTime],
     schedule: Option<&Schedule>,
-    registered: bool,
+    scheduled: bool,
     history_start: Option<DateTime>,
     now: DateTime,
 ) -> Vec<DayInfo> {
@@ -90,7 +70,7 @@ pub fn day_cells(
         .chain(running.iter().copied())
         .collect();
     ran.sort();
-    let missed = match (schedule, registered, history_start) {
+    let missed = match (schedule, scheduled, history_start) {
         (Some(s), true, Some(start)) => missed_dates(&ran, s, start, now),
         _ => Vec::new(),
     };
@@ -230,7 +210,7 @@ pub fn maint_state(
     history: &[TaskRecord],
     status: Option<&Status>,
     schedule: Option<&Schedule>,
-    registered: bool,
+    scheduled: bool,
     now: DateTime,
 ) -> MaintState {
     let latest = history
@@ -248,7 +228,7 @@ pub fn maint_state(
     if let Some(reason) = failure {
         return MaintState::Failed { at, reason, task };
     }
-    if registered
+    if scheduled
         && let Some(s) = schedule
         && job::is_overdue(s, at, now)
     {
@@ -267,11 +247,7 @@ pub struct JobRow {
     pub last_success: Option<DateTime>,
     /// `last_success` 之後有失敗或未執行。
     pub stale: bool,
-    /// 備份排程。
-    pub schedule: ScheduleState,
     pub maint: MaintState,
-    /// 維護排程（排程工作），判定方式同 `schedule`。
-    pub maint_sched_state: ScheduleState,
     pub running: Vec<RunningTask>,
     pub latest_failed: bool,
     /// 歷程中無法解析而略過的行數。
@@ -280,18 +256,15 @@ pub struct JobRow {
     pub backup_schedule: Option<String>,
     /// helper.toml 的維護排程，格式同上。
     pub maint_schedule: Option<String>,
+    /// repository 密碼檔已存在，即 `init` 已完成；GUI 只替已初始化的 job 排程。
+    pub initialized: bool,
 }
 
 impl JobRow {
-    /// 設計 §5.1 的「異常」。備份與維護排程的 `ScheduleState::Unsupported`（非 Windows）都不算。
+    /// 設計 §5.1 的「異常」。尚未初始化（`initialized == false`）不算。
     pub fn abnormal(&self) -> bool {
         self.latest_failed
             || (self.stale && missed_after(&self.days, self.last_success))
-            || matches!(self.schedule, ScheduleState::NotRegistered | ScheduleState::Unknown)
-            || matches!(
-                self.maint_sched_state,
-                ScheduleState::NotRegistered | ScheduleState::Unknown
-            )
             || matches!(self.maint, MaintState::Failed { .. } | MaintState::Overdue { .. })
             || !self.errors.is_empty()
     }
@@ -345,15 +318,6 @@ pub fn when_text(t: DateTime, now: DateTime) -> String {
         month_day(t.date())
     };
     format!("{day} {}（{}）", t.strftime("%H:%M"), relative(t, now))
-}
-
-/// 排程未註冊或無法判定時接在狀態後面的黃字；其他情況（含此平台不支援排程）為 `None`。
-pub fn schedule_flag(state: &ScheduleState) -> Option<&'static str> {
-    match state {
-        ScheduleState::NotRegistered => Some("· 排程未註冊"),
-        ScheduleState::Unknown => Some("· 無法讀取排程設定"),
-        ScheduleState::Unsupported | ScheduleState::Next(_) => None,
-    }
 }
 
 /// 格子提示框的標題，例如 `gdrive　11/7`。
@@ -421,21 +385,16 @@ pub fn load_rows(layout: &Layout, now: DateTime) -> anyhow::Result<Vec<JobRow>> 
     Ok(layout
         .job_names()?
         .iter()
-        .map(|n| build_row(layout, n, now, real_scheduled))
+        .map(|n| build_row(layout, n, now))
         .collect())
 }
 
 /// 同 [`load_rows`]，只讀 `name` 這個 job。
 pub fn load_row(layout: &Layout, name: &str, now: DateTime) -> JobRow {
-    build_row(layout, name, now, real_scheduled)
+    build_row(layout, name, now)
 }
 
-fn build_row(
-    layout: &Layout,
-    name: &str,
-    now: DateTime,
-    scheduled: impl Fn(&str) -> Option<bool>,
-) -> JobRow {
+fn build_row(layout: &Layout, name: &str, now: DateTime) -> JobRow {
     let paths = layout.job(name);
     let mut errors = Vec::new();
 
@@ -473,22 +432,8 @@ fn build_row(
         history::History::default()
     });
 
-    let [backup_task, maint_task] = job::task_names(name);
-    let backup_reg = scheduled(&backup_task);
-    let maint_registered = scheduled(&maint_task);
-    let maint_reg = maint_registered == Some(true);
-    let maint_sched_state = match (maint_registered, &job) {
-        (None, _) => ScheduleState::Unsupported,
-        (Some(false), _) => ScheduleState::NotRegistered,
-        (Some(true), Some(j)) => ScheduleState::Next(j.maintain.next_after(now)),
-        (Some(true), None) => ScheduleState::Unknown,
-    };
-    let schedule = match (backup_reg, &job) {
-        (None, _) => ScheduleState::Unsupported,
-        (Some(false), _) => ScheduleState::NotRegistered,
-        (Some(true), Some(j)) => ScheduleState::Next(j.backup.next_after(now)),
-        (Some(true), None) => ScheduleState::Unknown,
-    };
+    let initialized = paths.password_file().is_file();
+    let scheduled = initialized && job.is_some();
 
     let records = &hist.records;
     let running_backups: Vec<DateTime> = running
@@ -500,7 +445,7 @@ fn build_row(
         records,
         &running_backups,
         job.as_ref().map(|j| &j.backup),
-        backup_reg == Some(true),
+        scheduled,
         start,
         now,
     );
@@ -509,7 +454,7 @@ fn build_row(
         records,
         status.as_ref(),
         job.as_ref().map(|j| &j.maintain),
-        maint_reg,
+        scheduled,
         now,
     );
     // status.toml 的失敗原因改用讀得到 log 的版本。
@@ -527,13 +472,12 @@ fn build_row(
         errors,
         days,
         last_success,
-        schedule,
         maint,
-        maint_sched_state,
         running,
         bad_lines: hist.bad_lines,
         backup_schedule: job.as_ref().map(|j| j.backup.to_string()),
         maint_schedule: job.as_ref().map(|j| j.maintain.to_string()),
+        initialized,
     }
 }
 
@@ -574,21 +518,20 @@ mod tests {
         days.iter().find(|i| i.date == d).unwrap_or_else(|| panic!("{d} 不在格子內")).cell
     }
 
-    fn row(maint: MaintState, schedule: ScheduleState) -> JobRow {
+    fn row(maint: MaintState) -> JobRow {
         JobRow {
             name: "j".into(),
             errors: vec![],
             days: vec![],
             last_success: None,
             stale: false,
-            schedule,
             maint,
-            maint_sched_state: ScheduleState::Next(now()),
             running: vec![],
             latest_failed: false,
             bad_lines: 0,
             backup_schedule: None,
             maint_schedule: None,
+            initialized: true,
         }
     }
 
@@ -654,9 +597,9 @@ mod tests {
         assert_eq!(cell(&days, date(2026, 11, 5)), DayCell::Missed);
     }
 
-    /// 失敗代表週排程的非排程日被畫成未執行，或沒註冊的排程產生未執行。
+    /// 失敗代表週排程的非排程日被畫成未執行，或不排程（尚未 init）時產生未執行。
     #[::core::prelude::v1::test]
-    fn weekly_and_unregistered() {
+    fn weekly_and_not_scheduled() {
         let s = sched("weekly mon,thu 02:00");
         let start = Some(datetime(2026, 10, 20, 0, 0, 0, 0));
         let days = day_cells(&[], &[], Some(&s), true, start, now());
@@ -687,7 +630,7 @@ mod tests {
         let running = [datetime(2026, 11, 9, 3, 0, 0, 0)];
         let days = day_cells(&[], &running, Some(&s), true, start, at);
         assert_eq!(days.last().unwrap().cell, DayCell::NotScheduled);
-        let mut r = row(MaintState::Ok(at), ScheduleState::Next(at));
+        let mut r = row(MaintState::Ok(at));
         r.stale = stale(&[], &days, None);
         r.days = days;
         assert!(!r.abnormal());
@@ -731,19 +674,17 @@ mod tests {
                 if *at == datetime(2026, 11, 8, 4, 0, 0, 0) && reason == "NAS 連線中斷"),
             "{m:?}"
         );
-        assert!(row(m, ScheduleState::Next(now())).abnormal());
+        assert!(row(m).abnormal());
 
         let old = [rec(TaskKind::Maintain, "2026-10-25 04:00:00", TaskResult::Ok)];
         let m = maint_state(&old, None, Some(&s), true, now());
         assert!(matches!(m, MaintState::Overdue { days: 15, task: Some(_), .. }), "{m:?}");
-        assert!(row(m, ScheduleState::Next(now())).abnormal());
+        assert!(row(m).abnormal());
 
         let fine = [rec(TaskKind::Maintain, "2026-11-08 04:00:00", TaskResult::Ok)];
         let m = maint_state(&fine, None, Some(&s), true, now());
         assert_eq!(m, MaintState::Ok(datetime(2026, 11, 8, 4, 0, 0, 0)));
-        assert!(!row(m.clone(), ScheduleState::Next(now())).abnormal());
-        assert!(row(m.clone(), ScheduleState::NotRegistered).abnormal());
-        assert!(!row(m, ScheduleState::Unsupported).abnormal());
+        assert!(!row(m).abnormal());
 
         assert_eq!(maint_state(&[], None, Some(&s), true, now()), MaintState::Never);
     }
@@ -761,15 +702,11 @@ mod tests {
         assert_eq!(schedule_text("不是排程"), "不是排程");
     }
 
-    /// 失敗代表「上次成功備份」的日期寫法、相對時間或排程未註冊的標示與設計 §5.2 不符。
+    /// 失敗代表「上次成功備份」的日期寫法或相對時間與設計 §5.2 不符。
     #[::core::prelude::v1::test]
-    fn when_and_schedule_flag_text() {
+    fn when_text_format() {
         assert_eq!(when_text(datetime(2026, 11, 9, 3, 0, 0, 0), now()), "今天 03:00（11 小時前）");
         assert_eq!(when_text(datetime(2026, 11, 7, 3, 5, 0, 0), now()), "11/7 03:05（2 天前）");
-        assert_eq!(schedule_flag(&ScheduleState::NotRegistered), Some("· 排程未註冊"));
-        assert!(schedule_flag(&ScheduleState::Unknown).is_some());
-        assert_eq!(schedule_flag(&ScheduleState::Unsupported), None);
-        assert_eq!(schedule_flag(&ScheduleState::Next(now())), None);
     }
 
     /// 失敗代表滑過格子時少了某筆任務、失敗原因，或沒有任務的日子沒有說明是未執行、無排程還是無紀錄。
@@ -827,18 +764,15 @@ mod tests {
         );
     }
 
-    /// 失敗代表維護排程未註冊（或無法判定）時，該 job 沒有被計入異常，
-    /// 或在非 Windows（Unsupported）反而被計入。
+    /// 失敗代表尚未 init 的 job 被計入異常，或其格子被畫成未執行。
     #[::core::prelude::v1::test]
-    fn maint_unregistered_is_abnormal() {
+    fn not_initialized_is_not_abnormal() {
         let ok = MaintState::Ok(datetime(2026, 11, 8, 4, 0, 0, 0));
-        let with = |state| JobRow {
-            maint_sched_state: state,
-            ..row(ok.clone(), ScheduleState::Next(now()))
-        };
-        assert!(!with(ScheduleState::Next(now())).abnormal());
-        assert!(with(ScheduleState::NotRegistered).abnormal());
-        assert!(with(ScheduleState::Unknown).abnormal());
-        assert!(!with(ScheduleState::Unsupported).abnormal());
+        let r = JobRow { initialized: false, ..row(ok) };
+        assert!(!r.abnormal());
+        let s = sched("daily 03:00");
+        let start = Some(datetime(2026, 10, 20, 0, 0, 0, 0));
+        let days = day_cells(&[], &[], Some(&s), r.initialized, start, now());
+        assert!(days.iter().all(|d| d.cell != DayCell::Missed));
     }
 }

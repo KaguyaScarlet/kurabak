@@ -31,17 +31,6 @@ jiff = "0.2"
 getrandom = "0.3"
 serde_json = "1"
 
-[target.'cfg(windows)'.dependencies]
-# ITaskService::Connect 與 ITaskFolder::RegisterTask 同時被 Win32_System_Ole 與
-# Win32_System_Variant 兩個 feature gate 起來，少一個就會變成「方法不存在」。
-windows = { version = "0.61", features = [
-    "Win32_Foundation",
-    "Win32_System_Com",
-    "Win32_System_Ole",
-    "Win32_System_Variant",
-    "Win32_System_TaskScheduler",
-] }
-
 # rustic-rs 只用於測試：把模板代換後的 profile 餵給 rustic 真正的 RusticConfig 反序列化。
 # 放 dev-dependency 的理由見 DESIGN.md §14。
 [dev-dependencies]

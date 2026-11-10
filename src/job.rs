@@ -265,25 +265,9 @@ impl Job {
         }
         Ok(())
     }
-
-    // ── 識別字推導（DESIGN.md §5）──
-
-    pub fn backup_task_name(&self) -> String {
-        task_names(&self.name)[0].clone()
-    }
-
-    pub fn maintain_task_name(&self) -> String {
-        task_names(&self.name)[1].clone()
-    }
 }
 
-/// `[備份, 維護]` 排程工作名，只由 job 名稱決定。`remove`／`unschedule` 直接用它，
-/// 所以 helper.toml 壞掉或是舊格式時，這兩個指令仍然清得掉 job。
-pub fn task_names(name: &str) -> [String; 2] {
-    [format!("rustic-{name}-backup"), format!("rustic-{name}-maintain")]
-}
-
-/// job 名稱同時是目錄名、檔名、快照 label 與排程工作名，字元集必須各處都安全。
+/// job 名稱同時是目錄名、檔名、快照 label，字元集必須各處都安全。
 pub fn validate_name(name: &str) -> Result<()> {
     if name.is_empty() {
         bail!("名稱不可為空");
@@ -386,13 +370,6 @@ chunk-size = "2MiB"
                 minute: 0
             }
         );
-    }
-
-    #[test]
-    fn derives_task_names_from_name() {
-        let job = Job::parse(MINIMAL, "d-drive").unwrap();
-        assert_eq!(job.backup_task_name(), "rustic-d-drive-backup");
-        assert_eq!(job.maintain_task_name(), "rustic-d-drive-maintain");
     }
 
     #[test]

@@ -9,7 +9,6 @@ pub mod process;
 pub mod profile;
 pub mod report;
 pub mod rustic;
-pub mod schedule;
 pub mod task;
 #[cfg(test)]
 pub(crate) mod test_support;

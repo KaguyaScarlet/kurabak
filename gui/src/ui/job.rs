@@ -14,7 +14,7 @@ use rustic_helper::paths::Layout;
 
 use crate::applog;
 use crate::model::job::{
-    JobPage, UsageText, load_page, next_text, recent_when, sched_status, usage_text,
+    JobPage, UsageText, load_page, recent_when, usage_text,
 };
 use crate::model::overview::{MaintLink, maint_text, schedule_text, when_text};
 use crate::model::tasks::TaskState;
@@ -165,7 +165,7 @@ impl JobView {
         .detach();
     }
 
-    /// 重讀這個 job 的本機狀態。Windows 上會經 COM 查工作排程器，所以放到背景執行。
+    /// 重讀這個 job 的本機狀態，在背景執行。
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(layout) = self.layout.clone() else {
             return;
@@ -462,14 +462,10 @@ impl JobView {
             _ => maint_el.into_any_element(),
         };
 
-        let schedule = |raw: Option<&str>, state| match raw {
-            Some(raw) => h_flex()
-                .flex_wrap()
-                .child(schedule_text(raw))
-                .children(next_text(state).map(|n| div().text_color(muted).child(format!("　{n}")))),
+        let schedule = |raw: Option<&str>| match raw {
+            Some(raw) => h_flex().flex_wrap().child(schedule_text(raw)),
             None => h_flex().text_color(danger).child("無法讀取 helper.toml"),
         };
-        let status = sched_status(&row.schedule, &row.maint_sched_state);
 
         let setting = |f: fn(&crate::model::job::Settings) -> &String| match &page.settings {
             Ok(s) => div().child(f(s).clone()),
@@ -492,21 +488,8 @@ impl JobView {
                     .gap_2()
                     .child(Self::kv("上次成功備份", last, cx))
                     .child(Self::kv("維護", maint_el, cx))
-                    .child(Self::kv(
-                        "備份排程",
-                        schedule(row.backup_schedule.as_deref(), &row.schedule),
-                        cx,
-                    ))
-                    .child(Self::kv(
-                        "維護排程",
-                        schedule(row.maint_schedule.as_deref(), &row.maint_sched_state),
-                        cx,
-                    ))
-                    .child(Self::kv(
-                        "排程狀態",
-                        div().text_color(tone_color(status.tone, cx)).child(status.text),
-                        cx,
-                    ))
+                    .child(Self::kv("備份排程", schedule(row.backup_schedule.as_deref()), cx))
+                    .child(Self::kv("維護排程", schedule(row.maint_schedule.as_deref()), cx))
                     .child(Self::kv("備份來源", setting(|s| &s.sources), cx))
                     .child(Self::kv("Repository", setting(|s| &s.repository), cx))
                     .child(Self::kv("保留策略", setting(|s| &s.keep), cx))
@@ -646,7 +629,7 @@ impl Render for JobView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::overview::{JobRow, MaintState, ScheduleState};
+    use crate::model::overview::{JobRow, MaintState};
 
     fn page() -> JobPage {
         JobPage {
@@ -656,14 +639,13 @@ mod tests {
                 days: vec![],
                 last_success: None,
                 stale: false,
-                schedule: ScheduleState::Unsupported,
                 maint: MaintState::Never,
-                maint_sched_state: ScheduleState::Unsupported,
                 running: vec![],
                 latest_failed: false,
                 bad_lines: 0,
                 backup_schedule: None,
                 maint_schedule: None,
+                initialized: true,
             },
             recent: vec![],
             settings: Err("找不到 profile\n第二行".into()),

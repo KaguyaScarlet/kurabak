@@ -6,7 +6,6 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 use rustic_helper::paths::Layout;
-use rustic_helper::schedule::LogonType;
 use rustic_helper::verbs::{self, doctor, manage, new, portable, run};
 
 #[derive(Parser)]
@@ -65,19 +64,6 @@ enum Command {
         /// 要比對幾個檔案
         #[arg(long, default_value_t = 5)]
         files: usize,
-    },
-    /// 註冊排程
-    Schedule {
-        #[arg(long)]
-        job: Option<String>,
-        /// 工作以什麼身分登入：interactive（預設）或 s4u
-        #[arg(long, default_value = "interactive")]
-        logon: String,
-    },
-    /// 移除排程
-    Unschedule {
-        #[arg(long)]
-        job: Option<String>,
     },
     /// 列出所有 job 及其最近狀態
     List,
@@ -141,14 +127,6 @@ fn real_main() -> Result<()> {
         Command::Verify { job, files } => {
             let name = verbs::resolve_name(&layout, job.as_deref())?;
             run::verify(&layout, &name, files)
-        }
-        Command::Schedule { job, logon } => {
-            let name = verbs::resolve_name(&layout, job.as_deref())?;
-            manage::schedule_job(&layout, &name, LogonType::parse(&logon)?)
-        }
-        Command::Unschedule { job } => {
-            let name = verbs::resolve_name(&layout, job.as_deref())?;
-            manage::unschedule_job(&layout, &name)
         }
         Command::List => manage::list(&layout),
         Command::Doctor { job } => doctor::doctor(&layout, job.as_deref()),

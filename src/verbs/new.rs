@@ -87,10 +87,9 @@ pub fn new(layout: &Layout, name_arg: Option<&str>, template_arg: Option<&str>) 
     println!("[init] 的參數只能在 init 時決定，之後改不了。");
     println!("\n接下來：");
     println!("  1. rustic-helper doctor --job {name}");
-    println!("  2. rustic-helper init   --job {name}     # 建立 repository（沿用既有 repo 就跳過）");
-    println!("  3. rustic-helper seed   --job {name}     # 首次全量上傳");
-    println!("  4. rustic-helper schedule --job {name}   # 註冊排程");
-    println!("  5. rustic-helper export   --job {name} --to <離線位置>");
+    println!("  2. rustic-helper init   --job {name}     # 建立 repository（沿用既有 repo 就跳過，改放入原本的密碼檔）");
+    println!("  3. rustic-helper export --job {name} --to <離線位置>");
+    println!("完成 init 後，開著 rustic-helper GUI 就會依 helper.toml 的時間自動備份；也可以在 GUI 按「立即備份」。");
     Ok(())
 }
 
@@ -109,7 +108,7 @@ fn pick_name(layout: &Layout, arg: Option<&str>) -> Result<String> {
         let name = match arg {
             Some(n) => n.to_string(),
             None => inquire::Text::new("job 名稱：")
-                .with_help_message("同時是 rustic profile 名、快照 label、job 目錄與排程工作名。")
+                .with_help_message("同時是 rustic profile 名、快照 label 與 job 目錄名。")
                 .prompt()?,
         };
         if existing.contains(&name) {

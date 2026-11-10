@@ -17,7 +17,7 @@ use rustic_helper::task::RunningTask;
 use crate::applog;
 use crate::model::progress::BackupProgress;
 use crate::model::overview::{
-    JobRow, MaintLink, load_rows, maint_text, schedule_flag, when_text,
+    JobRow, MaintLink, load_rows, maint_text, when_text,
 };
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel, error_panel};
 use crate::ui::grid::{backup_grid, grid_width, legend, tone_color};
@@ -269,8 +269,7 @@ impl Overview {
         .detach();
     }
 
-    /// 重新讀所有 job 的本機狀態。Windows 上會為每個 job 經 COM 查工作排程器
-    /// （`schedule::exists`），所以放到背景執行。
+    /// 重新讀所有 job 的本機狀態，在背景執行。
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(layout) = self.layout.clone() else {
             return;
@@ -430,8 +429,7 @@ impl Overview {
             .min_w(px(COL_MIN_W))
             .flex_wrap()
             .gap_x_1()
-            .child(last)
-            .children(schedule_flag(&row.schedule).map(|f| div().text_color(warn).child(f)));
+            .child(last);
 
         let (maint, link) = maint_text(&row.maint, row.maint_schedule.as_deref());
         let maint_el = div()
@@ -462,10 +460,7 @@ impl Overview {
             .min_w(px(COL_MIN_W))
             .flex_wrap()
             .gap_x_1()
-            .child(maint_el)
-            .children(
-                schedule_flag(&row.maint_sched_state).map(|f| div().text_color(warn).child(f)),
-            );
+            .child(maint_el);
 
         let buttons = h_flex()
             .flex_shrink_0()
@@ -649,7 +644,7 @@ impl Render for Overview {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::overview::{MaintState, ScheduleState};
+    use crate::model::overview::MaintState;
 
     fn task(kind: TaskKind) -> RunningTask {
         RunningTask {
@@ -668,14 +663,13 @@ mod tests {
             days: vec![],
             last_success: None,
             stale: false,
-            schedule: ScheduleState::Unsupported,
             maint: MaintState::Never,
-            maint_sched_state: ScheduleState::Unsupported,
             running,
             latest_failed: false,
             bad_lines: 0,
             backup_schedule: None,
             maint_schedule: None,
+            initialized: true,
         }
     }
 

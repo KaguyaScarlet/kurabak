@@ -531,12 +531,10 @@ pub fn remove(layout: &Layout, name: &str, assume_yes: bool) -> Result<()> {
     super::require_job_dir(layout, name)?;
     let paths = layout.job(name);
     let profile = layout.rustic_profile(name);
-    let tasks = crate::job::task_names(name);
 
     println!("將移除：");
     println!("  · {}（含密碼檔與快取）", paths.dir().display());
     println!("  · {}", profile.display());
-    println!("  · 排程工作 {} 與 {}", tasks[0], tasks[1]);
     println!("\n遠端的 repository 不會被動到 —— 要刪掉資料請自己動手。");
     println!("⚠ 密碼檔一起消失，之後就再也打不開那個 repo 了。");
 
@@ -545,12 +543,6 @@ pub fn remove(layout: &Layout, name: &str, assume_yes: bool) -> Result<()> {
         return Ok(());
     }
 
-    for task in tasks {
-        if crate::schedule::exists(&task) {
-            crate::schedule::unregister(&task)?;
-            println!("· 已移除排程工作 {task}");
-        }
-    }
     if profile.exists() {
         std::fs::remove_file(&profile)?;
         println!("· 已刪除 {}", profile.display());
