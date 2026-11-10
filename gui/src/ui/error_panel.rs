@@ -9,6 +9,7 @@ pub struct ErrorPanel {
     summary: SharedString,
     detail: SharedString,
     text: Entity<TextareaState>,
+    height: Pixels,
 }
 
 /// 一句白話（粗體）+ 可選取的唯讀多行輸入框放完整內容 + 「複製」按鈕
@@ -18,12 +19,34 @@ pub fn error_panel(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<ErrorPanel> {
+    build(summary, detail, px(200.), window, cx)
+}
+
+/// 同 [`error_panel`]，輸入框高度依內容行數（2–8 行），用於列表中每列底下的錯誤。
+pub fn compact_error_panel(
+    summary: &str,
+    detail: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<ErrorPanel> {
+    let rows = detail.lines().count().clamp(2, 8) as f32;
+    build(summary, detail, px(rows * 20. + 16.), window, cx)
+}
+
+fn build(
+    summary: &str,
+    detail: &str,
+    height: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<ErrorPanel> {
     let detail: SharedString = detail.to_string().into();
     let text = cx.new(|cx| TextareaState::new(window, cx).default_value(detail.clone()));
     cx.new(|_| ErrorPanel {
         summary: summary.to_string().into(),
         detail,
         text,
+        height,
     })
 }
 
@@ -61,6 +84,6 @@ impl Render for ErrorPanel {
                             })),
                     ),
             )
-            .child(Textarea::new(&self.text).readonly(true).h(px(200.)))
+            .child(Textarea::new(&self.text).readonly(true).h(self.height))
     }
 }

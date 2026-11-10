@@ -4,13 +4,13 @@
 use jiff::Span;
 use jiff::civil::{Date, DateTime};
 use rustic_helper::history::{self, TaskKind, TaskRecord, TaskResult};
-use rustic_helper::job::{self, OVERDUE_GRACE_HOURS, Schedule};
+use rustic_helper::job::{self, Every, OVERDUE_GRACE_HOURS, Schedule};
 use rustic_helper::paths::Layout;
 use rustic_helper::rustic::Status;
 use rustic_helper::task::{self, RunningTask};
 use rustic_helper::verbs::load_job;
 
-use super::card::maintain_outcome;
+use super::card::{maintain_outcome, relative};
 
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 
@@ -294,6 +294,125 @@ impl JobRow {
             )
             || matches!(self.maint, MaintState::Failed { .. } | MaintState::Overdue { .. })
             || !self.errors.is_empty()
+    }
+}
+
+/// 畫面文字的語氣，由畫面對應成顏色。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Ok,
+    Bad,
+    Warn,
+    Muted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    pub tone: Tone,
+    pub text: String,
+}
+
+const WEEKDAYS_ZH: [&str; 7] = ["日", "一", "二", "三", "四", "五", "六"];
+
+/// helper.toml 的排程字串（[`Schedule::parse`] 的格式）轉成畫面用字，例如 `每週日 04:00`、
+/// `每週一、四 02:00`、`每 3 天 02:00`、`每月 1 日 02:00`。無法解析時原樣回傳。
+pub fn schedule_text(raw: &str) -> String {
+    let Ok(s) = Schedule::parse(raw) else {
+        return raw.to_string();
+    };
+    let every = match &s.every {
+        Every::Days(1) => "每天".to_string(),
+        Every::Days(n) => format!("每 {n} 天"),
+        Every::Weekdays(days) => {
+            let names: Vec<&str> = days.iter().map(|&d| WEEKDAYS_ZH[d as usize % 7]).collect();
+            format!("每週{}", names.join("、"))
+        }
+        Every::MonthDay(d) => format!("每月 {d} 日"),
+    };
+    format!("{every} {}", s.at)
+}
+
+/// `11/7`
+pub fn month_day(d: Date) -> String {
+    format!("{}/{}", d.month(), d.day())
+}
+
+/// 「今天 03:00（11 小時前）」；不是今天時日期寫成 `M/D`。
+pub fn when_text(t: DateTime, now: DateTime) -> String {
+    let day = if t.date() == now.date() {
+        "今天".to_string()
+    } else {
+        month_day(t.date())
+    };
+    format!("{day} {}（{}）", t.strftime("%H:%M"), relative(t, now))
+}
+
+/// 排程未註冊或無法判定時接在狀態後面的黃字；其他情況（含此平台不支援排程）為 `None`。
+pub fn schedule_flag(state: &ScheduleState) -> Option<&'static str> {
+    match state {
+        ScheduleState::NotRegistered => Some("· 排程未註冊"),
+        ScheduleState::Unknown => Some("· 無法讀取排程設定"),
+        ScheduleState::Unsupported | ScheduleState::Next(_) => None,
+    }
+}
+
+/// 格子提示框的標題，例如 `gdrive　11/7`。
+pub fn day_tip_title(job: &str, day: &DayInfo) -> String {
+    format!("{job}　{}", month_day(day.date))
+}
+
+/// 格子提示框的內容：當天每筆任務一行；沒有任務時說明格子為何是這個樣子。
+pub fn day_tip(day: &DayInfo) -> Vec<Line> {
+    if day.tasks.is_empty() {
+        let (tone, text) = match day.cell {
+            DayCell::Missed => (Tone::Warn, "⚠ 未執行（已過排程時間）"),
+            DayCell::NoRecord => (Tone::Muted, "無紀錄"),
+            DayCell::NotScheduled | DayCell::Success | DayCell::Failed => (Tone::Muted, "無排程"),
+        };
+        return vec![Line { tone, text: text.to_string() }];
+    }
+    day.tasks.iter().map(record_line).collect()
+}
+
+/// `✔ 03:00 備份 +5.0 MiB`、`✘ 03:00 備份 <原因>`
+fn record_line(r: &TaskRecord) -> Line {
+    let time = parse(&r.started).map_or_else(|| r.started.clone(), |t| t.strftime("%H:%M").to_string());
+    let (tone, mark, result) = match r.result {
+        TaskResult::Ok => {
+            let added = r.added.as_deref().map(|a| format!("+{a}")).unwrap_or_default();
+            let manual = if r.manual { "（手動）" } else { "" };
+            (Tone::Ok, "✔", format!("{added}{manual}"))
+        }
+        TaskResult::Failed | TaskResult::Crashed => (Tone::Bad, "✘", record_reason(r)),
+        TaskResult::Cancelled => (Tone::Muted, "✘", "已中止".to_string()),
+    };
+    let text = format!("{mark} {time} {} {result}", r.kind.label());
+    Line { tone, text: text.trim_end().to_string() }
+}
+
+/// 維護欄可點時要去的地方。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MaintLink {
+    /// 任務頁並選取這筆歷程
+    Task(String),
+    /// 結果來自 status.toml，沒有歷程可選：改去 job 頁
+    Job,
+}
+
+/// 維護欄的文字（設計 §5.4）。可點的結尾加 ` ›`。
+pub fn maint_text(m: &MaintState, maint_schedule: Option<&str>) -> (Line, Option<MaintLink>) {
+    let link = |task: &Option<String>| Some(task.clone().map_or(MaintLink::Job, MaintLink::Task));
+    match m {
+        MaintState::Ok(at) => (Line { tone: Tone::Ok, text: format!("✔ {}", month_day(at.date())) }, None),
+        MaintState::Failed { at, reason, task } => (
+            Line { tone: Tone::Bad, text: format!("✘ {} {reason} ›", month_day(at.date())) },
+            link(task),
+        ),
+        MaintState::Overdue { days, task, .. } => {
+            let sched = maint_schedule.map(|s| format!("（排程：{}）", schedule_text(s))).unwrap_or_default();
+            (Line { tone: Tone::Warn, text: format!("⚠ 已 {days} 天未執行{sched} ›") }, link(task))
+        }
+        MaintState::Never => (Line { tone: Tone::Muted, text: "尚未執行".to_string() }, None),
     }
 }
 
@@ -622,6 +741,85 @@ mod tests {
         assert!(!row(m, ScheduleState::Unsupported).abnormal());
 
         assert_eq!(maint_state(&[], None, Some(&s), true, now()), MaintState::Never);
+    }
+
+    /// 失敗代表逾期文字裡的排程顯示成 helper.toml 的英文原文，或某種排程格式沒有轉換。
+    #[::core::prelude::v1::test]
+    fn schedule_text_forms() {
+        assert_eq!(schedule_text("weekly sun 04:00"), "每週日 04:00");
+        assert_eq!(schedule_text("weekly mon,thu 02:00"), "每週一、四 02:00");
+        assert_eq!(schedule_text("daily 03:00"), "每天 03:00");
+        assert_eq!(schedule_text("every 3 days 02:00"), "每 3 天 02:00");
+        assert_eq!(schedule_text("monthly 1 02:00"), "每月 1 日 02:00");
+        // JobRow 存的是 Schedule 的 Display，往返後仍要能轉換
+        assert_eq!(schedule_text(&sched("weekly Sunday 04:00").to_string()), "每週日 04:00");
+        assert_eq!(schedule_text("不是排程"), "不是排程");
+    }
+
+    /// 失敗代表「上次成功備份」的日期寫法、相對時間或排程未註冊的標示與設計 §5.2 不符。
+    #[::core::prelude::v1::test]
+    fn when_and_schedule_flag_text() {
+        assert_eq!(when_text(datetime(2026, 11, 9, 3, 0, 0, 0), now()), "今天 03:00（11 小時前）");
+        assert_eq!(when_text(datetime(2026, 11, 7, 3, 5, 0, 0), now()), "11/7 03:05（2 天前）");
+        assert_eq!(schedule_flag(&ScheduleState::NotRegistered), Some("· 排程未註冊"));
+        assert!(schedule_flag(&ScheduleState::Unknown).is_some());
+        assert_eq!(schedule_flag(&ScheduleState::Unsupported), None);
+        assert_eq!(schedule_flag(&ScheduleState::Next(now())), None);
+    }
+
+    /// 失敗代表滑過格子時少了某筆任務、失敗原因，或沒有任務的日子沒有說明是未執行、無排程還是無紀錄。
+    #[::core::prelude::v1::test]
+    fn day_tip_lines() {
+        let mut ok = rec(TaskKind::Backup, "2026-11-08 09:40:00", TaskResult::Ok);
+        ok.added = Some("412 MiB".into());
+        ok.manual = true;
+        let day = DayInfo {
+            date: date(2026, 11, 8),
+            cell: DayCell::Success,
+            tasks: vec![rec(TaskKind::Backup, "2026-11-08 03:00:00", TaskResult::Failed), ok],
+        };
+        assert_eq!(day_tip_title("gdrive", &day), "gdrive　11/8");
+        assert_eq!(
+            day_tip(&day),
+            [
+                Line { tone: Tone::Bad, text: "✘ 03:00 備份 NAS 連線中斷".into() },
+                Line { tone: Tone::Ok, text: "✔ 09:40 備份 +412 MiB（手動）".into() },
+            ]
+        );
+        let empty = |cell| day_tip(&DayInfo { date: date(2026, 11, 8), cell, tasks: vec![] });
+        assert_eq!(empty(DayCell::Missed)[0], Line { tone: Tone::Warn, text: "⚠ 未執行（已過排程時間）".into() });
+        assert_eq!(empty(DayCell::NotScheduled)[0].text, "無排程");
+        assert_eq!(empty(DayCell::NoRecord)[0].text, "無紀錄");
+    }
+
+    /// 失敗代表維護欄的字樣與設計 §5.4 不符，或可點與否、點下去的去處錯了。
+    #[::core::prelude::v1::test]
+    fn maint_column_text() {
+        let at = datetime(2026, 11, 7, 4, 0, 0, 0);
+        assert_eq!(
+            maint_text(&MaintState::Ok(at), None),
+            (Line { tone: Tone::Ok, text: "✔ 11/7".into() }, None)
+        );
+        let failed = MaintState::Failed { at, reason: "prune 階段 NAS 連線中斷".into(), task: Some("t1".into()) };
+        assert_eq!(
+            maint_text(&failed, None),
+            (
+                Line { tone: Tone::Bad, text: "✘ 11/7 prune 階段 NAS 連線中斷 ›".into() },
+                Some(MaintLink::Task("t1".into()))
+            )
+        );
+        let overdue = MaintState::Overdue { last: at, days: 15, task: None };
+        assert_eq!(
+            maint_text(&overdue, Some("weekly sun 04:00")),
+            (
+                Line { tone: Tone::Warn, text: "⚠ 已 15 天未執行（排程：每週日 04:00） ›".into() },
+                Some(MaintLink::Job)
+            )
+        );
+        assert_eq!(
+            maint_text(&MaintState::Never, None),
+            (Line { tone: Tone::Muted, text: "尚未執行".into() }, None)
+        );
     }
 
     /// 失敗代表維護排程未註冊（或無法判定）時，該 job 沒有被計入異常，

@@ -12,7 +12,7 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::*;
 use gpui_kit::*;
 use rustic_helper::paths::Layout;
-use ui::home::Home;
+use ui::overview::Overview;
 use ui::ops::OpsState;
 use ui::restore::{RestoreEvent, RestoreView};
 use ui::{Back, NavEvent, Screen};
@@ -21,7 +21,7 @@ struct Shell {
     layout: Option<Layout>,
     ops: Entity<OpsState>,
     screen: Screen,
-    home: Entity<Home>,
+    overview: Entity<Overview>,
     /// 還原畫面與它返回鍵回到的畫面
     restore: Option<(Entity<RestoreView>, Back, Subscription)>,
     _events: Subscription,
@@ -40,8 +40,8 @@ impl Shell {
     fn new(layout: anyhow::Result<Layout>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let kept = layout.as_ref().ok().cloned();
         let ops = cx.new(|_| OpsState::new(kept.clone()));
-        let home = cx.new(|cx| Home::new(layout, ops.clone(), window, cx));
-        let events = cx.subscribe_in(&home, window, |this, _, ev: &NavEvent, window, cx| {
+        let overview = cx.new(|cx| Overview::new(layout, ops.clone(), window, cx));
+        let events = cx.subscribe_in(&overview, window, |this, _, ev: &NavEvent, window, cx| {
             let NavEvent::Go(screen) = ev;
             this.go(screen.clone(), window, cx);
         });
@@ -50,7 +50,7 @@ impl Shell {
             layout: kept,
             ops,
             screen: Screen::Overview,
-            home,
+            overview,
             restore: None,
             _events: events,
         }
@@ -69,7 +69,7 @@ impl Shell {
             }
             Screen::Overview => {
                 self.restore = None;
-                self.home.update(cx, |home, cx| home.refresh(cx));
+                self.overview.update(cx, |o, cx| o.refresh(cx));
             }
             Screen::Job(_) | Screen::Tasks { .. } => self.restore = None,
         }
@@ -77,7 +77,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// 找不到資料目錄時回傳 false，不切換畫面。
+    /// 找不到資料目錄時回傳 false，不切換畫面，原因顯示在總覽的提示列。
     fn open_restore(
         &mut self,
         job: String,
@@ -86,6 +86,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(layout) = self.layout.clone() else {
+            let msg = format!("{job}：找不到資料目錄，無法開啟還原畫面");
+            applog::line(&msg);
+            self.overview.update(cx, |o, cx| o.set_notice(msg, cx));
             return false;
         };
         applog::line(&format!("{job}：開啟還原畫面"));
@@ -192,7 +195,7 @@ impl Render for Shell {
             (Screen::Tasks { back, .. }, _) => {
                 self.placeholder("任務頁尚未提供".into(), back.screen(), cx)
             }
-            _ => AnyView::from(self.home.clone()).into_any_element(),
+            _ => AnyView::from(self.overview.clone()).into_any_element(),
         };
         div().size_full().child(view)
     }

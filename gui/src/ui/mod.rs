@@ -1,7 +1,8 @@
 pub mod actions;
 pub mod error_panel;
-pub mod home;
+pub mod grid;
 pub mod ops;
+pub mod overview;
 pub mod restore;
 
 use std::path::Path;
@@ -11,7 +12,6 @@ use std::path::Path;
 pub enum Screen {
     Overview,
     Job(String),
-    #[expect(dead_code, reason = "任務頁尚未接上；接上後此屬性會報錯，應一併移除")]
     Tasks {
         job: Option<String>,
         select: Option<String>,
