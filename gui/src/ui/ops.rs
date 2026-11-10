@@ -34,7 +34,7 @@ impl OpKind {
 }
 
 /// 能否啟動操作。同一個 job 同時只有一個 GUI 操作（設計 §5.4）；備份（含 seed）與維護
-/// 會搶同一個 repo 的鎖，排程（CLI）正在跑其中之一時，GUI 不再啟動備份或維護。
+/// 會搶同一個 repo 的鎖，CLI 正在跑其中之一時，GUI 不再啟動備份或維護。
 /// `cli_running` 是該 job 的 [`rustic_helper::task::running`]。
 pub fn can_start(
     _job: &str,
@@ -58,6 +58,7 @@ pub fn can_start(
 pub struct Running {
     pub kind: OpKind,
     pub progress: Option<BackupProgress>,
+    started: DateTime,
 }
 
 /// 空間用量的結果與取得時間；失敗時是錯誤全文。
@@ -70,12 +71,13 @@ struct Ops {
 }
 
 impl Ops {
-    /// 開始空間用量時清掉該 job 上一次的結果。
+    /// 開始空間用量時清掉該 job 上一次的結果。`started` 是作業開始時間。
     fn start(
         &mut self,
         job: &str,
         kind: OpKind,
         cli_running: &[RunningTask],
+        started: DateTime,
     ) -> Result<(), &'static str> {
         can_start(job, kind, self.running.get(job).map(|r| r.kind), cli_running)?;
         if kind == OpKind::Usage {
@@ -86,18 +88,19 @@ impl Ops {
             Running {
                 kind,
                 progress: None,
+                started,
             },
         );
         Ok(())
     }
 
-    /// 操作結束時回傳它的種類與結果。`at` 是空間用量結果的取得時間。
+    /// 操作結束時回傳它的種類、開始時間與結果。`at` 是空間用量結果的取得時間。
     fn apply(
         &mut self,
         job: &str,
         ev: OpEvent,
         at: DateTime,
-    ) -> Option<(OpKind, Result<(), String>)> {
+    ) -> Option<(OpKind, DateTime, Result<(), String>)> {
         let run = self.running.get_mut(job)?;
         match ev {
             OpEvent::Progress(p) => run.progress = Some(p),
@@ -109,7 +112,7 @@ impl Ops {
                 if let (OpKind::Usage, Err(e)) = (run.kind, &res) {
                     self.usage.insert(job.to_string(), Err(e.clone()));
                 }
-                return Some((run.kind, res));
+                return Some((run.kind, run.started, res));
             }
         }
         None
@@ -122,6 +125,8 @@ pub enum OpsEvent {
         job: String,
         kind: OpKind,
         result: Result<(), String>,
+        /// 作業開始時間
+        started: DateTime,
     },
 }
 
@@ -129,7 +134,7 @@ impl OpsEvent {
     /// 備份、維護、verify 失敗時要顯示在提示列的字句。失敗不一定有歷程可看（任務 log 建立
     /// 失敗、執行緒異常結束），所以一律顯示。空間用量的失敗由 job 頁的用量欄顯示，不在此列。
     pub fn failure_notice(&self) -> Option<String> {
-        let OpsEvent::Finished { job, kind, result } = self;
+        let OpsEvent::Finished { job, kind, result, .. } = self;
         let err = result.as_ref().err()?;
         if *kind == OpKind::Usage {
             return None;
@@ -155,20 +160,23 @@ impl OpsState {
         }
     }
 
-    /// `cli_running` 是該 job 目前由 CLI 執行中的任務。被 [`can_start`] 擋下時回傳它的原因。
+    /// `cli_running` 是該 job 目前由 CLI 執行中的任務。`manual`：GUI 按鈕為 true，排程器為 false。
+    /// 被 [`can_start`] 擋下時回傳它的原因。
     pub fn start(
         &mut self,
         job: String,
         kind: OpKind,
         cli_running: &[RunningTask],
+        manual: bool,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let Some(layout) = self.layout.clone() else {
             return Err("找不到資料目錄，無法執行".into());
         };
-        self.ops.start(&job, kind, cli_running).map_err(String::from)?;
+        let started = jiff::Zoned::now().datetime();
+        self.ops.start(&job, kind, cli_running, started).map_err(String::from)?;
         cx.notify();
-        let rx = match actions::spawn(layout, job.clone(), kind) {
+        let rx = match actions::spawn(layout, job.clone(), kind, manual) {
             Ok(rx) => rx,
             Err(e) => {
                 let msg = format!("無法建立執行緒：{e}");
@@ -195,11 +203,12 @@ impl OpsState {
 
     fn on_event(&mut self, job: &str, ev: OpEvent, cx: &mut Context<Self>) {
         let at = jiff::Zoned::now().datetime();
-        if let Some((kind, result)) = self.ops.apply(job, ev, at) {
+        if let Some((kind, started, result)) = self.ops.apply(job, ev, at) {
             cx.emit(OpsEvent::Finished {
                 job: job.to_string(),
                 kind,
                 result,
+                started,
             });
         }
         cx.notify();
@@ -234,7 +243,7 @@ mod tests {
         }
     }
 
-    /// 失敗代表同一個 job 的備份與維護能同時執行（會搶 repo 鎖），或排程正在跑時 GUI 還能再啟動。
+    /// 失敗代表同一個 job 的備份與維護能同時執行（會搶 repo 鎖），或 CLI 正在跑備份或維護時 GUI 還能再啟動。
     #[::core::prelude::v1::test]
     fn backup_and_maintain_are_exclusive() {
         use OpKind::*;
@@ -267,24 +276,24 @@ mod tests {
         let at = datetime(2026, 11, 10, 9, 0, 0, 0);
         let mut ops = Ops::default();
         assert!(ops.running.is_empty());
-        assert_eq!(ops.start("a", OpKind::Backup, &[]), Ok(()));
-        assert!(ops.start("a", OpKind::Verify, &[]).is_err());
-        assert_eq!(ops.start("b", OpKind::Usage, &[]), Ok(()));
+        assert_eq!(ops.start("a", OpKind::Backup, &[], at), Ok(()));
+        assert!(ops.start("a", OpKind::Verify, &[], at).is_err());
+        assert_eq!(ops.start("b", OpKind::Usage, &[], at), Ok(()));
         assert!(!ops.running.is_empty());
 
         assert_eq!(ops.apply("a", OpEvent::Usage(RepoUsage { bytes: 1, snapshots: 1 }), at), None);
         assert_eq!(
             ops.apply("a", OpEvent::Done(Ok(())), at),
-            Some((OpKind::Backup, Ok(())))
+            Some((OpKind::Backup, at, Ok(())))
         );
         assert!(!ops.running.contains_key("a"));
         assert!(!ops.running.is_empty());
         assert_eq!(
             ops.apply("b", OpEvent::Done(Err("boom".into())), at),
-            Some((OpKind::Usage, Err("boom".into())))
+            Some((OpKind::Usage, at, Err("boom".into())))
         );
         assert!(ops.running.is_empty());
-        assert_eq!(ops.start("a", OpKind::Verify, &[]), Ok(()));
+        assert_eq!(ops.start("a", OpKind::Verify, &[], at), Ok(()));
     }
 
     /// 失敗代表空間用量的結果或失敗原因沒有留給畫面顯示、其他操作的失敗被當成空間用量的失敗，
@@ -293,15 +302,15 @@ mod tests {
     fn usage_result_kept_until_next_usage() {
         let at = datetime(2026, 11, 10, 9, 0, 0, 0);
         let mut ops = Ops::default();
-        ops.start("a", OpKind::Usage, &[]).unwrap();
+        ops.start("a", OpKind::Usage, &[], at).unwrap();
         ops.apply("a", OpEvent::Done(Err("無法連線".into())), at);
         assert!(matches!(ops.usage.get("a"), Some(Err(e)) if e == "無法連線"));
 
-        ops.start("a", OpKind::Verify, &[]).unwrap();
+        ops.start("a", OpKind::Verify, &[], at).unwrap();
         ops.apply("a", OpEvent::Done(Err("不一致".into())), at);
         assert!(matches!(ops.usage.get("a"), Some(Err(e)) if e == "無法連線"));
 
-        ops.start("a", OpKind::Usage, &[]).unwrap();
+        ops.start("a", OpKind::Usage, &[], at).unwrap();
         assert!(!ops.usage.contains_key("a"));
         ops.apply("a", OpEvent::Usage(RepoUsage { bytes: 1, snapshots: 2 }), at);
         ops.apply("a", OpEvent::Done(Ok(())), at);
@@ -312,7 +321,8 @@ mod tests {
     /// 在畫面上不顯示，或提示列塞進整段錯誤而非第一行。
     #[::core::prelude::v1::test]
     fn failure_notice_shows_first_line_of_error() {
-        let ev = |kind, result| OpsEvent::Finished { job: "a".into(), kind, result };
+        let started = datetime(2026, 11, 10, 9, 0, 0, 0);
+        let ev = |kind, result| OpsEvent::Finished { job: "a".into(), kind, result, started };
         assert_eq!(
             ev(OpKind::Backup, Err("無法建立任務 log：權限不足\n詳細".into())).failure_notice(),
             Some("a：備份失敗：無法建立任務 log：權限不足".into())

@@ -40,7 +40,13 @@ impl Reporter for ChannelReporter {
 }
 
 /// 在新的執行緒上執行操作。執行緒結束前一定送出 `Done`，除非它 panic。
-pub fn spawn(layout: Layout, job: String, kind: OpKind) -> std::io::Result<Receiver<OpEvent>> {
+/// `manual` 寫進任務紀錄：GUI 按鈕為 true，排程器為 false；空間用量不是任務，不使用。
+pub fn spawn(
+    layout: Layout,
+    job: String,
+    kind: OpKind,
+    manual: bool,
+) -> std::io::Result<Receiver<OpEvent>> {
     let (tx, rx) = unbounded();
     std::thread::Builder::new()
         .name(format!("{} {job}", kind.label()))
@@ -54,11 +60,11 @@ pub fn spawn(layout: Layout, job: String, kind: OpKind) -> std::io::Result<Recei
                 OpKind::Backup => backup_with(
                     &layout,
                     &job,
-                    BackupOpts { dry_run: false, json_progress: true, manual: true },
+                    BackupOpts { dry_run: false, json_progress: true, manual },
                     reporter,
                 ),
-                OpKind::Maintain => maintain_with(&layout, &job, true, reporter),
-                OpKind::Verify => verify_with(&layout, &job, VERIFY_COUNT, true, reporter),
+                OpKind::Maintain => maintain_with(&layout, &job, manual, reporter),
+                OpKind::Verify => verify_with(&layout, &job, VERIFY_COUNT, manual, reporter),
             };
             let res = res.map_err(|e| format!("{e:#}"));
             match &res {
@@ -100,7 +106,7 @@ mod tests {
         let layout = Layout::discover().unwrap();
         let job = layout.job_names().unwrap().into_iter().next().expect("沒有任何 job");
         let collect = |kind| {
-            let rx = spawn(layout.clone(), job.clone(), kind).unwrap();
+            let rx = spawn(layout.clone(), job.clone(), kind, true).unwrap();
             let mut evs = vec![];
             while let Ok(ev) = rx.recv_blocking() {
                 evs.push(ev);

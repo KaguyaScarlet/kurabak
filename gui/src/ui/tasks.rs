@@ -521,7 +521,7 @@ impl TasksView {
             // 交給 OpsState::start 回報找不到資料目錄
             None => vec![],
         };
-        let res = self.ops.update(cx, |ops, cx| ops.start(job.clone(), kind, &cli, cx));
+        let res = self.ops.update(cx, |ops, cx| ops.start(job.clone(), kind, &cli, true, cx));
         match res {
             Ok(()) => {
                 self.notice = None;

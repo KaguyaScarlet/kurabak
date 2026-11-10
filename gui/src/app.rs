@@ -11,13 +11,16 @@ use crate::applog;
 use crate::instance::Primary;
 use crate::tray::{self, Tray};
 use crate::ui::ops::OpsState;
+use crate::ui::scheduler::Scheduler;
 
 pub struct AppState {
     pub layout: Option<Layout>,
     /// `layout` 為 None 時的原因，主視窗開啟時顯示。
     pub layout_error: Option<String>,
     pub ops: Entity<OpsState>,
-    /// 持有它才能保住 `gui.lock`；取得單一實體失敗時為 None，程式照常執行。
+    /// 只有 Primary 實體有排程器；否則是不排程的原因，總覽摘要顯示為排程器異常。
+    pub scheduler: Result<Entity<Scheduler>, String>,
+    /// 持有它才能保住 `gui.lock`；取得單一實體失敗時為 None，程式照常執行但不排程。
     _primary: Option<Primary>,
     _tray: Option<Tray>,
     /// 建立工作列圖示失敗的原因，顯示在總覽頂端。
@@ -43,9 +46,10 @@ struct MainWindow {
 }
 
 impl AppState {
+    /// `primary` 為 Err 時是沒有成為 Primary 實體的原因，此時不建立排程器。
     pub fn new(
         layout: anyhow::Result<Layout>,
-        primary: Option<Primary>,
+        primary: Result<Primary, String>,
         cx: &mut App,
     ) -> Self {
         let (layout, layout_error) = match layout {
@@ -53,11 +57,16 @@ impl AppState {
             Err(e) => (None, Some(format!("{e:#}"))),
         };
         let ops = cx.new(|_| OpsState::new(layout.clone()));
+        let scheduler = match &primary {
+            Ok(_) => Ok(cx.new(|cx| Scheduler::new(layout.clone(), ops.clone(), cx))),
+            Err(e) => Err(e.clone()),
+        };
         Self {
             layout,
             layout_error,
             ops,
-            _primary: primary,
+            scheduler,
+            _primary: primary.ok(),
             _tray: None,
             tray_error: None,
             main: None,

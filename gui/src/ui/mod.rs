@@ -6,6 +6,7 @@ pub mod log_view;
 pub mod ops;
 pub mod overview;
 pub mod restore;
+pub mod scheduler;
 pub mod tasks;
 
 use std::path::Path;

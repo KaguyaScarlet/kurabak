@@ -222,11 +222,12 @@ fn main() {
     rustic_helper::process::hide_child_consoles();
     let background = std::env::args().skip(1).any(|a| a == BACKGROUND_ARG);
     let layout = Layout::discover();
-    let mut primary = None;
+    // 找不到資料目錄時總覽已顯示該錯誤，這句不會出現在畫面上。
+    let mut primary = Err("找不到資料目錄".to_string());
     if let Ok(l) = &layout {
         applog::init(l);
         match instance::acquire(l.root()) {
-            Ok(Instance::Primary(p)) => primary = Some(p),
+            Ok(Instance::Primary(p)) => primary = Ok(p),
             Ok(Instance::Secondary) => {
                 if background {
                     applog::line("已有 GUI 在執行，背景啟動的這一個直接結束");
@@ -237,7 +238,10 @@ fn main() {
                 }
                 return;
             }
-            Err(e) => applog::line(&format!("單一實體檢查失敗，照常啟動：{e}")),
+            Err(e) => {
+                applog::line(&format!("單一實體檢查失敗，照常啟動但不排程：{e}"));
+                primary = Err(format!("單一實體檢查失敗，未啟動排程：{e}"));
+            }
         }
         applog::line(if background { "GUI 啟動（背景）" } else { "GUI 啟動" });
     }
@@ -248,7 +252,7 @@ fn main() {
     application.run(move |cx| {
         gpui_kit::init(cx);
         app::bind_quit(cx);
-        let wake = primary.as_ref().map(|p| p.wake_requests());
+        let wake = primary.as_ref().ok().map(|p| p.wake_requests());
         let state = AppState::new(layout, primary, cx);
         cx.set_global(state);
         app::install_tray(cx);

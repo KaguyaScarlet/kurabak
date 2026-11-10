@@ -21,6 +21,7 @@ use crate::model::tasks::TaskState;
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel};
 use crate::ui::grid::{backup_grid, legend, tone_color};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState, can_start};
+use crate::ui::scheduler::{self, slot_text};
 use crate::ui::overview::{
     BUSY_REFRESH_EVERY, Fingerprint, REFRESH_EVERY, backup_run_label, fingerprint, run_button,
     running_backup,
@@ -50,7 +51,7 @@ pub struct JobView {
     error_view: Option<(String, Entity<ErrorPanel>)>,
     usage_error: Option<(String, Entity<ErrorPanel>)>,
     _poll: Task<()>,
-    _subs: [Subscription; 3],
+    _subs: Vec<Subscription>,
 }
 
 fn now() -> DateTime {
@@ -112,6 +113,8 @@ impl JobView {
             }
             this.refresh(cx);
         });
+        let mut subs = vec![activation, ops_changed, ops_finished];
+        subs.extend(scheduler::observe(cx));
         let mut this = Self {
             layout,
             name,
@@ -127,7 +130,7 @@ impl JobView {
             error_view: None,
             usage_error: None,
             _poll: poll,
-            _subs: [activation, ops_changed, ops_finished],
+            _subs: subs,
         };
         this.refresh(cx);
         this
@@ -226,7 +229,7 @@ impl JobView {
             // 交給 OpsState::start 回報找不到資料目錄
             None => vec![],
         };
-        let res = self.ops.update(cx, |ops, cx| ops.start(job.clone(), kind, &cli, cx));
+        let res = self.ops.update(cx, |ops, cx| ops.start(job.clone(), kind, &cli, true, cx));
         match res {
             Ok(()) => {
                 self.notice = None;
@@ -336,13 +339,19 @@ impl JobView {
     }
 
     /// 可啟動時為一般按鈕；被 [`can_start`] 擋下時停用，滑過顯示原因。
+    /// 備份、維護的排程等待中時文字改為 `排程等待中`。
     fn op_button(&self, kind: OpKind, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
         let gui = self.ops.read(cx).running(&self.name).map(|r| r.kind);
         let cli = self.page.as_ref().map(|p| p.row.running.as_slice()).unwrap_or_default();
         let blocked = can_start(&self.name, kind, gui, cli).err();
+        let text = match kind {
+            OpKind::Backup => scheduler::run_now_label(cx, &self.name, TaskKind::Backup, label),
+            OpKind::Maintain => scheduler::run_now_label(cx, &self.name, TaskKind::Maintain, label),
+            OpKind::Verify | OpKind::Usage => label,
+        };
         Button::new(label)
             .small()
-            .label(label)
+            .label(text)
             .disabled(blocked.is_some())
             .when_some(blocked, |b, why| b.tooltip(why))
             .on_click(cx.listener(move |this, _, _, cx| this.start_op(kind, cx)))
@@ -467,6 +476,14 @@ impl JobView {
             None => h_flex().text_color(danger).child("無法讀取 helper.toml"),
         };
 
+        let next_run = |kind: TaskKind| {
+            let view = scheduler::slot(cx, &self.name, kind);
+            let (tone, text) = slot_text(view.as_ref(), scheduler::health(cx), now);
+            let color = tone.map_or(fg, |t| tone_color(t, cx));
+            div().text_color(color).child(text)
+        };
+        let (next_backup, next_maint) = (next_run(TaskKind::Backup), next_run(TaskKind::Maintain));
+
         let setting = |f: fn(&crate::model::job::Settings) -> &String| match &page.settings {
             Ok(s) => div().child(f(s).clone()),
             Err(_) => div().text_color(danger).child("無法讀取 rustic profile"),
@@ -490,6 +507,8 @@ impl JobView {
                     .child(Self::kv("維護", maint_el, cx))
                     .child(Self::kv("備份排程", schedule(row.backup_schedule.as_deref()), cx))
                     .child(Self::kv("維護排程", schedule(row.maint_schedule.as_deref()), cx))
+                    .child(Self::kv("下次備份", next_backup, cx))
+                    .child(Self::kv("下次維護", next_maint, cx))
                     .child(Self::kv("備份來源", setting(|s| &s.sources), cx))
                     .child(Self::kv("Repository", setting(|s| &s.repository), cx))
                     .child(Self::kv("保留策略", setting(|s| &s.keep), cx))

@@ -270,6 +270,17 @@ impl JobRow {
     }
 }
 
+/// 總覽頂端的摘要：是否正常與文字。排程器異常優先於 job 的異常（設計 §3.5）。
+pub fn summary_text(scheduler: Result<(), String>, rows: &[JobRow]) -> (bool, String) {
+    if let Err(e) = scheduler {
+        return (false, format!("✘ 排程器異常：{e}"));
+    }
+    match rows.iter().filter(|r| r.abnormal()).count() {
+        0 => (true, "✔ 所有 job 運作正常".to_string()),
+        bad => (false, format!("✘ {bad} 個 job 異常（共 {} 個）", rows.len())),
+    }
+}
+
 /// 畫面文字的語氣，由畫面對應成顏色。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
@@ -774,5 +785,22 @@ mod tests {
         let start = Some(datetime(2026, 10, 20, 0, 0, 0, 0));
         let days = day_cells(&[], &[], Some(&s), r.initialized, start, now());
         assert!(days.iter().all(|d| d.cell != DayCell::Missed));
+    }
+
+    /// 失敗代表排程器停擺時總覽仍顯示「✔ 所有 job 運作正常」（設計 §2 反目標），
+    /// 或排程器異常沒有優先於 job 的異常。
+    #[::core::prelude::v1::test]
+    fn scheduler_error_overrides_summary() {
+        let ok = row(MaintState::Ok(datetime(2026, 11, 8, 4, 0, 0, 0)));
+        let bad = JobRow { latest_failed: true, ..ok.clone() };
+        assert_eq!(summary_text(Ok(()), std::slice::from_ref(&ok)), (true, "✔ 所有 job 運作正常".into()));
+        assert_eq!(
+            summary_text(Ok(()), &[ok.clone(), bad.clone()]),
+            (false, "✘ 1 個 job 異常（共 2 個）".into())
+        );
+        assert_eq!(
+            summary_text(Err("排程器沒有回應".into()), &[ok, bad]),
+            (false, "✘ 排程器異常：排程器沒有回應".into())
+        );
     }
 }

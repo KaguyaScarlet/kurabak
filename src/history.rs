@@ -17,7 +17,7 @@ pub const KEEP_DAYS: i64 = 365;
 
 pub(crate) const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum TaskKind {
     Init,

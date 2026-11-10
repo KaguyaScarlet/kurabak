@@ -18,16 +18,17 @@ use crate::app::AppState;
 use crate::applog;
 use crate::model::progress::BackupProgress;
 use crate::model::overview::{
-    JobRow, MaintLink, load_rows, maint_text, when_text,
+    JobRow, MaintLink, load_rows, maint_text, summary_text, when_text,
 };
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel, error_panel};
 use crate::ui::grid::{backup_grid, grid_width, legend, tone_color};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
+use crate::ui::scheduler;
 use crate::ui::{Back, NavEvent, Screen};
 
 pub(crate) const REFRESH_EVERY: Duration = Duration::from_secs(30);
 /// 輪詢間隔：有任務執行中時每次都重讀，閒置時只比對 [`fingerprint`]，
-/// 讓排程（CLI）任務的開始與結束及時反映在畫面上。
+/// 讓 CLI 任務的開始與結束及時反映在畫面上。
 pub(crate) const BUSY_REFRESH_EVERY: Duration = Duration::from_secs(2);
 
 const JOB_W: f32 = 150.;
@@ -57,7 +58,7 @@ pub struct Overview {
     ops: Entity<OpsState>,
     notice: Option<SharedString>,
     _poll: Task<()>,
-    _subs: [Subscription; 3],
+    _subs: Vec<Subscription>,
 }
 
 fn now() -> DateTime {
@@ -220,6 +221,8 @@ impl Overview {
             }
             this.refresh(cx);
         });
+        let mut subs = vec![activation, ops_changed, ops_finished];
+        subs.extend(scheduler::observe(cx));
         let mut this = Self {
             layout,
             rows: vec![],
@@ -236,7 +239,7 @@ impl Overview {
             ops,
             notice: None,
             _poll: poll,
-            _subs: [activation, ops_changed, ops_finished],
+            _subs: subs,
         };
         this.refresh(cx);
         this
@@ -246,7 +249,7 @@ impl Overview {
         self.ops.read(cx).any_running() || self.rows.iter().any(|r| !r.running.is_empty())
     }
 
-    /// 每 [`BUSY_REFRESH_EVERY`] 一次。閒置時只比對 [`fingerprint`]，排程（CLI）的任務
+    /// 每 [`BUSY_REFRESH_EVERY`] 一次。閒置時只比對 [`fingerprint`]，CLI 的任務
     /// 開始或結束時檔案會變，下一次 tick 就重讀，不必等滿 [`REFRESH_EVERY`]。
     fn tick(&mut self, cx: &mut Context<Self>) {
         if self.busy(cx) || self.last_refresh.elapsed() >= REFRESH_EVERY {
@@ -336,7 +339,7 @@ impl Overview {
             // 交給 OpsState::start 回報找不到資料目錄
             None => vec![],
         };
-        let res = self.ops.update(cx, |ops, cx| ops.start(job.clone(), kind, &cli, cx));
+        let res = self.ops.update(cx, |ops, cx| ops.start(job.clone(), kind, &cli, true, cx));
         match res {
             Ok(()) => self.refresh(cx),
             Err(e) => self.set_notice(format!("{job}：{}未啟動：{e}", kind.label()), cx),
@@ -506,7 +509,8 @@ impl Overview {
             })
     }
 
-    /// 「立即備份」；備份執行中時改為進度按鈕，點下去進任務頁並選取該任務。
+    /// 「立即備份」（排程等待中時改為 `排程等待中`）；備份執行中時改為進度按鈕，
+    /// 點下去進任務頁並選取該任務。
     fn backup_button(&self, ix: usize, row: &JobRow, cx: &mut Context<Self>) -> AnyElement {
         let name = row.name.clone();
         let gui = self.ops.read(cx).running(&name).filter(|r| r.kind == OpKind::Backup);
@@ -514,7 +518,7 @@ impl Overview {
         if gui.is_none() && cli.is_none() {
             return Button::new(("backup", ix))
                 .small()
-                .label("立即備份")
+                .label(scheduler::run_now_label(cx, &name, TaskKind::Backup, "立即備份"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.start_op(name.clone(), OpKind::Backup, cx)
                 }))
@@ -530,12 +534,8 @@ impl Overview {
     }
 
     fn summary(&self, cx: &App) -> Div {
-        let bad = self.rows.iter().filter(|r| r.abnormal()).count();
-        let (color, text) = if bad == 0 {
-            (cx.theme().success, "✔ 所有 job 運作正常".to_string())
-        } else {
-            (cx.theme().danger, format!("✘ {bad} 個 job 異常（共 {} 個）", self.rows.len()))
-        };
+        let (ok, text) = summary_text(scheduler::health(cx), &self.rows);
+        let color = if ok { cx.theme().success } else { cx.theme().danger };
         div()
             .m_3()
             .px_3()
@@ -707,7 +707,7 @@ mod tests {
         assert_eq!(running_count(&rows, |_| None), 2);
     }
 
-    /// 失敗代表排程（CLI）的任務開始或結束時，閒置中的總覽要等滿 30 秒才更新。
+    /// 失敗代表 CLI 的任務開始或結束時，閒置中的總覽要等滿 30 秒才更新。
     #[::core::prelude::v1::test]
     fn fingerprint_changes_on_task_start_and_finish() {
         let dir = tempfile::tempdir().unwrap();
