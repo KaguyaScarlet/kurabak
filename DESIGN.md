@@ -38,9 +38,9 @@
 | 2 | repo 拓樸 | **每個 job 一個獨立 repository** | init 參數（chunk／pack／compression）只能在 init 時決定且全 repo 共用；不同性質的資料需要不同調校。跨碟去重收益接近零 |
 | 3 | job 粒度 | 一組來源路徑，可以是整顆碟，也可以是單一資料夾 | |
 | 4 | 設定來源 | **rustic 自己的 profile 就是設定**，直接編輯；rustic 不管的排程時間與 init 參數放 `helper.toml` | 每個值只存在一處，而且那一處就是 rustic 讀的檔案。見 §6 |
-| 5 | 命名 | 一個 job 名稱推導 profile 名、label、job 目錄與排程工作名 | 見 §5 |
+| 5 | 命名 | 一個 job 名稱推導 profile 名、label 與 job 目錄 | 見 §5 |
 | 6 | 排除清單 | 共用清單庫 `<root>\excludes\`，profile 以 `iglob-files` 直接引用多份 | 系統層級的排除規則沒理由存在三份；rustic 本來就接受多份清單，不必合併 |
-| 7 | 交付形式 | **Rust 單一執行檔 CLI** | serde 的 `deny_unknown_fields` 驗證 `helper.toml`，且能直接重用 rustic 自己的設定型別在測試裡驗證模板（§3.6）。不支援 VSS 之後，Windows 平台工作只剩工作排程一項 |
+| 7 | 交付形式 | **Rust 單一執行檔 CLI** | serde 的 `deny_unknown_fields` 驗證 `helper.toml`，且能直接重用 rustic 自己的設定型別在測試裡驗證模板（§3.6）。不支援 VSS 之後，CLI 沒有 Windows 專屬的平台工作；排程改由 GUI 常駐執行（決策 15、18） |
 | 8 | `helper.toml` 格式 | **TOML** | 與 rustic profile 同格式，少一套語法要記；`deny_unknown_fields` 讓打錯 key 直接報錯而非靜默忽略；可寫註解 |
 | 9 | 模板 | **帶註解的 rustic profile 原文，`new` 只做佔位符代換** | profile 的註解（「為什麼是這個參數」）是這個工具一半的價值，而使用者之後直接編輯的就是那份檔案。模板在測試裡用 `RusticConfig` 反序列化驗證，見 §14 |
 | 10 | rustic 呼叫方式 | **呼叫 `rustic.exe` 子行程**，不直接用 `rustic_core` | 保留 `rustic -P d-drive snapshots` 這條手動逃生口；`rustic_core` 的 API 自述 early stage 會變。見 §17 |
@@ -48,11 +48,11 @@
 | 12 | 設定檔落地 | **各留原生位置 + 絕對路徑**，零副本 | 見 §4 |
 | 13 | 後端抽象 | 每種後端一份模板 | Drive 專屬的 `RCLONE_DRIVE_*` 換後端就無意義甚至有害 |
 | 14 | init 參數 | 由模板給預設，寫在 `helper.toml` 的 `[init]`，init 前可改 | 見 §7 |
-| 15 | 併發控制 | **不上鎖**，改為 wizard 自動錯開排程時間 | 見 §12 |
+| 15 | 併發控制 | **CLI 不上鎖**，改為 wizard 自動錯開排程時間；同一 job 的備份與維護由 GUI 排程器互斥 | 見 §12 |
 | 16 | 手改的保護 | **`doctor` 與執行前檢查**，抓 rustic 不會報錯的手改錯誤 | 見 §9 |
 | 17 | perfolder 模式 | **刪除** | 不在使用場景；`layout` 這個維度會乘進 wizard、模板與測試 |
-| 18 | 排程執行身分 | **登入使用者，不用 SYSTEM** | 不用 VSS 就不需要管理員權限。見 §3.7 的待查證項 |
-| 19 | 工具安裝方式 | **單一 exe，放哪都可以**；`schedule` 註冊的是執行當下那個 exe 的路徑 | 見 §10 |
+| 18 | 排程方式與執行身分 | **GUI 常駐工作列、自帶排程器，以登入使用者身分執行，不用 SYSTEM、不用 Windows 工作排程器**；只在登入且程式開著時備份，錯過的排程不補跑 | 不用 VSS 就不需要管理員權限；使用者只需要登入時備份，不需要服務。取代原先的工作排程器方案（logon type 的取捨見 §3.7）。設計見 `docs/superpowers/specs/2026-11-10-gui-resident-scheduler-design.md` |
+| 19 | 工具安裝方式 | **單一 exe，放哪都可以**；登入時啟動的登錄值在 GUI 每次啟動時改寫為目前 exe 的路徑 | 見 §10 |
 | 20 | 工作根目錄 `<root>` | **`%LOCALAPPDATA%\rustic-helper\data\`** | 使用者設定檔目錄預設只有本人讀得到，密碼檔不必另鎖 ACL；不用 Roaming 是因為 `cache\` 可達數 GB。見 §4、§10 |
 
 ---
@@ -83,7 +83,7 @@
 
 rclone 的環境變數通則（`--config` → `RCLONE_CONFIG`）成立，且是**取代**預設搜尋而非追加。rustic 的 `[global.env]` 走 `std::env::set_var()` 設進自己的行程環境，而 `rclone serve restic` 子行程沒有 `env_clear()`，完整繼承。
 
-排程改以登入使用者身分執行後（決策 18），`%APPDATA%` 本來就解析得到 rclone.conf，這一招不再是必要手段。rclone 模板仍然寫入絕對路徑，理由有二：profile 自我描述，換使用者或改以其他身分執行時不會靜默失敗；`doctor` 可以直接驗證這個路徑存在。
+備份改以登入使用者身分執行後（決策 18），`%APPDATA%` 本來就解析得到 rclone.conf，這一招不再是必要手段。rclone 模板仍然寫入絕對路徑，理由有二：profile 自我描述，換使用者或改以其他身分執行時不會靜默失敗；`doctor` 可以直接驗證這個路徑存在。
 
 （rustic 會用 `.env()` 顯式注入隨機的 `RCLONE_USER` / `RCLONE_PASS`，這兩個會蓋掉 `[global.env]` 的同名設定。我們不使用它們。）
 
@@ -116,9 +116,11 @@ crates.io 上的 `rustic-rs` 有 lib target，`rustic_rs::config::RusticConfig` 
 
 caveat：`rustic-rs` 是 abscissa 應用程式的 lib target，不是設計給外部使用的公開 API，跨版本可能無預警改動。因此它只放 `[dev-dependencies]`，見 §14。
 
-### 3.7 尚待查證（實作排程功能前必須先確認）
+### 3.7 工作排程器的 logon type（歷史紀錄，已不適用）
 
-工作排程以登入使用者身分執行時，logon type 的三個選項各有代價：
+排程原本打算註冊成 Windows 工作排程，當時評估過 logon type 的三個選項。後來改為 GUI 常駐排程（決策 18，
+設計見 `docs/superpowers/specs/2026-11-10-gui-resident-scheduler-design.md`），這一節的待查證項隨之取消，
+`schedule`、`unschedule` 與 `src/schedule.rs` 已移除。下表留作取捨紀錄：
 
 | logon type | 免密碼 | 使用者未登入時會跑 | 備註 |
 |---|---|---|---|
@@ -126,7 +128,7 @@ caveat：`rustic-rs` 是 abscissa 應用程式的 lib target，不是設計給�
 | `TASK_LOGON_S4U` | 是 | 是 | 需要「以批次工作登入」權限；**無法用使用者憑證存取網路資源** |
 | `TASK_LOGON_PASSWORD` | 否 | 是 | 要把密碼存進排程，明確不採用 |
 
-S4U 那條限制對本案**可能**無妨 —— rclone 走的是 rclone.conf 裡的 OAuth token，不是使用者的網路憑證。但這一點未經實測。實作時先用 S4U 建一個 job 跑完整一輪 backup 確認，不成立就退回 `INTERACTIVE_TOKEN` 並在 `new` 的 wizard 裡說明「只在登入時備份」。
+GUI 常駐排程的效果等同 `INTERACTIVE_TOKEN`：使用者未登入時不備份，這是使用者的決定（只需要在有登入時備份）。
 
 ---
 
@@ -192,7 +194,6 @@ job 名稱 `d-drive`（即 job 目錄名）推導出：
 | 快照 `label` 與 `[forget].filter-labels` | `d-drive` | 否，`doctor` 檢查，`maintain` 不符就拒絕執行 |
 | repo 路徑尾段 | `rustic/d-drive` | 是，wizard 問的預設值；之後直接改 profile |
 | job 目錄 | `<root>\jobs\d-drive\` | 否 |
-| 排程工作名 | `rustic-d-drive-backup` / `rustic-d-drive-maintain` | 否 |
 
 label 寫在使用者手改的 profile 裡，所以「不可改」只能靠檢查擋。改錯的後果是 forget 把保留策略套到別人的快照上，或永遠找不到自己的快照。
 
@@ -237,7 +238,7 @@ pack-growfactor = 32
 compression = 1
 ```
 
-排程字串只有四種形式：`daily HH:MM`、`every N days HH:MM`（1–365）、`weekly mon,thu HH:MM`、`monthly D HH:MM`（1–28）。每一種都直接對應工作排程 `CalendarTrigger` 的 `ScheduleByDay`／`ScheduleByWeek`／`ScheduleByMonth`，不需要轉換。每月只到 28 號，因為 29–31 號在小月份會被工作排程跳過。「每 N 天」從執行 `schedule` 的那天起算，重新註冊就會重設起點。
+排程字串只有四種形式：`daily HH:MM`、`every N days HH:MM`（1–365）、`weekly mon,thu HH:MM`、`monthly D HH:MM`（1–28）。由 GUI 的內建排程器解讀（`job::Schedule::next_after`，規則見設計文件 `docs/superpowers/specs/2026-11-10-gui-resident-scheduler-design.md` §3.2）。每月只到 28 號，因為 29–31 號在小月份不存在。「每 N 天」以該 job 最近一次執行的開始時間為基準，沒有紀錄時用程式啟動時間。
 
 `helper.toml` 的 Rust 結構標 `#[serde(deny_unknown_fields, rename_all = "kebab-case")]`：`chunck-size` 打錯一個字母會直接報錯並指出行號，而不是靜默沿用預設值。job 名稱不寫在檔案裡，由目錄名決定，所以不會有「檔案裡的名字和目錄名不一致」這種狀態。
 
@@ -273,14 +274,13 @@ rustic-helper <verb> [--job <name>] [...]
 | `new` | 互動 wizard：選模板 → 問名稱、來源、目的地、備份時間 → 寫出 profile 與 `helper.toml`（不動遠端） |
 | `init` | 建立 repository（chunk／pack／compression 只能在這一步決定，取自 `helper.toml` 的 `[init]`） |
 | `seed` | 首次全量上傳，帶重試迴圈 |
-| `backup` | 增量備份（排程用） |
+| `backup` | 增量備份（手動執行；排程由 GUI 負責） |
 | `maintain` | forget + prune + check |
 | `verify` | 還原演練：還原一小塊並逐檔比對 SHA256 |
-| `schedule` / `unschedule` | 註冊／移除排程 |
 | `list` | 列出所有 job 及其最近狀態 |
 | `doctor` | 檢查所有 job，見 §9 |
 | `export` / `import` | 加密打包／還原備份設定 |
-| `remove` | 移除 job（含 `%APPDATA%` 那份 profile 與排程） |
+| `remove` | 移除 job（含 `%APPDATA%` 那份 profile） |
 
 其餘 rustic 操作（`snapshots`、`ls`、`restore`…）直接用 `rustic -P <job>`，不經本工具轉發。
 
@@ -301,28 +301,24 @@ profile 是使用者直接編輯的檔案。rustic 自己會擋掉打錯的欄�
 | 來源路徑存在 | rustic 只記 warning，快照照樣建立但少了整顆碟 | `doctor`；`backup`、`seed` 不符就拒絕執行 |
 | rustic 接受這份 profile | 啟動失敗（`deny_unknown_fields`） | `doctor` 跑 `rustic -P <profile> show-config` |
 
-另外 `doctor` 也檢查密碼檔、`RCLONE_CONFIG` 指向的檔案、rclone remote 與排程。
+另外 `doctor` 也檢查密碼檔、`RCLONE_CONFIG` 指向的檔案與 rclone remote。
 
 ---
 
 ## 10. 安全模型
 
-不支援 VSS 之後，排程不需要管理員權限（決策 11、18），**舊設計的整套 SYSTEM／ACL 模型隨之消失**：
+不支援 VSS 之後，備份不需要管理員權限（決策 11、18），**舊設計的整套 SYSTEM／ACL 模型隨之消失**：
 
-- 排程以登入使用者身分執行，因此「能修改工具就等於取得 SYSTEM」這條推論不成立，exe 所在目錄不必鎖 ACL
-- `%APPDATA%` 由排程行程自己解析得到，不必複製任何檔案到 systemprofile
-- 不必把密碼存進工作排程（logon type 選擇見 §3.7）
+- 排程由 GUI 以登入使用者身分執行，因此「能修改工具就等於取得 SYSTEM」這條推論不成立，exe 所在目錄不必鎖 ACL
+- `%APPDATA%` 由 GUI 行程自己解析得到，不必複製任何檔案到 systemprofile
+- 登入時啟動寫在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，單一實體與通知也都是一般使用者權限；不必存任何密碼（歷史上的 logon type 取捨見 §3.7）
 - repo 密碼在 `<root>\jobs\<job>\secrets\`。`<root>` 位於使用者設定檔目錄下，繼承 `C:\Users\<user>` 的預設 ACL（本人、SYSTEM、Administrators），其他一般使用者讀不到，工具不另外設定 ACL
 
 **不得把 `<root>` 改到使用者設定檔目錄之外**（例如 `C:\rustic` 或 exe 旁邊）而不補上 ACL：`C:\` 底下新建的目錄預設 Users 群組讀得到，密碼檔會對機器上所有使用者公開。`RUSTIC_HELPER_ROOT` 指到別處時，這件事由使用者自己負責。
 
-排程指令形如：
+備份內部呼叫 `rustic -P C:\Users\<user>\AppData\Roaming\rustic\config\d-drive.toml ...`。代價是綁定到特定使用者的 profile 路徑；換使用者要把 profile 搬到新使用者的 `%APPDATA%\rustic\config\`。
 
-```
-C:\Tools\rustic-helper.exe backup --job d-drive
-```
-
-內部呼叫 `rustic -P C:\Users\<user>\AppData\Roaming\rustic\config\d-drive.toml ...`。代價是綁定到特定使用者的 profile 路徑；換使用者要把 profile 搬到新使用者的 `%APPDATA%\rustic\config\` 並重跑 `schedule`。
+GUI 的登入時啟動登錄值形如 `"C:\Tools\rustic-helper-gui.exe" --background`，每次啟動都改寫為目前 exe 的路徑，所以搬動 exe 後開啟一次即可。設計見 `docs/superpowers/specs/2026-11-10-gui-resident-scheduler-design.md`。
 
 ---
 
@@ -340,7 +336,7 @@ C:\Tools\rustic-helper.exe backup --job d-drive
 
 ## 12. 併發
 
-**不上鎖。**
+**CLI 不上鎖。**同一 job 的備份與維護由 GUI 排程器互斥（排程時間到了但同一 job 有作業在跑時，等它結束後執行，見設計文件 §3.2）；不同 job 之間不互斥。
 
 原先考慮全機一把 mutex，理由是三個 job 同時跑會互搶記憶體、日誌交錯、cache I/O 疊加。但在新佈局下這些理由大多不成立：
 
@@ -382,7 +378,6 @@ src/
   profile.rs          ← 讀取 rustic profile，以及 §9 的檢查
   template.rs         ← 內建模板與佔位符代換
   rustic.rs           ← 呼叫 rustic.exe 的封裝
-  schedule.rs         ← 工作排程
   verbs/              ← 各動詞
 templates/
   <name>/rustic.toml  ← 以 include_str! 編進 exe
@@ -399,7 +394,6 @@ tests/
 | `clap`（derive） | 動詞與參數 |
 | `serde` + `toml` | `helper.toml` 與讀取 rustic profile |
 | `inquire` | wizard |
-| `windows`（feature `Win32_System_TaskScheduler`） | `ITaskService` |
 | `anyhow` | 錯誤 |
 | `rustic-rs`（**dev-dependency**） | 只為 `config::RusticConfig` 型別，用於測試驗證 |
 
@@ -500,7 +494,7 @@ rustic-helper backup --job d-drive
 ### 階段 7 — 拆舊的（不歸點）
 
 ```powershell
-# 先移除舊排程，否則新舊兩組會同時對同一個 repo 跑備份
+# 先移除舊排程，否則舊排程與 GUI 的排程會同時對同一個 repo 跑備份
 powershell -File <舊工作區>\scripts\06-register-task.ps1 -Remove
 
 Remove-Item "$env:APPDATA\rustic\config\gdrive.toml"
@@ -509,11 +503,10 @@ Remove-Item C:\rustic -Recurse
 ```
 
 ```
-rustic-helper schedule --job d-drive
 rustic-helper export   --job d-drive --to <離線位置>
 ```
 
-舊排程名 `rustic-d-backup` 與新的 `rustic-d-drive-backup` 不同名，**不移除舊的就會有兩組排程同時跑**。
+之後開啟 `rustic-helper-gui.exe`，由它依 `helper.toml` 排程。**不移除舊的排程，舊排程與 GUI 就會同時對同一個 repo 備份。**
 
 ---
 
@@ -569,5 +562,5 @@ rustic-helper export   --job d-drive --to <離線位置>
 
 ## 18. 下一步
 
-1. **§3.7 的排程 spike**：以 `--logon s4u` 註冊一個 job 跑完整一輪 backup，確認不需要網路憑證
+1. **GUI 常駐排程在 Windows 上的實機驗收**：工作列、通知、登入時啟動（驗收項目見設計文件與 README「尚未實測的部分」）
 2. D: 種子備份完成後，照 §15 遷移

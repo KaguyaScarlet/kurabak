@@ -4,11 +4,10 @@ Windows 上的 [rustic](https://rustic.cli.rs/) 備份工作管理工具。rusti
 
 - 建立 job 的互動 wizard，附帶調校過的模板（Google Drive、本機磁碟、其他 rclone remote）
 - 首次全量上傳的重試迴圈（撞到 Drive 750 GB/日配額會自動等到隔天再繼續）
-- 註冊 Windows 工作排程（增量備份 + 定期維護）
 - 還原演練：取回幾個檔案逐檔比對 SHA256
 - 把 repo 密碼與設定加密匯出，離線保存
 - `doctor`：抓出「rustic 不會報錯、但備份悄悄失效」的設定錯誤
-- 圖形介面（`rustic-helper-gui.exe`）：看備份狀態、不用打指令就能還原檔案
+- 圖形介面（`rustic-helper-gui.exe`）：常駐工作列並依各 job 的排程自動執行增量備份與定期維護，也能看備份狀態、不用打指令就能還原檔案
 
 設計決策與理由記在 [DESIGN.md](DESIGN.md)。
 
@@ -30,8 +29,6 @@ Windows 上的 [rustic](https://rustic.cli.rs/) 備份工作管理工具。rusti
 rclone config          # 建立 remote，例如取名 gdrive
 rclone lsd gdrive:     # 列得出目錄就代表授權成功
 ```
-
-> 排程註冊的是**執行 `schedule` 當下**那個 exe 的路徑，之後搬動 exe 要重跑 `schedule`。
 
 ### 2. 建立 job
 
@@ -87,15 +84,7 @@ rustic-helper seed --job d-drive
 
 資料量大時會跑很久（Google Drive 每天約 750 GB 上傳上限）。遇到暫時性錯誤會自動重試；撞到每日配額時會等 6 小時再試。中斷後重跑，已上傳的資料不會重傳。
 
-### 6. 註冊排程
-
-```
-rustic-helper schedule --job d-drive
-```
-
-註冊兩個 Windows 工作排程：增量備份（`backup`）與維護（`maintain`：forget + prune + check）。預設以登入使用者身分執行，**使用者未登入時不會備份**（見[尚未實測的部分](#尚未實測的部分)）。
-
-### 7. 離線保存密碼
+### 6. 離線保存密碼
 
 ```
 rustic-helper export --job d-drive --to <離線位置，例如 USB 隨身碟>
@@ -103,13 +92,18 @@ rustic-helper export --job d-drive --to <離線位置，例如 USB 隨身碟>
 
 **這一步不能省。** repo 密碼遺失，資料就永遠無法還原。`export` 會把密碼、profile、`helper.toml`、排除清單與 rclone.conf 打包，用你設定的密碼加密成一個 `.tar.age` 檔案。換機器時用 `rustic-helper import --from <檔案>` 還原。
 
-### 8. 確認還原得回來
+### 7. 確認還原得回來
 
 ```
 rustic-helper verify --job d-drive
 ```
 
 從來源路徑挑幾個 8 MB 以下的檔案，從最新快照取回，與磁碟上的原檔逐一比對 SHA256。備份後才改過的檔案會比對不符，屬正常現象。
+
+### 8. 啟動排程
+
+排程由 GUI 執行：開啟 `rustic-helper-gui.exe`，程式會依各 job 的 `helper.toml` 在排程時間自動備份與維護（見 [GUI](#gui)）。
+CLI 不負責排程；`backup`、`maintain` 仍可手動執行，常駐的 GUI 會等它們結束後再執行同一 job 的排程作業。
 
 ---
 
@@ -118,12 +112,11 @@ rustic-helper verify --job d-drive
 | 指令 | 用途 |
 |---|---|
 | `list` | 列出所有 job、最近一次執行狀態，以及兩個設定檔的路徑 |
-| `backup --job X [--dry-run]` | 增量備份（排程呼叫的就是這個） |
+| `backup --job X [--dry-run]` | 增量備份 |
 | `maintain --job X` | forget + prune + check |
 | `verify --job X [--files 5]` | 還原演練 |
 | `doctor [--job X]` | 檢查設定，省略 `--job` 則檢查全部 |
-| `unschedule --job X` | 移除排程 |
-| `remove --job X` | 移除 job 的設定檔與排程，不動遠端資料 |
+| `remove --job X` | 移除 job 的設定檔，不動遠端資料 |
 | `rustic -P X ...` | 其餘操作（`snapshots`、`restore`、`ls`…）直接用 rustic |
 
 只有一個 job 時可以省略 `--job`。`rustic-helper --help` 有完整的指令說明。
@@ -195,9 +188,32 @@ rclone 的輸出會轉發到 rustic 的 log 裡，所以 rustic 的等級要是 
 
 ## GUI
 
-不想打指令的時候，可以用圖形介面看狀態與還原檔案。到 GitHub Releases 下載 `rustic-helper-gui.exe`
-（與 `rustic-helper.exe` 並列），放在任意位置雙擊即可。它讀的是 `rustic-helper new` 建立的 job，
-所以要先用命令列建好 job，GUI 本身不建立 job。
+GUI 是常駐工作列的程式：負責依排程自動備份與維護，也可以看狀態與還原檔案。到 GitHub Releases 下載
+`rustic-helper-gui.exe`（與 `rustic-helper.exe` 並列），放在任意位置雙擊即可。它讀的是 `rustic-helper new`
+建立的 job，所以要先用命令列建好 job 並 `init`，GUI 本身不建立 job。
+
+### 常駐與排程
+
+- **登入時啟動**：預設開啟，可在總覽上方的「設定」畫面關閉。開啟時會在登錄 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
+  寫入 `rustic-helper` 一值，指向目前這個 exe 並帶 `--background`；自動啟動只放工作列圖示、不顯示視窗。
+  不需要管理員權限。每次啟動都會重寫這個值，所以搬動 exe 之後開啟一次即可更新路徑。
+  使用者設定存放於 `<root>\settings.toml`。
+- **按 X 只是收到工作列**：視窗關閉後程式與排程繼續執行；第一次關閉時會跳出一次「仍在背景執行」的通知。
+  工作列圖示左鍵或選單的「開啟」叫回視窗；要結束程式，從選單選「結束」。結束時若有作業正在執行，會先詢問，確認後中止。
+- **只開一個**：再開第二次 exe 不會有第二個圖示，只會叫出原本的視窗。這避免兩個排程器同時對同一個 job 備份。
+  單一實體以 `<root>\gui.lock` 與 `<root>\gui.port` 判斷；檢查失敗時程式照常啟動但不排程，並在總覽摘要顯示排程器異常。
+- **排程**：沿用各 job 的 `helper.toml` 的 `backup`、`maintain`。程式約每 30 秒檢查一次，時間到就啟動作業，
+  與按「立即備份」「立即維護」走同一條路，因此有進度、也寫進任務頁。
+  - **只在登入且程式開著時執行**。關機、睡眠或程式沒開而錯過的排程**不補跑**：醒來或開啟時，超過排程時間 2 小時就略過，
+    2 小時內仍會執行。
+  - 「每 N 天」以該 job 最近一次執行的開始時間（手動或排程皆算）為基準，不會因為每天重開機而一直往後推。
+  - **還沒 `init` 的 job 不排程**（沒有 repo 密碼檔），job 頁寫「尚未 init，不排程」，總覽不算它異常。
+  - 同一個 job 同時只有一個作業。排程時間到了但被擋下（同一 job 在備份、維護、verify，或 CLI 正在跑它的任務）時會等待並顯示
+    `排程等待中`，擋住它的作業結束後立刻執行一次；等待中若手動按了「立即備份」，那次手動執行取代等待中的排程。
+  - verify 不排程。
+  - 修改 `helper.toml` 的排程、新增或刪除 job，下一次檢查就會依新設定重算。
+- **失敗通知**：GUI 執行的備份或維護失敗時（排程或手動皆然）跳出 Windows 通知，標題 `<job> 備份失敗`／`<job> 維護失敗`，內文為原因。
+  程式執行中點通知會打開任務頁並選取該次任務；成功不通知。CLI 手動執行的任務不通知。
 
 ### 總覽
 
@@ -218,21 +234,25 @@ rclone 的輸出會轉發到 rustic 的 log 裡，所以 rustic 的等級要是 
 
 - 最近一次備份失敗；
 - 上次成功備份之後出現失敗，或有「未執行」的格子；
-- 備份排程或維護排程未註冊，或已註冊但 helper.toml 讀不到而無法判定（非 Windows 不支援排程，不算異常）；
 - 最近一次維護失敗，或維護逾期；
 - 設定檔、歷程等資料讀取失敗。
 
+排程器本身無法運作時（例如單一實體檢查失敗、排程器沒有回應），摘要改顯示 `✘ 排程器異常：<原因>`。
+還沒 `init` 的 job 不排程，也不算異常。
+
 操作進行中（備份、維護、verify、還原）時，同一個 job 不能同時再執行另一項作業。
-關閉視窗時若有作業正在執行會先詢問，確認後中止正在執行的 rustic，該任務記為「已中止」。
+關閉視窗不會中止作業，作業在背景照常執行（還原進行中則會擋下關閉）。從工作列「結束」時若有作業正在執行會先詢問，
+確認後中止正在執行的 rustic，該任務記為「已中止」。
 
 ### job 頁
 
 總覽點 job 名稱進入。內容：
 
-- **概況**：上次成功備份、維護狀態、備份與維護排程及註冊狀態、備份來源、保留策略、頻寬上限、空間用量。
+- **概況**：上次成功備份、維護狀態、備份與維護的排程與下次執行時間（`下次備份`、`下次維護`；等待中時寫 `排程等待中`，
+  `helper.toml` 讀不到時寫出原因）、備份來源、保留策略、頻寬上限、空間用量。
   設定在此頁只能檢視，修改功能留待後續版本。
 - **操作**：立即備份、立即維護、verify（還原演練，取回 5 個檔案比對）、查詢空間用量，以及還原（進入還原畫面）。
-  執行中的作業會顯示進度，並停用與其互斥的按鈕。
+  執行中的作業會顯示進度，並停用與其互斥的按鈕；排程等待中時，對應按鈕寫 `排程等待中`。
 - **備份紀錄（近 30 天）**：同總覽的格子。
 - **最近任務**：該 job 最近的任務，「檢視全部」進入任務頁。
 
@@ -309,7 +329,7 @@ cargo test
 
 ## 在非 Windows 平台開發
 
-工具的目標平台是 Windows，但核心邏輯（profile 檢查、模板、排程 XML）
+工具的目標平台是 Windows，但核心邏輯（profile 檢查、模板、排程時間計算）
 不依賴平台，在 macOS 與 Linux 上都測得了。下面三個環境變數讓測試不必寫進
 真正的使用者目錄：
 
@@ -319,7 +339,7 @@ cargo test
 | `RUSTIC_HELPER_RUSTIC_CONFIG_DIR` | rustic 設定檔目錄（預設與 rustic 自己的第一順位搜尋目錄相同） |
 | `RUSTIC_HELPER_RUSTIC_EXE` | rustic 執行檔位置（預設走 PATH） |
 
-Windows 專屬的部分（工作排程的 COM 呼叫）要靠交叉編譯檢查：
+Windows 專屬的部分（GUI 的登入時啟動寫登錄、Windows 通知）要靠交叉編譯檢查：
 
 ```
 rustup target add x86_64-pc-windows-msvc
@@ -329,10 +349,15 @@ cargo check --target x86_64-pc-windows-msvc --lib --bins
 `--all-targets` 在非 Windows 主機上會失敗，因為 dev-dependency 傳遞依賴的 `ring`
 需要 C 工具鏈才能為 Windows 目標建置。出貨的 exe 不含它，`--lib --bins` 通過就夠。
 
-GUI 在 macOS 上開發時用 `cargo run -p rustic-helper-gui`（沒有 Windows 工作排程，job 頁的排程狀態會顯示「此平台不支援排程」）。
+GUI crate（`rustic-helper-gui`）的建置腳本會編譯 GPUI，在 macOS 上無法交叉編譯到 Windows，只有 CI 會建置 Windows 版。
+GUI 在 macOS 上開發時用 `cargo run -p rustic-helper-gui`：工作列圖示（選單列）與內建排程照常運作；
+「登入時啟動」顯示「此平台不支援」並停用，失敗通知只寫進 `gui.log`。
 
 ## 尚未實測的部分
 
-DESIGN.md §3.7 列出的排程 logon type 需要在 Windows 上實測。`schedule` 預設用
-`InteractiveToken`（不用存密碼，但使用者未登入時不會備份）；要試 S4U 就加 `--logon s4u`，
-註冊後跑一輪完整備份，確認 rclone 不需要使用者的網路憑證。
+GUI 的下列部分只在 Windows 上才有作用，尚未在實機驗證：
+
+- 工作列圖示：左鍵與選單「開啟」「結束」，有作業執行時結束會先詢問。
+- 通知：備份或維護失敗的通知與點擊後進入任務頁；第一次關閉視窗的「仍在背景執行」提示。
+- 登入時啟動：登錄 `Run\rustic-helper` 的寫入與刪除、登入後只出現工作列圖示、不開視窗。
+- 隱藏視窗後內建排程仍照常計時，以及睡眠醒來後的行為。
