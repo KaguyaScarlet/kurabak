@@ -19,7 +19,6 @@ use crate::ui::ops::OpKind;
 pub const VERIFY_COUNT: usize = 5;
 
 pub enum OpEvent {
-    Line(String),
     Progress(BackupProgress),
     Usage(RepoUsage),
     /// 最後一個事件；Err 是 anyhow 錯誤的完整內容（`{:#}`）
@@ -28,14 +27,11 @@ pub enum OpEvent {
 
 struct ChannelReporter(Sender<OpEvent>);
 
+/// 只轉送進度。有任務時 lib 把 info 與 rustic 輸出寫進任務 log；沒有任務時操作失敗的原因
+/// 經 `Done` 的錯誤顯示在提示列。
 impl Reporter for ChannelReporter {
-    fn info(&self, text: &str) {
-        for l in text.lines().filter(|l| !l.trim().is_empty()) {
-            let _ = self.0.try_send(OpEvent::Line(l.to_string()));
-        }
-    }
+    fn info(&self, _text: &str) {}
 
-    /// 只轉送進度；其他 rustic 輸出由 lib 收進 log 檔。
     fn rustic_line(&self, _stream: Stream, line: &str) {
         if let Some(p) = parse_progress_line(line) {
             let _ = self.0.try_send(OpEvent::Progress(p));
@@ -78,9 +74,9 @@ pub fn spawn(layout: Layout, job: String, kind: OpKind) -> std::io::Result<Recei
 mod tests {
     use super::*;
 
-    /// 失敗代表進度條收不到 rustic 的 JSON 進度，或 verify 的逐檔結果沒有送到卡片。
+    /// 失敗代表進度條收不到 rustic 的 JSON 進度。
     #[test]
-    fn reporter_forwards_progress_and_info_lines() {
+    fn reporter_forwards_progress_only() {
         let (tx, rx) = unbounded();
         let r = ChannelReporter(tx);
         r.rustic_line(Stream::Stderr, "[INFO] using cache");
@@ -90,20 +86,12 @@ mod tests {
         );
         r.info("比對 5 個檔案：\n  ✔ /a\n");
         let evs: Vec<OpEvent> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert_eq!(evs.len(), 1);
         assert!(matches!(evs[0], OpEvent::Progress(p) if p.percent == 25.0));
-        let lines: Vec<&str> = evs[1..]
-            .iter()
-            .map(|e| match e {
-                OpEvent::Line(l) => l.as_str(),
-                _ => panic!("不是 Line"),
-            })
-            .collect();
-        assert_eq!(lines, ["比對 5 個檔案：", "  ✔ /a"]);
     }
 
     /// 整合測試：只在 `RUSTIC_HELPER_IT=1` 時執行，需要計畫「手動驗證環境」建好的測試 repo。
-    /// 失敗代表在真實 repo 上空間用量讀不到、備份沒有送出任何 JSON 進度，
-    /// 或 verify 沒有送出逐檔結果。
+    /// 失敗代表在真實 repo 上空間用量讀不到、備份沒有送出任何 JSON 進度，或 verify 失敗。
     #[test]
     fn it_usage_backup_verify() {
         if std::env::var("RUSTIC_HELPER_IT").as_deref() != Ok("1") {
@@ -134,6 +122,5 @@ mod tests {
 
         let evs = collect(OpKind::Verify);
         done_ok(&evs).unwrap();
-        assert!(evs.iter().any(|e| matches!(e, OpEvent::Line(l) if l.contains("✔"))));
     }
 }

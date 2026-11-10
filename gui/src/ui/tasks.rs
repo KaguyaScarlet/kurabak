@@ -214,8 +214,11 @@ impl TasksView {
                 }
             }),
             cx.observe(&ops, |_, _, cx| cx.notify()),
-            cx.subscribe(&ops, |this, _, ev: &OpsEvent, cx| match ev {
-                OpsEvent::Finished { .. } => this.refresh(cx),
+            cx.subscribe(&ops, |this, _, ev: &OpsEvent, cx| {
+                if let Some(msg) = ev.failure_notice() {
+                    this.set_notice(msg, cx);
+                }
+                this.refresh(cx);
             }),
         ];
         let mut this = Self {

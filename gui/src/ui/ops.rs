@@ -13,9 +13,6 @@ use crate::model::progress::BackupProgress;
 use crate::model::query::RepoUsage;
 use crate::ui::actions::{self, OpEvent};
 
-/// 保留的 verify 逐檔結果行數上限
-const KEEP_LINES: usize = 50;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpKind {
     Usage,
@@ -60,7 +57,6 @@ pub fn can_start(
 pub struct Running {
     pub kind: OpKind,
     pub progress: Option<BackupProgress>,
-    pub lines: Vec<String>,
 }
 
 /// 空間用量的結果與取得時間；失敗時是錯誤全文。
@@ -89,32 +85,30 @@ impl Ops {
             Running {
                 kind,
                 progress: None,
-                lines: vec![],
             },
         );
         Ok(())
     }
 
-    /// 操作結束時回傳它的種類。`at` 是空間用量結果的取得時間。
-    fn apply(&mut self, job: &str, ev: OpEvent, at: DateTime) -> Option<OpKind> {
+    /// 操作結束時回傳它的種類與結果。`at` 是空間用量結果的取得時間。
+    fn apply(
+        &mut self,
+        job: &str,
+        ev: OpEvent,
+        at: DateTime,
+    ) -> Option<(OpKind, Result<(), String>)> {
         let run = self.running.get_mut(job)?;
         match ev {
-            OpEvent::Line(l) => {
-                run.lines.push(l);
-                if run.lines.len() > KEEP_LINES {
-                    run.lines.remove(0);
-                }
-            }
             OpEvent::Progress(p) => run.progress = Some(p),
             OpEvent::Usage(u) => {
                 self.usage.insert(job.to_string(), Ok((u, at)));
             }
             OpEvent::Done(res) => {
                 let run = self.running.remove(job).expect("上面剛取到");
-                if let (OpKind::Usage, Err(e)) = (run.kind, res) {
-                    self.usage.insert(job.to_string(), Err(e));
+                if let (OpKind::Usage, Err(e)) = (run.kind, &res) {
+                    self.usage.insert(job.to_string(), Err(e.clone()));
                 }
-                return Some(run.kind);
+                return Some((run.kind, res));
             }
         }
         None
@@ -123,10 +117,28 @@ impl Ops {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum OpsEvent {
-    Finished { job: String, kind: OpKind },
+    Finished {
+        job: String,
+        kind: OpKind,
+        result: Result<(), String>,
+    },
 }
 
-/// 備份、維護、verify 的失敗由 lib 寫進歷程，在任務頁呈現；這裡只保留空間用量的失敗。
+impl OpsEvent {
+    /// 備份、維護、verify 失敗時要顯示在提示列的字句。失敗不一定有歷程可看（任務 log 建立
+    /// 失敗、執行緒異常結束），所以一律顯示。空間用量的失敗由 job 頁的用量欄顯示，不在此列。
+    pub fn failure_notice(&self) -> Option<String> {
+        let OpsEvent::Finished { job, kind, result } = self;
+        let err = result.as_ref().err()?;
+        if *kind == OpKind::Usage {
+            return None;
+        }
+        let first = err.lines().next().unwrap_or_default();
+        Some(format!("{job}：{}失敗：{first}", kind.label()))
+    }
+}
+
+/// 空間用量的結果留在這裡給 job 頁顯示；其他操作的失敗經 [`OpsEvent::failure_notice`] 顯示。
 pub struct OpsState {
     layout: Option<Layout>,
     ops: Ops,
@@ -182,10 +194,11 @@ impl OpsState {
 
     fn on_event(&mut self, job: &str, ev: OpEvent, cx: &mut Context<Self>) {
         let at = jiff::Zoned::now().datetime();
-        if let Some(kind) = self.ops.apply(job, ev, at) {
+        if let Some((kind, result)) = self.ops.apply(job, ev, at) {
             cx.emit(OpsEvent::Finished {
                 job: job.to_string(),
                 kind,
+                result,
             });
         }
         cx.notify();
@@ -258,13 +271,16 @@ mod tests {
         assert_eq!(ops.start("b", OpKind::Usage, &[]), Ok(()));
         assert!(!ops.running.is_empty());
 
-        assert_eq!(ops.apply("a", OpEvent::Line("x".into()), at), None);
-        assert_eq!(ops.apply("a", OpEvent::Done(Ok(())), at), Some(OpKind::Backup));
+        assert_eq!(ops.apply("a", OpEvent::Usage(RepoUsage { bytes: 1, snapshots: 1 }), at), None);
+        assert_eq!(
+            ops.apply("a", OpEvent::Done(Ok(())), at),
+            Some((OpKind::Backup, Ok(())))
+        );
         assert!(!ops.running.contains_key("a"));
         assert!(!ops.running.is_empty());
         assert_eq!(
             ops.apply("b", OpEvent::Done(Err("boom".into())), at),
-            Some(OpKind::Usage)
+            Some((OpKind::Usage, Err("boom".into())))
         );
         assert!(ops.running.is_empty());
         assert_eq!(ops.start("a", OpKind::Verify, &[]), Ok(()));
@@ -289,5 +305,23 @@ mod tests {
         ops.apply("a", OpEvent::Usage(RepoUsage { bytes: 1, snapshots: 2 }), at);
         ops.apply("a", OpEvent::Done(Ok(())), at);
         assert!(matches!(ops.usage.get("a"), Some(Ok((u, t))) if u.snapshots == 2 && *t == at));
+    }
+
+    /// 失敗代表沒有任務紀錄的備份、維護、verify 失敗（任務 log 建立失敗、執行緒異常結束）
+    /// 在畫面上不顯示，或提示列塞進整段錯誤而非第一行。
+    #[::core::prelude::v1::test]
+    fn failure_notice_shows_first_line_of_error() {
+        let ev = |kind, result| OpsEvent::Finished { job: "a".into(), kind, result };
+        assert_eq!(
+            ev(OpKind::Backup, Err("無法建立任務 log：權限不足\n詳細".into())).failure_notice(),
+            Some("a：備份失敗：無法建立任務 log：權限不足".into())
+        );
+        assert_eq!(
+            ev(OpKind::Maintain, Err("執行緒異常結束，未回報結果（詳見 gui.log）".into()))
+                .failure_notice(),
+            Some("a：維護失敗：執行緒異常結束，未回報結果（詳見 gui.log）".into())
+        );
+        assert_eq!(ev(OpKind::Verify, Ok(())).failure_notice(), None);
+        assert_eq!(ev(OpKind::Usage, Err("無法連線".into())).failure_notice(), None);
     }
 }

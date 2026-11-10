@@ -73,11 +73,10 @@ impl TaskRun {
         let base = format!("{}-{}", kind.as_str(), now.strftime(ID_TIME_FORMAT));
         // id 不得重複：log 被清理後檔名會空出來，但歷程裡還有同 id 的紀錄，
         // 且 running() 若剛好鎖到舊任務已被刪除的鎖檔，會把同 id 的新任務標記當殘留，記一筆異常中斷。
-        let used: std::collections::HashSet<String> = history::load(paths)?
-            .records
-            .into_iter()
-            .map(|r| r.id)
-            .collect();
+        // 歷程讀不到時不擋下任務：下面的 create_new 仍保證不與現存的 log 同名。
+        let used: std::collections::HashSet<String> = history::load(paths)
+            .map(|h| h.records.into_iter().map(|r| r.id).collect())
+            .unwrap_or_default();
         let mut n = 1;
         let (id, log_file) = loop {
             let id = if n == 1 { base.clone() } else { format!("{base}-{n}") };
@@ -609,6 +608,18 @@ mod tests {
 
         assert!(running(&p).unwrap().is_empty());
         assert_eq!(history::load(&p).unwrap().records.len(), 1);
+    }
+
+    /// 失敗代表歷程檔讀不到時（權限、損毀）連任務都建不起來，GUI 操作失敗也沒有 log 可看。
+    #[test]
+    fn start_survives_unreadable_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = job(&dir);
+        // 以目錄佔住歷程檔路徑，讀取必定失敗
+        std::fs::create_dir_all(p.history_file()).unwrap();
+        assert!(history::load(&p).is_err());
+        let t = TaskRun::start(&p, TaskKind::Verify, false).unwrap();
+        assert!(t.log_path().exists());
     }
 
     /// 失敗代表任務結束的瞬間被 running() 輪詢到時，正常結束的任務多出一筆「異常中斷」。

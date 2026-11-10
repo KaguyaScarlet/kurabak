@@ -106,8 +106,11 @@ impl JobView {
             }
         });
         let ops_changed = cx.observe(&ops, |_, _, cx| cx.notify());
-        let ops_finished = cx.subscribe(&ops, |this, _, ev: &OpsEvent, cx| match ev {
-            OpsEvent::Finished { .. } => this.refresh(cx),
+        let ops_finished = cx.subscribe(&ops, |this, _, ev: &OpsEvent, cx| {
+            if let Some(msg) = ev.failure_notice() {
+                this.set_notice(msg, cx);
+            }
+            this.refresh(cx);
         });
         let mut this = Self {
             layout,
