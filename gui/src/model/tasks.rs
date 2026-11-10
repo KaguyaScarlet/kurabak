@@ -149,7 +149,8 @@ fn sort_items(items: &mut [TaskItem]) {
     });
 }
 
-/// 所有 job 的任務。第二個值是讀取錯誤，一個 job 一筆，該 job 的任務略過。
+/// 所有 job 的任務。第二個值是讀取錯誤，每項一句：時間無法解析的紀錄只略過該筆；
+/// 執行中標記或歷程讀不到時，略過的是該 job 的那一部分。
 pub fn load_items(layout: &Layout) -> (Vec<TaskItem>, Vec<String>) {
     let mut items = Vec::new();
     let mut errors = Vec::new();
@@ -158,32 +159,45 @@ pub fn load_items(layout: &Layout) -> (Vec<TaskItem>, Vec<String>) {
         Err(e) => return (items, vec![format!("無法列出 job：{e:#}")]),
     };
     for name in names {
-        let paths = layout.job(&name);
-        match task::running(&paths) {
-            Ok(list) => {
-                for r in list {
-                    match running_item(layout, &name, r) {
-                        Ok(i) => items.push(i),
-                        Err(e) => errors.push(format!("{name}：{e}")),
-                    }
-                }
-            }
-            Err(e) => errors.push(format!("{name}：{e:#}")),
-        }
-        match history::load(&paths) {
-            Ok(h) => {
-                for r in h.records {
-                    match finished_item(layout, &name, r) {
-                        Ok(i) => items.push(i),
-                        Err(e) => errors.push(format!("{name}：{e}")),
-                    }
-                }
-            }
-            Err(e) => errors.push(format!("{name}：{e:#}")),
-        }
+        push_job_items(layout, &name, &mut items, &mut errors);
     }
     sort_items(&mut items);
     (items, errors)
+}
+
+/// 同 [`load_items`]，只讀 `name` 這個 job。
+pub fn load_job_items(layout: &Layout, name: &str) -> (Vec<TaskItem>, Vec<String>) {
+    let mut items = Vec::new();
+    let mut errors = Vec::new();
+    push_job_items(layout, name, &mut items, &mut errors);
+    sort_items(&mut items);
+    (items, errors)
+}
+
+fn push_job_items(layout: &Layout, name: &str, items: &mut Vec<TaskItem>, errors: &mut Vec<String>) {
+    let paths = layout.job(name);
+    match task::running(&paths) {
+        Ok(list) => {
+            for r in list {
+                match running_item(layout, name, r) {
+                    Ok(i) => items.push(i),
+                    Err(e) => errors.push(format!("{name}：{e}")),
+                }
+            }
+        }
+        Err(e) => errors.push(format!("{name}：{e:#}")),
+    }
+    match history::load(&paths) {
+        Ok(h) => {
+            for r in h.records {
+                match finished_item(layout, name, r) {
+                    Ok(i) => items.push(i),
+                    Err(e) => errors.push(format!("{name}：{e}")),
+                }
+            }
+        }
+        Err(e) => errors.push(format!("{name}：{e:#}")),
+    }
 }
 
 /// 今天 → `今天`；昨天 → `昨天 11/8`；其他 → `11/7`。

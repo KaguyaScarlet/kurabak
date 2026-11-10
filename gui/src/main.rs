@@ -8,12 +8,11 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::component::button::*;
-use gpui_kit::component::*;
 use gpui_kit::*;
 use rustic_helper::paths::Layout;
-use ui::overview::Overview;
+use ui::job::JobView;
 use ui::ops::OpsState;
+use ui::overview::Overview;
 use ui::restore::{RestoreEvent, RestoreView};
 use ui::tasks::TasksView;
 use ui::{Back, NavEvent, Screen};
@@ -26,6 +25,7 @@ struct Shell {
     /// 還原畫面與它返回鍵回到的畫面
     restore: Option<(Entity<RestoreView>, Back, Subscription)>,
     tasks: Option<(Entity<TasksView>, Subscription)>,
+    job: Option<(Entity<JobView>, Subscription)>,
     _events: Subscription,
 }
 
@@ -55,6 +55,7 @@ impl Shell {
             overview,
             restore: None,
             tasks: None,
+            job: None,
             _events: events,
         }
     }
@@ -70,18 +71,22 @@ impl Shell {
                     return;
                 }
                 self.tasks = None;
+                self.job = None;
             }
             Screen::Overview => {
                 self.restore = None;
                 self.tasks = None;
+                self.job = None;
                 self.overview.update(cx, |o, cx| o.refresh(cx));
             }
-            Screen::Job(_) => {
+            Screen::Job(name) => {
                 self.restore = None;
                 self.tasks = None;
+                self.open_job(name.clone(), window, cx);
             }
             Screen::Tasks { job, select, back } => {
                 self.restore = None;
+                self.job = None;
                 self.open_tasks(job.clone(), select.clone(), back.clone(), window, cx);
             }
         }
@@ -89,7 +94,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// 找不到資料目錄時回傳 false，不切換畫面，原因顯示在總覽的提示列。
+    /// 找不到資料目錄時回傳 false，不切換畫面，原因顯示在目前畫面（總覽或 job 頁）的提示列。
     fn open_restore(
         &mut self,
         job: String,
@@ -100,7 +105,10 @@ impl Shell {
         let Some(layout) = self.layout.clone() else {
             let msg = format!("{job}：找不到資料目錄，無法開啟還原畫面");
             applog::line(&msg);
-            self.overview.update(cx, |o, cx| o.set_notice(msg, cx));
+            match (&back, &self.job) {
+                (Back::Job(_), Some((v, _))) => v.update(cx, |j, cx| j.set_notice(msg, cx)),
+                _ => self.overview.update(cx, |o, cx| o.set_notice(msg, cx)),
+            }
             return false;
         };
         applog::line(&format!("{job}：開啟還原畫面"));
@@ -135,24 +143,14 @@ impl Shell {
         self.tasks = Some((view, sub));
     }
 
-    /// Job 頁還沒有畫面時的替代內容。
-    fn placeholder(&self, text: String, back: Screen, cx: &mut Context<Self>) -> AnyElement {
-        v_flex()
-            .size_full()
-            .gap_2()
-            .p_3()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(
-                Button::new("back")
-                    .small()
-                    .label("← 返回")
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.go(back.clone(), window, cx)
-                    })),
-            )
-            .child(div().child(text))
-            .into_any_element()
+    fn open_job(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let (layout, ops) = (self.layout.clone(), self.ops.clone());
+        let view = cx.new(|cx| JobView::new(layout, name, ops, window, cx));
+        let sub = cx.subscribe_in(&view, window, |this, _, ev: &NavEvent, window, cx| {
+            let NavEvent::Go(screen) = ev;
+            this.go(screen.clone(), window, cx);
+        });
+        self.job = Some((view, sub));
     }
 }
 
@@ -215,13 +213,15 @@ fn close_needs_confirm(ops_running: bool, restoring: bool) -> bool {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let view: AnyElement = match (&self.screen, &self.restore, &self.tasks) {
-            (Screen::Restore(_), Some((v, _, _)), _) => AnyView::from(v.clone()).into_any_element(),
-            (Screen::Tasks { .. }, _, Some((v, _))) => AnyView::from(v.clone()).into_any_element(),
-            (Screen::Job(job), _, _) => {
-                self.placeholder(format!("{job}：job 頁尚未提供"), Screen::Overview, cx)
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let view: AnyElement = match (&self.screen, &self.restore, &self.tasks, &self.job) {
+            (Screen::Restore(_), Some((v, _, _)), _, _) => {
+                AnyView::from(v.clone()).into_any_element()
             }
+            (Screen::Tasks { .. }, _, Some((v, _)), _) => {
+                AnyView::from(v.clone()).into_any_element()
+            }
+            (Screen::Job(_), _, _, Some((v, _))) => AnyView::from(v.clone()).into_any_element(),
             _ => AnyView::from(self.overview.clone()).into_any_element(),
         };
         div().size_full().child(view)

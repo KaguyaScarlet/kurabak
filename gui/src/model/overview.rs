@@ -421,11 +421,16 @@ pub fn load_rows(layout: &Layout, now: DateTime) -> anyhow::Result<Vec<JobRow>> 
     Ok(layout
         .job_names()?
         .iter()
-        .map(|n| load_row(layout, n, now, real_scheduled))
+        .map(|n| build_row(layout, n, now, real_scheduled))
         .collect())
 }
 
-fn load_row(
+/// 同 [`load_rows`]，只讀 `name` 這個 job。
+pub fn load_row(layout: &Layout, name: &str, now: DateTime) -> JobRow {
+    build_row(layout, name, now, real_scheduled)
+}
+
+fn build_row(
     layout: &Layout,
     name: &str,
     now: DateTime,

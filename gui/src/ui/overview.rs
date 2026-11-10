@@ -15,6 +15,7 @@ use rustic_helper::paths::Layout;
 use rustic_helper::task::RunningTask;
 
 use crate::applog;
+use crate::model::progress::BackupProgress;
 use crate::model::overview::{
     JobRow, MaintLink, load_rows, maint_text, schedule_flag, when_text,
 };
@@ -108,7 +109,56 @@ pub(crate) fn fingerprint(layout: &Layout) -> Fingerprint {
         .collect()
 }
 
-fn running_backup(running: &[RunningTask]) -> Option<&RunningTask> {
+/// 備份執行中時按鈕的文字與填滿的百分比。`gui`：GUI 啟動的備份目前的進度；
+/// 備份由 CLI 啟動時為 `None`。
+pub(crate) fn backup_run_label(gui: Option<Option<BackupProgress>>) -> (String, f32) {
+    match gui {
+        Some(Some(p)) => (format!("⟳ 備份中 {:.0}%", p.percent), p.percent as f32),
+        Some(None) => ("⟳ 備份準備中…".to_string(), 0.),
+        None => ("⟳ 備份中".to_string(), 0.),
+    }
+}
+
+/// 執行中的操作按鈕（藍框，底色依 `pct` 填滿），點下去發出 `NavEvent::Go(screen)`。
+pub(crate) fn run_button<V: EventEmitter<NavEvent>>(
+    id: impl Into<ElementId>,
+    label: String,
+    pct: f32,
+    screen: Screen,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    let primary = cx.theme().blue;
+    div()
+        .id(id)
+        .relative()
+        .overflow_hidden()
+        .w(px(RUN_BTN_W))
+        .h(px(24.))
+        .px_2()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .rounded(cx.theme().radius)
+        .border_1()
+        .border_color(primary)
+        .text_color(primary)
+        .text_sm()
+        .cursor_pointer()
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(gpui_kit::relative(pct / 100.))
+                .bg(primary.opacity(0.22)),
+        )
+        .child(div().relative().truncate().child(label))
+        .on_click(cx.listener(move |_, _, _, cx| cx.emit(NavEvent::Go(screen.clone()))))
+        .into_any_element()
+}
+
+pub(crate) fn running_backup(running: &[RunningTask]) -> Option<&RunningTask> {
     running
         .iter()
         .find(|t| matches!(t.kind, TaskKind::Backup | TaskKind::Seed))
@@ -461,44 +511,13 @@ impl Overview {
                 }))
                 .into_any_element();
         }
-        let (label, pct) = match gui.map(|r| r.progress) {
-            Some(Some(p)) => (format!("⟳ 備份中 {:.0}%", p.percent), p.percent as f32),
-            Some(None) => ("⟳ 備份準備中…".to_string(), 0.),
-            None => ("⟳ 備份中".to_string(), 0.),
-        };
+        let (label, pct) = backup_run_label(gui.map(|r| r.progress));
         let screen = Screen::Tasks {
             job: Some(name),
             select: cli.map(|t| t.id.clone()),
             back: Back::Overview,
         };
-        let primary = cx.theme().blue;
-        div()
-            .id(("backup-run", ix))
-            .relative()
-            .overflow_hidden()
-            .w(px(RUN_BTN_W))
-            .h(px(24.))
-            .px_2()
-            .flex()
-            .items_center()
-            .rounded(cx.theme().radius)
-            .border_1()
-            .border_color(primary)
-            .text_color(primary)
-            .text_sm()
-            .cursor_pointer()
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(gpui_kit::relative(pct / 100.))
-                    .bg(primary.opacity(0.22)),
-            )
-            .child(div().relative().truncate().child(label))
-            .on_click(cx.listener(Self::go(screen)))
-            .into_any_element()
+        run_button(("backup-run", ix), label, pct, screen, cx)
     }
 
     fn summary(&self, cx: &App) -> Div {

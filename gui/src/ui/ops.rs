@@ -195,7 +195,6 @@ impl OpsState {
         self.ops.running.get(job)
     }
 
-    #[expect(dead_code, reason = "空間用量在 job 頁；job 頁接上後此屬性會報錯，應一併移除")]
     pub fn usage(&self, job: &str) -> Option<&UsageResult> {
         self.ops.usage.get(job)
     }

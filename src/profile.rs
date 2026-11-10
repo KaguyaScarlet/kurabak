@@ -80,6 +80,24 @@ impl Profile {
             .collect()
     }
 
+    /// `[forget]` 有設定的 `keep-*` 整數值，依 last、hourly、daily、weekly、monthly、yearly 排列。
+    pub fn keep_rules(&self) -> Vec<(String, i64)> {
+        const KEYS: [&str; 6] = [
+            "keep-last",
+            "keep-hourly",
+            "keep-daily",
+            "keep-weekly",
+            "keep-monthly",
+            "keep-yearly",
+        ];
+        let Some(forget) = self.value.get("forget") else {
+            return Vec::new();
+        };
+        KEYS.iter()
+            .filter_map(|k| Some((k.to_string(), forget.get(*k)?.as_integer()?)))
+            .collect()
+    }
+
     /// `[backup]` 與每個 `[[backup.snapshots]]` 引用的排除清單。
     pub fn iglob_files(&self) -> Vec<String> {
         let mut out: Vec<String> =
@@ -305,6 +323,30 @@ keep-last = 3
         assert_eq!(profile(PROFILE).log_file(), None);
         let p = profile("[global]\nlog-file = 'x'\n");
         assert_eq!(p.log_file(), Some("x"));
+    }
+
+    /// 失敗代表 job 頁的保留策略順序與 profile 的書寫順序有關、漏列某個 keep-*，
+    /// 或把沒設定的、非 keep-* 的鍵列出來。
+    #[test]
+    fn keep_rules_in_fixed_order() {
+        let p = profile(
+            "[forget]\nfilter-labels = ['x']\nkeep-yearly = 5\nkeep-monthly = 12\n\
+             keep-daily = 14\nkeep-weekly = 8\nkeep-last = 3\nkeep-hourly = 24\n",
+        );
+        let rules: Vec<(String, i64)> = [
+            ("keep-last", 3),
+            ("keep-hourly", 24),
+            ("keep-daily", 14),
+            ("keep-weekly", 8),
+            ("keep-monthly", 12),
+            ("keep-yearly", 5),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        assert_eq!(p.keep_rules(), rules);
+        assert_eq!(profile(PROFILE).keep_rules(), vec![("keep-last".to_string(), 3)]);
+        assert!(profile("[backup]\nlabel = 'x'\n").keep_rules().is_empty());
     }
 
     /// 手改 profile 時最危險的錯：forget 不再只動自己的快照。
