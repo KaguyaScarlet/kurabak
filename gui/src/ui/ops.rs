@@ -1,4 +1,5 @@
-//! 各畫面共用的操作狀態：Shell 持有一個 [`OpsState`]，交給每個畫面讀取與啟動操作。
+//! 各畫面共用的操作狀態：[`crate::app::AppState`] 持有一個 [`OpsState`]，交給每個畫面讀取與啟動操作。
+//! 它不屬於視窗，關閉主視窗後操作照常執行。
 
 use std::collections::HashMap;
 
@@ -212,7 +213,7 @@ impl OpsState {
         self.ops.usage.get(job)
     }
 
-    /// 為 true 時關閉視窗要先確認（設計 §5.4）。
+    /// 為 true 時結束程式要先確認（設計 §3.1）。
     pub fn any_running(&self) -> bool {
         !self.ops.running.is_empty()
     }
@@ -260,9 +261,9 @@ mod tests {
     }
 
     /// 失敗代表同一個 job 能同時跑兩個操作、不同 job 互相擋住，
-    /// 或有操作在跑時關閉視窗不會要求確認。
+    /// 或有操作在跑時結束程式不會要求確認。
     #[::core::prelude::v1::test]
-    fn one_op_per_job_and_close_needs_confirm() {
+    fn one_op_per_job_and_quit_needs_confirm() {
         let at = datetime(2026, 11, 10, 9, 0, 0, 0);
         let mut ops = Ops::default();
         assert!(ops.running.is_empty());

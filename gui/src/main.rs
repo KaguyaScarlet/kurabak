@@ -1,14 +1,17 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod app;
 mod applog;
+mod instance;
 mod model;
 mod ui;
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
 
+use app::AppState;
 use gpui_kit::*;
+use instance::Instance;
 use rustic_helper::paths::Layout;
 use ui::job::JobView;
 use ui::ops::OpsState;
@@ -17,7 +20,7 @@ use ui::restore::{RestoreEvent, RestoreView};
 use ui::tasks::TasksView;
 use ui::{Back, NavEvent, Screen};
 
-struct Shell {
+pub struct Shell {
     layout: Option<Layout>,
     ops: Entity<OpsState>,
     screen: Screen,
@@ -30,24 +33,26 @@ struct Shell {
 }
 
 impl Shell {
-    /// 有操作執行中，或還原畫面的 dry-run／還原正在進行
-    fn busy(&self, cx: &App) -> bool {
-        let restoring = self
-            .restore
+    /// 還原畫面的 dry-run／還原正在進行
+    pub fn restoring(&self, cx: &App) -> bool {
+        self.restore
             .as_ref()
-            .is_some_and(|(v, _, _)| v.read(cx).is_restoring());
-        close_needs_confirm(self.ops.read(cx).any_running(), restoring)
+            .is_some_and(|(v, _, _)| v.read(cx).is_restoring())
     }
 
-    fn new(layout: anyhow::Result<Layout>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let kept = layout.as_ref().ok().cloned();
-        let ops = cx.new(|_| OpsState::new(kept.clone()));
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let state = cx.global::<AppState>();
+        let (kept, ops) = (state.layout.clone(), state.ops.clone());
+        let layout = match (&kept, &state.layout_error) {
+            (Some(l), _) => Ok(l.clone()),
+            (None, err) => Err(anyhow::anyhow!(err.clone().unwrap_or_default())),
+        };
         let overview = cx.new(|cx| Overview::new(layout, ops.clone(), window, cx));
         let events = cx.subscribe_in(&overview, window, |this, _, ev: &NavEvent, window, cx| {
             let NavEvent::Go(screen) = ev;
             this.go(screen.clone(), window, cx);
         });
-        confirm_close_when_busy(cx.weak_entity(), window, cx);
+        confirm_close_when_restoring(cx.weak_entity(), window, cx);
         Self {
             layout: kept,
             ops,
@@ -154,62 +159,43 @@ impl Shell {
     }
 }
 
-/// 被中止的操作要寫進 status.toml（lib 在子行程結束後記錄），所以中止後先等它們收尾再結束程式。
-const ABORT_WAIT: Duration = Duration::from_secs(5);
-
-/// 有操作執行中時，關閉視窗要先確認（設計 §5.4）。確認後中止所有 rustic 子行程並結束程式：
-/// `process::kill_all` 不可復原，之後本程式無法再啟動 rustic，所以不能只關掉視窗。
-fn confirm_close_when_busy(shell: WeakEntity<Shell>, window: &mut Window, cx: &mut App) {
+/// 關閉視窗不結束程式，作業照常在背景執行（設計 §3.1）；只有還原進行中時擋下關閉，
+/// 因為還原畫面的狀態屬於這個視窗，關掉後就看不到結果。
+fn confirm_close_when_restoring(shell: WeakEntity<Shell>, window: &mut Window, cx: &mut App) {
     let asking = Rc::new(Cell::new(false));
-    let busy = move |cx: &App| shell.upgrade().is_some_and(|s| s.read(cx).busy(cx));
     window.on_window_should_close(cx, move |window, cx| {
-        if !busy(cx) {
-            // 不算「執行中」的查詢（快照清單、ls）也可能還有 rustic 在跑，Windows 上父行程
-            // 結束時它不會跟著結束。關掉唯一的視窗在 Windows 上就是結束程式（gpui
-            // QuitMode::Default），所以這裡呼叫不可復原的 kill_all 不會影響之後的操作。
-            rustic_helper::process::kill_all();
+        let Some(shell) = shell.upgrade() else {
+            return true;
+        };
+        let shell = shell.read(cx);
+        if !close_needs_confirm(shell.ops.read(cx).any_running(), shell.restoring(cx)) {
+            applog::line("關閉主視窗，程式在背景繼續執行");
             return true;
         }
         if asking.replace(true) {
             return false;
         }
-        applog::line("關閉視窗：有操作正在執行，詢問是否中斷");
+        applog::line("關閉視窗：還原進行中，不關閉");
         let answer = window.prompt(
-            PromptLevel::Warning,
-            "有作業正在執行，關閉視窗將中止作業。",
+            PromptLevel::Info,
+            "還原進行中，請待完成後再關閉視窗。",
             None,
-            &["中止並關閉", "取消"],
+            &["確定"],
             cx,
         );
-        let (busy, asking) = (busy.clone(), asking.clone());
-        cx.spawn(async move |cx| {
-            if answer.await != Ok(0) {
-                applog::line("使用者取消關閉");
-                asking.set(false);
-                return;
-            }
-            applog::line("使用者確認關閉：中止所有 rustic 子行程");
-            rustic_helper::process::kill_all();
-            let step = Duration::from_millis(100);
-            let mut waited = Duration::ZERO;
-            while waited < ABORT_WAIT && cx.update(|cx| busy(cx)) {
-                cx.background_executor().timer(step).await;
-                waited += step;
-            }
-            if waited >= ABORT_WAIT {
-                applog::line("等候被中止的操作收尾逾時，直接結束");
-            }
-            cx.update(|cx| cx.quit());
+        let asking = asking.clone();
+        cx.spawn(async move |_| {
+            answer.await.ok();
+            asking.set(false);
         })
         .detach();
         false
     });
 }
 
-/// 還原的 dry-run 與 restore 也會啟動 rustic；Windows 上父行程結束時子行程不會跟著結束，
-/// 沒確認就關閉會留下繼續寫檔的 rustic（設計 §5.4）。
-fn close_needs_confirm(ops_running: bool, restoring: bool) -> bool {
-    ops_running || restoring
+/// 作業不屬於視窗，關閉視窗後照常執行；還原的進度與結果只顯示在這個視窗。
+fn close_needs_confirm(_ops_running: bool, restoring: bool) -> bool {
+    restoring
 }
 
 impl Render for Shell {
@@ -228,39 +214,72 @@ impl Render for Shell {
     }
 }
 
+/// 登入時自動啟動用：不開主視窗。
+const BACKGROUND_ARG: &str = "--background";
+
 fn main() {
     rustic_helper::process::hide_child_consoles();
+    let background = std::env::args().skip(1).any(|a| a == BACKGROUND_ARG);
     let layout = Layout::discover();
+    let mut primary = None;
     if let Ok(l) = &layout {
         applog::init(l);
-        applog::line("GUI 啟動");
+        match instance::acquire(l.root()) {
+            Ok(Instance::Primary(p)) => primary = Some(p),
+            Ok(Instance::Secondary) => {
+                if background {
+                    applog::line("已有 GUI 在執行，背景啟動的這一個直接結束");
+                } else if let Err(e) = instance::wake_primary(l.root()) {
+                    applog::line(&format!("已有 GUI 在執行，但無法叫出它的視窗：{e}"));
+                } else {
+                    applog::line("已有 GUI 在執行，叫出它的視窗後結束");
+                }
+                return;
+            }
+            Err(e) => applog::line(&format!("單一實體檢查失敗，照常啟動：{e}")),
+        }
+        applog::line(if background { "GUI 啟動（背景）" } else { "GUI 啟動" });
     }
-    gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::centered(size(px(1100.), px(720.)), cx)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("rustic-helper".into()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            };
-            gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Shell::new(layout, window, cx)))
-                .expect("Failed to open window");
-        });
+    let application = gpui_kit::application()
+        .with_quit_mode(QuitMode::Explicit)
+        .with_assets(gpui_kit::assets::Assets);
+    application.on_reopen(app::show_main_window);
+    application.run(move |cx| {
+        gpui_kit::init(cx);
+        app::bind_quit(cx);
+        let wake = primary.as_ref().map(|p| p.wake_requests());
+        let state = AppState::new(layout, primary, cx);
+        cx.set_global(state);
+        if let Some(wake) = wake {
+            cx.spawn(async move |cx| {
+                while wake.recv().await.is_ok() {
+                    applog::line("另一個實體要求叫出主視窗");
+                    cx.update(app::show_main_window);
+                }
+            })
+            .detach();
+        }
+        if !background {
+            app::show_main_window(cx);
+        }
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// 失敗代表有操作或還原進行中時，關閉視窗不會先確認就直接中斷。
+    /// 失敗代表有作業或還原進行中時結束程式不會先確認就中止它們，
+    /// 或作業進行中關閉視窗仍被擋下（作業應在背景照常執行），或還原進行中可以直接關閉視窗。
     #[::core::prelude::v1::test]
-    fn close_confirm_covers_home_ops_and_restore() {
+    fn quit_confirms_ops_and_restore_close_confirms_only_restore() {
+        assert!(!app::quit_needs_confirm(false, false));
+        assert!(app::quit_needs_confirm(true, false));
+        assert!(app::quit_needs_confirm(false, true));
+        assert!(app::quit_needs_confirm(true, true));
+
         assert!(!close_needs_confirm(false, false));
-        assert!(close_needs_confirm(true, false));
+        assert!(!close_needs_confirm(true, false));
         assert!(close_needs_confirm(false, true));
         assert!(close_needs_confirm(true, true));
     }

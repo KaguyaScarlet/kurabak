@@ -1,0 +1,170 @@
+//! App 層級的狀態：關掉視窗後程式繼續執行（設計 §3.1），所以操作狀態不屬於視窗，
+//! 主視窗可以關掉再重新開啟。
+
+use std::time::Duration;
+
+use gpui_kit::*;
+use rustic_helper::paths::Layout;
+
+use crate::Shell;
+use crate::applog;
+use crate::instance::Primary;
+use crate::ui::ops::OpsState;
+
+pub struct AppState {
+    pub layout: Option<Layout>,
+    /// `layout` 為 None 時的原因，主視窗開啟時顯示。
+    pub layout_error: Option<String>,
+    pub ops: Entity<OpsState>,
+    /// 持有它才能保住 `gui.lock`；取得單一實體失敗時為 None，程式照常執行。
+    _primary: Option<Primary>,
+    main: Option<MainWindow>,
+    quit_asking: bool,
+}
+
+impl Global for AppState {}
+
+actions!(rustic_helper, [Quit]);
+
+/// macOS 的 Cmd+Q 走 [`request_quit`]，有作業時先確認（設計 §3.1）。
+pub fn bind_quit(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+    cx.on_action(|_: &Quit, cx| request_quit(cx));
+}
+
+#[derive(Clone)]
+struct MainWindow {
+    handle: AnyWindowHandle,
+    shell: WeakEntity<Shell>,
+}
+
+impl AppState {
+    pub fn new(
+        layout: anyhow::Result<Layout>,
+        primary: Option<Primary>,
+        cx: &mut App,
+    ) -> Self {
+        let (layout, layout_error) = match layout {
+            Ok(l) => (Some(l), None),
+            Err(e) => (None, Some(format!("{e:#}"))),
+        };
+        let ops = cx.new(|_| OpsState::new(layout.clone()));
+        Self {
+            layout,
+            layout_error,
+            ops,
+            _primary: primary,
+            main: None,
+            quit_asking: false,
+        }
+    }
+}
+
+/// 有主視窗就叫到最上層，否則開一個新的。
+pub fn show_main_window(cx: &mut App) {
+    if !cx.has_global::<AppState>() {
+        return;
+    }
+    if let Some(main) = cx.global::<AppState>().main.clone()
+        && main.handle.update(cx, |_, window, _| window.activate_window()).is_ok()
+    {
+        cx.activate(true);
+        return;
+    }
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(size(px(1100.), px(720.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some("rustic-helper".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    match gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Shell::new(window, cx))) {
+        Ok((handle, shell)) => {
+            cx.global_mut::<AppState>().main = Some(MainWindow {
+                handle,
+                shell: shell.downgrade(),
+            });
+            cx.activate(true);
+        }
+        Err(e) => applog::line(&format!("無法開啟主視窗：{e:#}")),
+    }
+}
+
+/// 被中止的操作要寫進 status.toml（lib 在子行程結束後記錄），所以中止後先等它們收尾再結束程式。
+const ABORT_WAIT: Duration = Duration::from_secs(5);
+
+/// 還原的 dry-run 與 restore 也會啟動 rustic；Windows 上父行程結束時子行程不會跟著結束，
+/// 沒確認就結束會留下繼續寫檔的 rustic（設計 §5.4）。
+pub fn quit_needs_confirm(ops_running: bool, restoring: bool) -> bool {
+    ops_running || restoring
+}
+
+fn busy(cx: &App) -> bool {
+    let state = cx.global::<AppState>();
+    let restoring = state
+        .main
+        .as_ref()
+        .and_then(|m| m.shell.upgrade())
+        .is_some_and(|s| s.read(cx).restoring(cx));
+    quit_needs_confirm(state.ops.read(cx).any_running(), restoring)
+}
+
+/// 結束程式。有作業或還原進行中時先在主視窗確認；確認後中止所有 rustic 子行程，
+/// 等它們收尾（最多 [`ABORT_WAIT`]）再結束。
+pub fn request_quit(cx: &mut App) {
+    if !busy(cx) {
+        applog::line("結束程式");
+        // 不算「執行中」的查詢（快照清單、ls）也可能還有 rustic 在跑，Windows 上父行程
+        // 結束時它不會跟著結束。kill_all 不可復原，所以只在確定結束時呼叫。
+        rustic_helper::process::kill_all();
+        cx.quit();
+        return;
+    }
+    show_main_window(cx);
+    if cx.global::<AppState>().quit_asking {
+        return;
+    }
+    let Some(main) = cx.global::<AppState>().main.clone() else {
+        applog::line("結束程式：有作業正在執行，但無法開啟主視窗詢問，不結束");
+        return;
+    };
+    applog::line("結束程式：有作業正在執行，詢問是否中止");
+    let answer = main.handle.update(cx, |_, window, cx| {
+        window.prompt(
+            PromptLevel::Warning,
+            "有作業正在執行，結束程式將中止作業。",
+            None,
+            &["中止並結束", "取消"],
+            cx,
+        )
+    });
+    let answer = match answer {
+        Ok(a) => a,
+        Err(e) => {
+            applog::line(&format!("結束程式：無法在主視窗詢問，不結束：{e:#}"));
+            return;
+        }
+    };
+    cx.global_mut::<AppState>().quit_asking = true;
+    cx.spawn(async move |cx| {
+        if answer.await != Ok(0) {
+            applog::line("使用者取消結束");
+            cx.update(|cx| cx.global_mut::<AppState>().quit_asking = false);
+            return;
+        }
+        applog::line("使用者確認結束：中止所有 rustic 子行程");
+        rustic_helper::process::kill_all();
+        let step = Duration::from_millis(100);
+        let mut waited = Duration::ZERO;
+        while waited < ABORT_WAIT && cx.update(|cx| busy(cx)) {
+            cx.background_executor().timer(step).await;
+            waited += step;
+        }
+        if waited >= ABORT_WAIT {
+            applog::line("等候被中止的操作收尾逾時，直接結束");
+        }
+        cx.update(|cx| cx.quit());
+    })
+    .detach();
+}
