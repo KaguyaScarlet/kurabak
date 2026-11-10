@@ -1,0 +1,84 @@
+//! 使用者設定：`<root>/settings.toml`，與 gui.lock、gui.log 同一個資料目錄。
+
+use std::path::{Path, PathBuf};
+
+use anyhow::Context as _;
+use serde::{Deserialize, Serialize};
+
+const FILE: &str = "settings.toml";
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    /// 登入 Windows 時自動啟動 GUI（只在背景執行，不開視窗）。
+    pub autostart: bool,
+    /// 已提示過「關閉視窗後程式仍在背景執行」。
+    pub close_hint_shown: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            autostart: true,
+            close_hint_shown: false,
+        }
+    }
+}
+
+fn path(root: &Path) -> PathBuf {
+    root.join(FILE)
+}
+
+/// 檔案不存在時回傳預設值；存在但讀不了或解析失敗時回傳 Err，不改動檔案。
+pub fn load(root: &Path) -> anyhow::Result<Settings> {
+    let path = path(root);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Settings::default()),
+        Err(e) => return Err(e).with_context(|| format!("讀取 {} 失敗", path.display())),
+    };
+    toml::from_str(&text).with_context(|| format!("解析 {} 失敗", path.display()))
+}
+
+/// 先寫暫存檔再 rename，寫到一半中斷也不會留下殘缺的 settings.toml。
+pub fn save(root: &Path, s: &Settings) -> anyhow::Result<()> {
+    std::fs::create_dir_all(root)
+        .with_context(|| format!("建立資料夾 {} 失敗", root.display()))?;
+    let path = path(root);
+    let tmp = root.join(format!("{FILE}.tmp"));
+    let text = toml::to_string_pretty(s).context("序列化設定失敗")?;
+    std::fs::write(&tmp, text).with_context(|| format!("寫入 {} 失敗", tmp.display()))?;
+    std::fs::rename(&tmp, &path).with_context(|| format!("寫入 {} 失敗", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 失敗代表第一次使用時登入時啟動沒有預設開啟，或設定存不回去。
+    #[::core::prelude::v1::test]
+    fn settings_default_and_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let default = Settings { autostart: true, close_hint_shown: false };
+        assert_eq!(load(root).unwrap(), default);
+
+        let changed = Settings { autostart: false, close_hint_shown: true };
+        save(root, &changed).unwrap();
+        assert_eq!(load(root).unwrap(), changed);
+        assert!(!root.join("settings.toml.tmp").exists());
+
+        // 缺少的欄位用預設值
+        std::fs::write(root.join("settings.toml"), "close_hint_shown = true\n").unwrap();
+        assert_eq!(
+            load(root).unwrap(),
+            Settings { autostart: true, close_hint_shown: true }
+        );
+
+        let broken = "autostart = [oops";
+        std::fs::write(root.join("settings.toml"), broken).unwrap();
+        let err = format!("{:#}", load(root).unwrap_err());
+        assert!(err.contains("settings.toml"), "{err}");
+        assert_eq!(std::fs::read_to_string(root.join("settings.toml")).unwrap(), broken);
+    }
+}

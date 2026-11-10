@@ -16,6 +16,11 @@ smol = "2"
 # 0.25 起 rust-version 為 1.90，高於本 crate 的 1.89
 tray-icon = { version = "0.24", default-features = false }
 png = "0.18"
+toml = "0.9"
+
+[target.'cfg(windows)'.dependencies]
+# 0.56 的 rust-version 為 1.60；登錄只在 Windows 上存取
+winreg = "0.56"
 
 [dev-dependencies]
 tempfile = "3"

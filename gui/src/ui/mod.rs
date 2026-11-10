@@ -7,6 +7,7 @@ pub mod ops;
 pub mod overview;
 pub mod restore;
 pub mod scheduler;
+pub mod settings;
 pub mod tasks;
 
 use std::path::Path;
@@ -22,6 +23,7 @@ pub enum Screen {
         back: Back,
     },
     Restore(String),
+    Settings,
 }
 
 /// 返回鍵回到的畫面。

@@ -8,6 +8,8 @@ use rustic_helper::paths::Layout;
 
 use crate::Shell;
 use crate::applog;
+use crate::autostart;
+use crate::settings::{self, Settings};
 use crate::instance::Primary;
 use crate::tray::{self, Tray};
 use crate::ui::ops::OpsState;
@@ -25,6 +27,13 @@ pub struct AppState {
     _tray: Option<Tray>,
     /// 建立工作列圖示失敗的原因，顯示在總覽頂端。
     pub tray_error: Option<String>,
+    /// 讀取 `settings.toml` 失敗時為預設值。此時 `settings_error` 有值，不得寫回檔案，
+    /// 否則會蓋掉使用者還讀得到的內容。
+    pub settings: Settings,
+    /// 讀取 `settings.toml` 失敗的原因，設定畫面與總覽顯示。
+    pub settings_error: Option<String>,
+    /// 啟動時寫入登入時啟動的登錄失敗的原因，設定畫面顯示。
+    pub autostart_error: Option<String>,
     main: Option<MainWindow>,
     quit_asking: bool,
 }
@@ -61,6 +70,25 @@ impl AppState {
             Ok(_) => Ok(cx.new(|cx| Scheduler::new(layout.clone(), ops.clone(), cx))),
             Err(e) => Err(e.clone()),
         };
+        let (settings, settings_error) = match layout.as_ref().map(|l| settings::load(l.root())) {
+            Some(Ok(s)) => (s, None),
+            Some(Err(e)) => {
+                let msg = format!("{e:#}");
+                applog::line(&format!("設定檔無法讀取：{msg}"));
+                (Settings::default(), Some(msg))
+            }
+            None => (Settings::default(), None),
+        };
+        // 每次啟動都重寫，exe 搬動後登錄的路徑才會更新。讀不到設定時不知道使用者要不要啟用，不動登錄。
+        let autostart_error = if primary.is_ok() && layout.is_some() && settings_error.is_none() {
+            autostart::apply(settings.autostart).err().map(|e| {
+                let msg = format!("{e:#}");
+                applog::line(&format!("登入時啟動：套用失敗：{msg}"));
+                msg
+            })
+        } else {
+            None
+        };
         Self {
             layout,
             layout_error,
@@ -69,10 +97,45 @@ impl AppState {
             _primary: primary.ok(),
             _tray: None,
             tray_error: None,
+            settings,
+            settings_error,
+            autostart_error,
             main: None,
             quit_asking: false,
         }
     }
+}
+
+/// 設定畫面切換「登入時啟動」：先寫登錄，再存檔；存檔失敗時把登錄還原，
+/// 讓登錄與檔案一致。失敗原因（已寫入 `gui.log`）回傳給畫面顯示，設定維持原狀。
+pub fn set_autostart(enabled: bool, cx: &mut App) -> Result<(), String> {
+    let state = cx.global::<AppState>();
+    if state.settings_error.is_some() {
+        return Err("設定檔無法讀取".to_string());
+    }
+    let Some(root) = state.layout.as_ref().map(|l| l.root().to_path_buf()) else {
+        return Err("找不到資料目錄，無法儲存設定".to_string());
+    };
+    let old = state.settings.clone();
+    let new = Settings { autostart: enabled, ..old.clone() };
+    if let Err(e) = autostart::apply(enabled) {
+        let msg = format!("無法設定登入時啟動：{e:#}");
+        applog::line(&msg);
+        return Err(msg);
+    }
+    if let Err(e) = settings::save(&root, &new) {
+        let mut msg = format!("無法儲存設定：{e:#}");
+        if let Err(e2) = autostart::apply(old.autostart) {
+            msg.push_str(&format!("；登入時啟動也無法還原：{e2:#}"));
+        }
+        applog::line(&msg);
+        return Err(msg);
+    }
+    let state = cx.global_mut::<AppState>();
+    state.settings = new;
+    state.autostart_error = None;
+    applog::line(&format!("登入時啟動：{}", if enabled { "開啟" } else { "關閉" }));
+    Ok(())
 }
 
 /// 建立工作列圖示並保存在 [`AppState`]。失敗時關閉視窗後就無法再叫出視窗，

@@ -2,8 +2,10 @@
 
 mod app;
 mod applog;
+mod autostart;
 mod instance;
 mod model;
+mod settings;
 mod tray;
 mod ui;
 
@@ -18,6 +20,7 @@ use ui::job::JobView;
 use ui::ops::OpsState;
 use ui::overview::Overview;
 use ui::restore::{RestoreEvent, RestoreView};
+use ui::settings::SettingsView;
 use ui::tasks::TasksView;
 use ui::{Back, NavEvent, Screen};
 
@@ -29,6 +32,7 @@ pub struct Shell {
     /// 還原畫面與它返回鍵回到的畫面
     restore: Option<(Entity<RestoreView>, Back, Subscription)>,
     tasks: Option<(Entity<TasksView>, Subscription)>,
+    settings: Option<(Entity<SettingsView>, Subscription)>,
     job: Option<(Entity<JobView>, Subscription)>,
     _events: Subscription,
 }
@@ -61,6 +65,7 @@ impl Shell {
             overview,
             restore: None,
             tasks: None,
+            settings: None,
             job: None,
             _events: events,
         }
@@ -77,23 +82,33 @@ impl Shell {
                     return;
                 }
                 self.tasks = None;
+                self.settings = None;
                 self.job = None;
             }
             Screen::Overview => {
                 self.restore = None;
                 self.tasks = None;
+                self.settings = None;
                 self.job = None;
                 self.overview.update(cx, |o, cx| o.refresh(cx));
             }
             Screen::Job(name) => {
                 self.restore = None;
                 self.tasks = None;
+                self.settings = None;
                 self.open_job(name.clone(), window, cx);
             }
             Screen::Tasks { job, select, back } => {
                 self.restore = None;
+                self.settings = None;
                 self.job = None;
                 self.open_tasks(job.clone(), select.clone(), back.clone(), window, cx);
+            }
+            Screen::Settings => {
+                self.restore = None;
+                self.tasks = None;
+                self.job = None;
+                self.open_settings(window, cx);
             }
         }
         self.screen = screen;
@@ -149,6 +164,15 @@ impl Shell {
         self.tasks = Some((view, sub));
     }
 
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.new(|cx| SettingsView::new(window, cx));
+        let sub = cx.subscribe_in(&view, window, |this, _, ev: &NavEvent, window, cx| {
+            let NavEvent::Go(screen) = ev;
+            this.go(screen.clone(), window, cx);
+        });
+        self.settings = Some((view, sub));
+    }
+
     fn open_job(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
         let (layout, ops) = (self.layout.clone(), self.ops.clone());
         let view = cx.new(|cx| JobView::new(layout, name, ops, window, cx));
@@ -201,6 +225,9 @@ fn close_needs_confirm(_ops_running: bool, restoring: bool) -> bool {
 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        if let (Screen::Settings, Some((v, _))) = (&self.screen, &self.settings) {
+            return div().size_full().child(AnyView::from(v.clone()));
+        }
         let view: AnyElement = match (&self.screen, &self.restore, &self.tasks, &self.job) {
             (Screen::Restore(_), Some((v, _, _)), _, _) => {
                 AnyView::from(v.clone()).into_any_element()

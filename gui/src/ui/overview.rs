@@ -45,6 +45,8 @@ pub struct Overview {
     error_view: Option<(String, Entity<ErrorPanel>)>,
     /// 建立工作列圖示失敗（[`AppState::tray_error`]）
     tray_error_view: Option<Entity<ErrorPanel>>,
+    /// 讀取 `settings.toml` 失敗（[`AppState::settings_error`]）
+    settings_error_view: Option<Entity<ErrorPanel>>,
     /// 每個 job 底下的錯誤面板，以內容為鍵，內容不變就沿用同一個（保留選取狀態）。
     row_errors: HashMap<String, (String, Entity<ErrorPanel>)>,
     loading: bool,
@@ -230,6 +232,7 @@ impl Overview {
             load_error,
             error_view: None,
             tray_error_view: None,
+            settings_error_view: None,
             row_errors: HashMap::new(),
             loading: false,
             reload_again: false,
@@ -379,6 +382,13 @@ impl Overview {
         {
             let summary = format!("無法建立工作列圖示：{}", err.lines().next().unwrap_or_default());
             self.tray_error_view = Some(compact_error_panel(&summary, &err, window, cx));
+        }
+        // 同上，設定檔只在啟動時讀取。
+        if self.settings_error_view.is_none()
+            && let Some(err) = cx.try_global::<AppState>().and_then(|s| s.settings_error.clone())
+        {
+            let summary = format!("設定檔無法讀取：{}", err.lines().next().unwrap_or_default());
+            self.settings_error_view = Some(compact_error_panel(&summary, &err, window, cx));
         }
         let mut next = HashMap::new();
         for row in &self.rows {
@@ -589,6 +599,13 @@ impl Render for Overview {
                     }))),
             )
             .child(
+                Button::new("settings")
+                    .flex_shrink_0()
+                    .small()
+                    .label("設定")
+                    .on_click(cx.listener(Self::go(Screen::Settings))),
+            )
+            .child(
                 Button::new("refresh")
                     .flex_shrink_0()
                     .small()
@@ -642,6 +659,9 @@ impl Render for Overview {
             .text_sm()
             .child(bar)
             .when_some(self.tray_error_view.clone(), |v, panel| {
+                v.child(div().flex_shrink_0().p_3().child(panel))
+            })
+            .when_some(self.settings_error_view.clone(), |v, panel| {
                 v.child(div().flex_shrink_0().p_3().child(panel))
             })
             .child(
