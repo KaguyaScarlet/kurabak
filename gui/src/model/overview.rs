@@ -270,6 +270,8 @@ pub struct JobRow {
     /// 備份排程。
     pub schedule: ScheduleState,
     pub maint: MaintState,
+    /// 維護排程（排程工作），判定方式同 `schedule`。
+    pub maint_sched_state: ScheduleState,
     pub running: Vec<RunningTask>,
     pub latest_failed: bool,
     /// 歷程中無法解析而略過的行數。
@@ -281,11 +283,15 @@ pub struct JobRow {
 }
 
 impl JobRow {
-    /// 設計 §5.1 的「異常」。`ScheduleState::Unsupported`（非 Windows）不算。
+    /// 設計 §5.1 的「異常」。備份與維護排程的 `ScheduleState::Unsupported`（非 Windows）都不算。
     pub fn abnormal(&self) -> bool {
         self.latest_failed
             || (self.stale && missed_after(&self.days, self.last_success))
             || matches!(self.schedule, ScheduleState::NotRegistered | ScheduleState::Unknown)
+            || matches!(
+                self.maint_sched_state,
+                ScheduleState::NotRegistered | ScheduleState::Unknown
+            )
             || matches!(self.maint, MaintState::Failed { .. } | MaintState::Overdue { .. })
             || !self.errors.is_empty()
     }
@@ -345,7 +351,14 @@ fn load_row(
 
     let [backup_task, maint_task] = job::task_names(name);
     let backup_reg = scheduled(&backup_task);
-    let maint_reg = scheduled(&maint_task) == Some(true);
+    let maint_registered = scheduled(&maint_task);
+    let maint_reg = maint_registered == Some(true);
+    let maint_sched_state = match (maint_registered, &job) {
+        (None, _) => ScheduleState::Unsupported,
+        (Some(false), _) => ScheduleState::NotRegistered,
+        (Some(true), Some(j)) => ScheduleState::Next(j.maintain.next_after(now)),
+        (Some(true), None) => ScheduleState::Unknown,
+    };
     let schedule = match (backup_reg, &job) {
         (None, _) => ScheduleState::Unsupported,
         (Some(false), _) => ScheduleState::NotRegistered,
@@ -392,6 +405,7 @@ fn load_row(
         last_success,
         schedule,
         maint,
+        maint_sched_state,
         running,
         bad_lines: hist.bad_lines,
         backup_schedule: job.as_ref().map(|j| j.backup.to_string()),
@@ -445,6 +459,7 @@ mod tests {
             stale: false,
             schedule,
             maint,
+            maint_sched_state: ScheduleState::Next(now()),
             running: vec![],
             latest_failed: false,
             bad_lines: 0,
@@ -607,5 +622,20 @@ mod tests {
         assert!(!row(m, ScheduleState::Unsupported).abnormal());
 
         assert_eq!(maint_state(&[], None, Some(&s), true, now()), MaintState::Never);
+    }
+
+    /// 失敗代表維護排程未註冊（或無法判定）時，該 job 沒有被計入異常，
+    /// 或在非 Windows（Unsupported）反而被計入。
+    #[::core::prelude::v1::test]
+    fn maint_unregistered_is_abnormal() {
+        let ok = MaintState::Ok(datetime(2026, 11, 8, 4, 0, 0, 0));
+        let with = |state| JobRow {
+            maint_sched_state: state,
+            ..row(ok.clone(), ScheduleState::Next(now()))
+        };
+        assert!(!with(ScheduleState::Next(now())).abnormal());
+        assert!(with(ScheduleState::NotRegistered).abnormal());
+        assert!(with(ScheduleState::Unknown).abnormal());
+        assert!(!with(ScheduleState::Unsupported).abnormal());
     }
 }
