@@ -3,8 +3,8 @@
 //!
 //! 不虛擬化：只有畫出來的 `SelectableText` 才參與視窗選取（gpui-base 0.9
 //! `text_selection.rs`：沒畫的參與者在該幀結束時移除），虛擬化列表捲出畫面的行會從
-//! 拖曳選取中掉出去。內容上限是 `read_log` 讀的最後 [`LOG_TAIL_BYTES`]，
-//! 完整內容經「複製」或「開啟檔案」取得。
+//! 拖曳選取中掉出去。畫面上只顯示 `read_log` 讀的最後 [`LOG_TAIL_BYTES`]；
+//! 任務頁的「複製」另外讀整個檔案（`read_full_log`），「開啟檔案」用系統程式開啟。
 
 use std::ops::Range;
 
@@ -28,10 +28,14 @@ pub enum Jump {
     Bottom,
 }
 
+/// 獨立的 entity，任務頁以 `AnyView::cached` 嵌入：只有 log 內容、搜尋、篩選或捲動目標改變時
+/// （`cx.notify()`）才重建所有行；任務頁其他部分（列表滑過、GUI 操作的進度事件）重繪時沿用上一幀。
 pub struct LogView {
     /// `None`：讀取中
     log: Option<Result<LogText, String>>,
     lines: Vec<SharedString>,
+    query: String,
+    only_errors: bool,
     /// 換任務時遞增，作為行元素 id 的一部分，選取狀態不沿用到另一個任務
     doc: u64,
     jump: Jump,
@@ -45,6 +49,8 @@ impl LogView {
         Self {
             log: None,
             lines: vec![],
+            query: String::new(),
+            only_errors: false,
             doc: 0,
             jump: Jump::Top,
             pending_item: None,
@@ -53,17 +59,23 @@ impl LogView {
     }
 
     /// 換成另一個任務：清掉內容，log 讀到後依 `jump` 捲動。
-    pub fn reset(&mut self, jump: Jump) {
+    pub fn reset(&mut self, jump: Jump, cx: &mut Context<Self>) {
         self.log = None;
         self.lines.clear();
         self.doc += 1;
         self.jump = jump;
         self.pending_item = None;
         self.scroll.set_offset(point(px(0.), px(0.)));
+        cx.notify();
     }
 
-    pub fn log(&self) -> Option<&Result<LogText, String>> {
-        self.log.as_ref()
+    /// 搜尋字串與「僅顯示錯誤」。
+    pub fn set_filter(&mut self, query: &str, only_errors: bool, cx: &mut Context<Self>) {
+        if self.query != query || self.only_errors != only_errors {
+            self.query = query.to_string();
+            self.only_errors = only_errors;
+            cx.notify();
+        }
     }
 
     fn at_bottom(&self) -> bool {
@@ -71,8 +83,10 @@ impl LogView {
         max <= px(1.) || -self.scroll.offset().y >= max - px(4.)
     }
 
-    /// `query`、`only_errors` 是目前畫面上的篩選，用來找第一個錯誤行在畫面上的位置。
-    pub fn set(&mut self, log: Result<LogText, String>, query: &str, only_errors: bool) {
+    pub fn set(&mut self, log: Result<LogText, String>, cx: &mut Context<Self>) {
+        if self.log.as_ref() == Some(&log) && self.jump == Jump::Keep {
+            return;
+        }
         let follow = matches!(self.log, Some(Ok(_))) && self.at_bottom();
         self.lines = match &log {
             Ok(t) => t.lines.iter().map(|l| SharedString::from(l.clone())).collect(),
@@ -83,7 +97,7 @@ impl LogView {
             Jump::Top => self.scroll.set_offset(point(px(0.), px(0.))),
             Jump::Bottom => self.scroll.scroll_to_bottom(),
             Jump::FirstError => {
-                let visible = visible_lines(&self.lines, query, only_errors);
+                let visible = visible_lines(&self.lines, &self.query, self.only_errors);
                 self.pending_item = first_error(&self.lines, &visible)
                     .map(|ix| ix.saturating_sub(CONTEXT_LINES));
             }
@@ -93,9 +107,12 @@ impl LogView {
                 }
             }
         }
+        cx.notify();
     }
+}
 
-    pub fn render(&mut self, query: &str, only_errors: bool, window: &mut Window, cx: &App) -> AnyElement {
+impl Render for LogView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // ScrollHandle 捲到某一行時用的是捲動容器上一幀的位置（gpui div.rs
         // `scroll_to_active_item`）；容器還沒畫過時位置為 0，捲出來會差一個容器頂端的距離。
         if let Some(ix) = self.pending_item {
@@ -107,19 +124,10 @@ impl LogView {
             }
         }
         let theme = cx.theme();
-        let frame = |content: AnyElement| {
-            div()
-                .flex_1()
-                .min_h_0()
-                .border_1()
-                .rounded_md()
-                .border_color(theme.border)
-                .bg(theme.secondary)
-                .child(content)
-        };
         let message = |text: SharedString, color: Hsla| {
             vec![div().px_2().text_color(color).child(text).into_any_element()]
         };
+        let (query, only_errors) = (self.query.as_str(), self.only_errors);
         let visible = visible_lines(&self.lines, query, only_errors);
         let (danger, mark) = (theme.danger, theme.yellow.opacity(0.45));
         // 讀取中與錯誤訊息也放在同一個捲動容器裡，讀到 log 之前容器就有位置（見上方 pending_item）
@@ -145,10 +153,18 @@ impl LogView {
             .text_xs()
             .children(rows);
         v_flex()
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .gap_1()
-            .child(frame(body.into_any_element()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .border_1()
+                    .rounded_md()
+                    .border_color(theme.border)
+                    .bg(theme.secondary)
+                    .child(body),
+            )
             // 不得移到捲動容器上方：讀到 log 的那一幀容器會被往下推，捲到錯誤行的位置會差一行
             //（見上方 pending_item）
             .when(truncated, |col| {
@@ -157,7 +173,6 @@ impl LogView {
                     LOG_TAIL_BYTES / 1024
                 )))
             })
-            .into_any_element()
     }
 }
 

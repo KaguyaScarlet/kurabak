@@ -206,14 +206,27 @@ pub struct LogText {
     pub truncated: bool,
 }
 
+fn log_error(e: std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        "log 已清理（每個 job 只保留最近 50 個）".to_string()
+    } else {
+        format!("無法讀取 log：{e}")
+    }
+}
+
+/// 檔案最後 [`LOG_TAIL_BYTES`]，畫面顯示用。
 pub fn read_log(path: &Path) -> Result<LogText, String> {
-    let (text, truncated) = read_tail(path, LOG_TAIL_BYTES).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            "log 已清理（每個 job 只保留最近 50 個）".to_string()
-        } else {
-            format!("無法讀取 log：{e}")
-        }
-    })?;
+    let (text, truncated) = read_tail(path, LOG_TAIL_BYTES).map_err(log_error)?;
+    split_log(&text, truncated)
+}
+
+/// 整個檔案，不截斷；「複製」用。錯誤訊息與 [`read_log`] 相同。
+pub fn read_full_log(path: &Path) -> Result<LogText, String> {
+    let bytes = std::fs::read(path).map_err(log_error)?;
+    split_log(&String::from_utf8_lossy(&bytes), false)
+}
+
+fn split_log(text: &str, truncated: bool) -> Result<LogText, String> {
     if text.trim().is_empty() {
         return Err("log 沒有內容".to_string());
     }
@@ -327,6 +340,30 @@ mod tests {
         assert_eq!(items[0].id, "good");
         assert_eq!(errors.len(), 1);
         assert!(errors[0].starts_with("j：任務 bad"), "{errors:?}");
+    }
+
+    /// 失敗代表「複製」拿到的是截斷後的 log（超過 LOG_TAIL_BYTES 的前段與第一行遺失），
+    /// 或讀不到時的說明與畫面上的不同。
+    #[::core::prelude::v1::test]
+    fn full_log_is_not_truncated() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("big.log");
+        let body: String = (0..20_000).map(|i| format!("03:00:00 line {i:05} {}\n", "x".repeat(20))).collect();
+        assert!(body.len() as u64 > LOG_TAIL_BYTES);
+        std::fs::write(&p, &body).unwrap();
+        let tail = read_log(&p).unwrap();
+        assert!(tail.truncated);
+        assert!(!tail.lines[0].contains("line 00000"));
+        let full = read_full_log(&p).unwrap();
+        assert!(!full.truncated);
+        assert_eq!(full.lines.len(), 20_000);
+        assert!(full.lines[0].contains("line 00000"));
+        assert_eq!(full.lines.last(), tail.lines.last());
+
+        let gone = dir.path().join("nope.log");
+        assert_eq!(read_full_log(&gone), read_log(&gone));
+        std::fs::write(&p, "\n").unwrap();
+        assert_eq!(read_full_log(&p), Err("log 沒有內容".to_string()));
     }
 
     /// 失敗代表 log 被清掉時任務頁留白，而不是說明原因。

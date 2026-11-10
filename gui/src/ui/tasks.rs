@@ -14,7 +14,9 @@ use rustic_helper::history::TaskKind;
 use rustic_helper::paths::Layout;
 
 use crate::applog;
-use crate::model::tasks::{TaskItem, TaskState, copy_text, group_label, load_items, read_log};
+use crate::model::tasks::{
+    TaskItem, TaskState, copy_text, group_label, load_items, read_full_log, read_log,
+};
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel};
 use crate::ui::log_view::{Jump, LogView};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
@@ -160,7 +162,7 @@ pub struct TasksView {
     /// 重試後要自動選取的執行中任務
     follow_new: Option<(String, TaskKind)>,
     list_scroll: UniformListScrollHandle,
-    log: LogView,
+    log: Entity<LogView>,
     log_seq: u64,
     log_reading: bool,
     search: Entity<InputState>,
@@ -203,7 +205,7 @@ impl TasksView {
             cx.subscribe(&search, |this, s, ev: &InputEvent, cx| {
                 if let InputEvent::Change = ev {
                     this.query = s.read(cx).value().to_string();
-                    cx.notify();
+                    this.sync_log_filter(cx);
                 }
             }),
             cx.observe_window_activation(window, |this, window, cx| {
@@ -232,7 +234,7 @@ impl TasksView {
             initial: Some(select),
             follow_new: None,
             list_scroll: UniformListScrollHandle::new(),
-            log: LogView::new(),
+            log: cx.new(|_| LogView::new()),
             log_seq: 0,
             log_reading: false,
             search,
@@ -422,10 +424,17 @@ impl TasksView {
                 self.query.clear();
                 self.search.update(cx, |s, cx| s.set_value("", window, cx));
             }
+            self.sync_log_filter(cx);
         }
         let jump = self.selected_item().map_or(Jump::Top, |i| jump_for(i.state));
-        self.log.reset(jump);
+        self.log.update(cx, |l, cx| l.reset(jump, cx));
         self.load_log(cx);
+    }
+
+    fn sync_log_filter(&mut self, cx: &mut Context<Self>) {
+        let (query, only_errors) = (self.query.clone(), self.only_errors);
+        self.log.update(cx, |l, cx| l.set_filter(&query, only_errors, cx));
+        cx.notify();
     }
 
     fn select_row(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -456,8 +465,7 @@ impl TasksView {
                     return;
                 }
                 this.log_reading = false;
-                this.log.set(res, &this.query, this.only_errors);
-                cx.notify();
+                this.log.update(cx, |l, cx| l.set(res, cx));
             })
             .ok();
         })
@@ -531,13 +539,26 @@ impl TasksView {
         }
     }
 
+    /// 背景讀整個 log 檔（不是畫面上截斷後的內容）再放進剪貼簿。讀不到時剪貼簿內容照樣
+    /// 附上原因，並顯示在提示列。
     fn copy(&mut self, cx: &mut Context<Self>) {
-        let Some(item) = self.selected_item() else {
+        let Some(item) = self.selected_item().cloned() else {
             return;
         };
-        let pending = Err("log 尚未讀取完成".to_string());
-        let text = copy_text(item, self.log.log().unwrap_or(&pending));
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        cx.spawn(async move |this, cx| {
+            let path = item.log.clone();
+            let log = cx.background_spawn(async move { read_full_log(&path) }).await;
+            this.update(cx, |this, cx| {
+                if let Err(e) = &log {
+                    let msg = format!("複製時無法讀取完整 log：{e}");
+                    applog::line(&format!("{}：{msg}", item.job));
+                    this.set_notice(msg, cx);
+                }
+                cx.write_to_clipboard(ClipboardItem::new_string(copy_text(&item, &log)));
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn sync_error_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -803,7 +824,7 @@ impl TasksView {
                     .toggled(self.only_errors)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.only_errors = !this.only_errors;
-                        cx.notify();
+                        this.sync_log_filter(cx);
                     })),
             )
             .child(
@@ -867,7 +888,9 @@ impl Render for TasksView {
                     col.child(div().p_2().child(panel.clone()))
                 })
                 .child(div().flex_1().min_h_0().child(self.render_list(cx)));
-            let log = self.log.render(&self.query, self.only_errors, window, cx);
+            let log = AnyView::from(self.log.clone())
+                .cached(StyleRefinement::default().flex_1().min_h_0().w_full())
+                .into_any_element();
             h_flex()
                 .size_full()
                 .items_start()
