@@ -176,7 +176,7 @@ rustic -P d-drive restore latest:D:\ D:\
 | 終端機 | rustic 的 info 以上訊息，包括 rclone 的輸出（前綴 `rclone output:`） |
 | `jobs\<job>\logs\<種類>-<YYYYMMDD-HHMMSS>.log` | 每個任務（備份、維護、verify）的 log，執行時即時寫入，只保留最新 50 個 |
 | `jobs\<job>\state\history.jsonl` | 任務歷程，每個任務一行，保留一年；GUI 的格子與任務頁讀這個檔 |
-| `jobs\<job>\state\<動詞>-<時間>.log` | 每次執行時 rustic 的完整輸出，排程跑的備份就看這裡 |
+| `jobs\<job>\state\<動詞>-<時間>.log` | 不屬於任務的 rustic 執行（GUI 的查詢、doctor）失敗時的完整輸出；任務的完整輸出在上面的任務 log |
 
 調整等級改 rustic profile：
 

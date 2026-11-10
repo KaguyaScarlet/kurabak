@@ -71,6 +71,14 @@ fn rustic_for(
     }
 }
 
+/// 完整輸出的位置：有任務時是任務 log，否則指向 job 的 `logs` 目錄。
+fn full_output_path(layout: &Layout, name: &str, task: &Option<Arc<TaskRun>>) -> PathBuf {
+    match task {
+        Some(t) => t.log_path(),
+        None => layout.job(name).logs_dir(),
+    }
+}
+
 /// 建立 repository。chunk／pack／compression 只能在這一步決定。
 pub fn init(layout: &Layout, name: &str) -> Result<()> {
     let (task, r) = begin_task(layout, name, TaskKind::Init, false, report::terminal());
@@ -218,7 +226,7 @@ fn seed_inner(
         Status::record(&paths, "seed", &run)?;
 
         if run.ok() {
-            report_skipped(&run.stderr, &**r);
+            report_skipped(&run.stderr, &full_output_path(layout, name, task), &**r);
             r.info("\n✔ 種子備份完成。");
             return Ok(());
         }
@@ -244,7 +252,10 @@ fn seed_inner(
             }
         }
     }
-    bail!("種子備份重試 {max_attempts} 次後仍未完成。state\\ 裡有每一次的完整輸出。")
+    bail!(
+        "種子備份重試 {max_attempts} 次後仍未完成。每一次的完整輸出在 {}。",
+        full_output_path(layout, name, task).display()
+    )
 }
 
 fn sleep_with_notice(d: Duration, r: &dyn Reporter) {
@@ -340,7 +351,7 @@ fn backup_inner(
     Status::record(&paths, "backup", &run)?;
     site.recorded = true;
     run.require_success("備份")?;
-    report_skipped(&run.stderr, &**r);
+    report_skipped(&run.stderr, &full_output_path(layout, name, task), &**r);
     Ok(())
 }
 
@@ -555,7 +566,7 @@ pub fn remove(layout: &Layout, name: &str, assume_yes: bool) -> Result<()> {
 ///
 /// 不支援 VSS 的唯一行為改變就是「被獨占鎖定的檔案讀不到」。這個數字異常增長，
 /// 代表有東西常駐鎖檔。
-fn report_skipped(stderr: &str, r: &dyn Reporter) {
+fn report_skipped(stderr: &str, full_output: &Path, r: &dyn Reporter) {
     let skipped: Vec<&str> = stderr
         .lines()
         .filter(|l| {
@@ -576,7 +587,11 @@ fn report_skipped(stderr: &str, r: &dyn Reporter) {
         r.info(&format!("    {}", line.trim()));
     }
     if skipped.len() > 10 {
-        r.info(&format!("    …另有 {} 筆，完整內容在 state\\ 裡", skipped.len() - 10));
+        r.info(&format!(
+            "    …另有 {} 筆，完整內容在 {}",
+            skipped.len() - 10,
+            full_output.display()
+        ));
     }
     r.info("  （不支援 VSS，被獨占鎖定的檔案讀不到。這個數字異常增長代表有東西常駐鎖檔。）");
 }
