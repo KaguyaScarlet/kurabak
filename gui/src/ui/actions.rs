@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use rustic_helper::paths::Layout;
+use rustic_helper::process::Cancel;
 use rustic_helper::report::{Reporter, Stream};
 use rustic_helper::verbs::run::{BackupOpts, backup_with, maintain_with, verify_with};
 use smol::channel::{Receiver, Sender, unbounded};
@@ -41,11 +42,13 @@ impl Reporter for ChannelReporter {
 
 /// 在新的執行緒上執行操作。執行緒結束前一定送出 `Done`，除非它 panic。
 /// `manual` 寫進任務紀錄：GUI 按鈕為 true，排程器為 false；空間用量不是任務，不使用。
+/// `cancel` 交給作業啟動的每一個 rustic；空間用量不使用。
 pub fn spawn(
     layout: Layout,
     job: String,
     kind: OpKind,
     manual: bool,
+    cancel: Option<Cancel>,
 ) -> std::io::Result<Receiver<OpEvent>> {
     let (tx, rx) = unbounded();
     std::thread::Builder::new()
@@ -60,11 +63,13 @@ pub fn spawn(
                 OpKind::Backup => backup_with(
                     &layout,
                     &job,
-                    BackupOpts { dry_run: false, json_progress: true, manual },
+                    BackupOpts { dry_run: false, json_progress: true, manual, cancel },
                     reporter,
                 ),
-                OpKind::Maintain => maintain_with(&layout, &job, manual, reporter),
-                OpKind::Verify => verify_with(&layout, &job, VERIFY_COUNT, manual, reporter),
+                OpKind::Maintain => maintain_with(&layout, &job, manual, cancel, reporter),
+                OpKind::Verify => {
+                    verify_with(&layout, &job, VERIFY_COUNT, manual, cancel, reporter)
+                }
             };
             let res = res.map_err(|e| format!("{e:#}"));
             match &res {
@@ -106,7 +111,7 @@ mod tests {
         let layout = Layout::discover().unwrap();
         let job = layout.job_names().unwrap().into_iter().next().expect("沒有任何 job");
         let collect = |kind| {
-            let rx = spawn(layout.clone(), job.clone(), kind, true).unwrap();
+            let rx = spawn(layout.clone(), job.clone(), kind, true, None).unwrap();
             let mut evs = vec![];
             while let Ok(ev) = rx.recv_blocking() {
                 evs.push(ev);

@@ -5,7 +5,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 
 static HIDE_CONSOLES: AtomicBool = AtomicBool::new(false);
 
@@ -32,11 +32,14 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     cmd
 }
 
-/// 子行程登記表。全域只有 [`GLOBAL`] 一份；獨立成型別是為了讓測試能用自己的實例，
-/// 不必觸發全域那個不可復原的 [`kill_all`]（測試在同一個行程裡平行執行）。
+/// 子行程登記表。全域只有 [`GLOBAL`] 一份，結束程式時用；每個可中止的作業另有一份，
+/// 包在 [`Cancel`] 裡。測試也用自己的實例，不必觸發全域那個不可復原的 [`kill_all`]
+/// （測試在同一個行程裡平行執行）。
 pub struct Registry {
     running: Mutex<Vec<Entry>>,
     closed: AtomicBool,
+    /// 關閉後 [`Registry::ensure_open`] 的錯誤訊息。
+    closed_message: &'static str,
 }
 
 #[derive(Clone)]
@@ -56,6 +59,23 @@ impl Entry {
 
 static GLOBAL: Registry = Registry::new();
 
+/// 中止造成的錯誤。用 [`is_aborted`] 辨認，任務據此記成「已中止」而不是失敗。
+#[derive(Debug)]
+pub struct Aborted(&'static str);
+
+impl std::fmt::Display for Aborted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for Aborted {}
+
+/// `e` 是否因中止（[`kill_all`] 或 [`Cancel::cancel`]）而發生。
+pub fn is_aborted(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.is::<Aborted>())
+}
+
 /// 登記中的子行程；drop 時解除登記。
 ///
 /// Windows 上子行程與它衍生的所有行程（rustic 啟動的 rclone）同屬一個 job，guard drop 時
@@ -64,24 +84,30 @@ static GLOBAL: Registry = Registry::new();
 /// 不先結束它，pipe 永遠讀不到 EOF。
 pub struct ChildGuard<'a> {
     registry: &'a Registry,
+    op: Option<Arc<Registry>>,
     pid: u32,
     _job: Option<Arc<job::Job>>,
 }
 
 impl Drop for ChildGuard<'_> {
     fn drop(&mut self) {
-        let mut running = self.registry.lock();
-        if let Some(i) = running.iter().position(|e| e.pid == self.pid) {
-            running.swap_remove(i);
+        self.registry.remove(self.pid);
+        if let Some(op) = &self.op {
+            op.remove(self.pid);
         }
     }
 }
 
 impl Registry {
     pub const fn new() -> Self {
+        Self::with_message("操作已中止：程式正在關閉")
+    }
+
+    const fn with_message(closed_message: &'static str) -> Self {
         Self {
             running: Mutex::new(Vec::new()),
             closed: AtomicBool::new(false),
+            closed_message,
         }
     }
 
@@ -89,10 +115,17 @@ impl Registry {
         self.running.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// [`Registry::kill_all`] 之後回傳 Err：不得再啟動新的子行程。
+    fn remove(&self, pid: u32) {
+        let mut running = self.lock();
+        if let Some(i) = running.iter().position(|e| e.pid == pid) {
+            running.swap_remove(i);
+        }
+    }
+
+    /// [`Registry::kill_all`] 之後回傳 [`Aborted`]：不得再啟動新的子行程。
     pub fn ensure_open(&self) -> Result<()> {
-        if self.closed.load(Ordering::SeqCst) {
-            bail!("操作已中止：程式正在關閉");
+        if self.is_closed() {
+            return Err(Aborted(self.closed_message).into());
         }
         Ok(())
     }
@@ -101,23 +134,33 @@ impl Registry {
         self.closed.load(Ordering::SeqCst)
     }
 
+    pub fn register(&self, child: &Child) -> ChildGuard<'_> {
+        self.register_with(child, None)
+    }
+
+    /// 同時登記到 `self` 與 `op`，任一邊中止都會結束這個子行程。
+    ///
     /// 先放進登記表再讀 `closed`，與 `kill_all` 的「先設 `closed` 再讀登記表」相反：
     /// 兩邊交錯時至少有一邊會看到對方，子行程不會漏殺。不得調換這兩步的順序。
-    pub fn register(&self, child: &Child) -> ChildGuard<'_> {
+    pub fn register_with(&self, child: &Child, op: Option<&Cancel>) -> ChildGuard<'_> {
         let entry = Entry {
             pid: child.id(),
             job: job::Job::assign(child).map(Arc::new),
         };
-        let guard = ChildGuard {
-            registry: self,
-            pid: entry.pid,
-            _job: entry.job.clone(),
-        };
+        let op = op.map(|c| c.0.clone());
         self.lock().push(entry.clone());
-        if self.closed.load(Ordering::SeqCst) {
+        if let Some(op) = &op {
+            op.lock().push(entry.clone());
+        }
+        if self.is_closed() || op.as_ref().is_some_and(|o| o.is_closed()) {
             entry.kill();
         }
-        guard
+        ChildGuard {
+            registry: self,
+            op,
+            pid: entry.pid,
+            _job: entry.job,
+        }
     }
 
     /// 結束所有登記中的子行程，之後 `ensure_open` 一律失敗、新登記的子行程立刻被結束。
@@ -137,7 +180,39 @@ impl Default for Registry {
     }
 }
 
-/// [`kill_all`] 之後回傳 Err。啟動子行程前呼叫；子行程被中止後也用它把結果轉成錯誤。
+/// 單一作業的中止開關。複製出來的都是同一個開關；交給這個作業啟動的每一個 rustic
+/// （[`crate::rustic::Rustic::with_cancel`]）。
+#[derive(Clone)]
+pub struct Cancel(Arc<Registry>);
+
+impl Cancel {
+    pub fn new() -> Self {
+        Self(Arc::new(Registry::with_message("操作已中止")))
+    }
+
+    /// 結束這個作業目前的子行程，之後它不能再啟動新的子行程。不可復原。
+    /// Windows 的 job 建立失敗時會等 `taskkill` 結束，不要在 UI 執行緒上呼叫。
+    pub fn cancel(&self) {
+        self.0.kill_all();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.is_closed()
+    }
+
+    /// [`Cancel::cancel`] 之後回傳 [`Aborted`]。
+    pub fn ensure_open(&self) -> Result<()> {
+        self.0.ensure_open()
+    }
+}
+
+impl Default for Cancel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// [`kill_all`] 之後回傳 [`Aborted`]。啟動子行程前呼叫；子行程被中止後也用它把結果轉成錯誤。
 pub fn ensure_open() -> Result<()> {
     GLOBAL.ensure_open()
 }
@@ -148,9 +223,9 @@ pub fn is_closed() -> bool {
 }
 
 /// spawn 後立刻登記，wait 結束後解除；回傳的 guard drop 時解除。
-/// [`kill_all`] 已呼叫過時，剛登記的子行程會立刻被結束。
-pub fn register(child: &Child) -> ChildGuard<'static> {
-    GLOBAL.register(child)
+/// [`kill_all`] 已呼叫過、或 `op` 已中止時，剛登記的子行程會立刻被結束。
+pub fn register(child: &Child, op: Option<&Cancel>) -> ChildGuard<'static> {
+    GLOBAL.register_with(child, op)
 }
 
 /// 結束所有登記中的子行程。Windows 結束整個 job，連子孫（rustic 啟動的 rclone）
@@ -319,6 +394,24 @@ mod tests {
         let child = long_running();
         let _guard = reg.register(&child);
         assert!(!exits_within_5s(child).success());
+    }
+
+    /// 失敗代表按「中止」後作業的 rustic 還在跑、中止的作業還能啟動下一個 rustic，
+    /// 或中止單一作業連帶讓其他作業不能再啟動子行程。
+    #[test]
+    fn cancel_ends_only_its_own_children() {
+        let reg = Registry::new();
+        let cancel = Cancel::new();
+        let child = long_running();
+        let _guard = reg.register_with(&child, Some(&cancel));
+        cancel.cancel();
+        assert!(!exits_within_5s(child).success());
+        assert!(is_aborted(&cancel.ensure_open().unwrap_err()));
+        assert!(reg.ensure_open().is_ok());
+
+        let late = long_running();
+        let _late = reg.register_with(&late, Some(&cancel));
+        assert!(!exits_within_5s(late).success());
     }
 
     /// 模擬 rustic abort 後留下 rclone：cmd 先等約 1 秒（讓 register 先把它放進 job），

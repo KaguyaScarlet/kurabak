@@ -3,10 +3,13 @@
 
 use std::collections::HashMap;
 
+use gpui_kit::component::button::*;
+use gpui_kit::component::*;
 use gpui_kit::*;
 use jiff::civil::DateTime;
 use rustic_helper::history::TaskKind;
 use rustic_helper::paths::Layout;
+use rustic_helper::process::Cancel;
 use rustic_helper::task::RunningTask;
 
 use crate::applog;
@@ -59,6 +62,20 @@ pub struct Running {
     pub kind: OpKind,
     pub progress: Option<BackupProgress>,
     started: DateTime,
+    /// 空間用量不能中止，為 None。
+    cancel: Option<Cancel>,
+}
+
+impl Running {
+    /// 可以按「中止」：可中止的種類，且還沒中止過。
+    pub fn can_abort(&self) -> bool {
+        self.cancel.as_ref().is_some_and(|c| !c.is_cancelled())
+    }
+
+    /// 已按下「中止」，等作業收尾中。
+    pub fn aborting(&self) -> bool {
+        self.cancel.as_ref().is_some_and(Cancel::is_cancelled)
+    }
 }
 
 /// 空間用量的結果與取得時間；失敗時是錯誤全文。
@@ -72,35 +89,33 @@ struct Ops {
 
 impl Ops {
     /// 開始空間用量時清掉該 job 上一次的結果。`started` 是作業開始時間。
+    /// 回傳要交給作業的中止開關；空間用量不能中止，為 None。
     fn start(
         &mut self,
         job: &str,
         kind: OpKind,
         cli_running: &[RunningTask],
         started: DateTime,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Option<Cancel>, &'static str> {
         can_start(job, kind, self.running.get(job).map(|r| r.kind), cli_running)?;
         if kind == OpKind::Usage {
             self.usage.remove(job);
         }
+        let cancel = (kind != OpKind::Usage).then(Cancel::new);
         self.running.insert(
             job.to_string(),
             Running {
                 kind,
                 progress: None,
                 started,
+                cancel: cancel.clone(),
             },
         );
-        Ok(())
+        Ok(cancel)
     }
 
-    /// 操作結束時回傳它的種類、開始時間與結果。`at` 是空間用量結果的取得時間。
-    fn apply(
-        &mut self,
-        job: &str,
-        ev: OpEvent,
-        at: DateTime,
-    ) -> Option<(OpKind, DateTime, Result<(), String>)> {
+    /// 操作結束時回傳 [`OpsEvent::Finished`]。`at` 是空間用量結果的取得時間。
+    fn apply(&mut self, job: &str, ev: OpEvent, at: DateTime) -> Option<OpsEvent> {
         let run = self.running.get_mut(job)?;
         match ev {
             OpEvent::Progress(p) => run.progress = Some(p),
@@ -112,7 +127,13 @@ impl Ops {
                 if let (OpKind::Usage, Err(e)) = (run.kind, &res) {
                     self.usage.insert(job.to_string(), Err(e.clone()));
                 }
-                return Some((run.kind, run.started, res));
+                return Some(OpsEvent::Finished {
+                    job: job.to_string(),
+                    kind: run.kind,
+                    result: res,
+                    started: run.started,
+                    aborted: run.aborting(),
+                });
             }
         }
         None
@@ -127,6 +148,8 @@ pub enum OpsEvent {
         result: Result<(), String>,
         /// 作業開始時間
         started: DateTime,
+        /// 使用者按了「中止」。不算失敗：不顯示在提示列，也不發通知。
+        aborted: bool,
     },
 }
 
@@ -134,9 +157,9 @@ impl OpsEvent {
     /// 備份、維護、verify 失敗時要顯示在提示列的字句。失敗不一定有歷程可看（任務 log 建立
     /// 失敗、執行緒異常結束），所以一律顯示。空間用量的失敗由 job 頁的用量欄顯示，不在此列。
     pub fn failure_notice(&self) -> Option<String> {
-        let OpsEvent::Finished { job, kind, result, .. } = self;
+        let OpsEvent::Finished { job, kind, result, aborted, .. } = self;
         let err = result.as_ref().err()?;
-        if *kind == OpKind::Usage {
+        if *kind == OpKind::Usage || *aborted {
             return None;
         }
         let first = err.lines().next().unwrap_or_default();
@@ -174,9 +197,9 @@ impl OpsState {
             return Err("找不到資料目錄，無法執行".into());
         };
         let started = jiff::Zoned::now().datetime();
-        self.ops.start(&job, kind, cli_running, started).map_err(String::from)?;
+        let cancel = self.ops.start(&job, kind, cli_running, started).map_err(String::from)?;
         cx.notify();
-        let rx = match actions::spawn(layout, job.clone(), kind, manual) {
+        let rx = match actions::spawn(layout, job.clone(), kind, manual, cancel) {
             Ok(rx) => rx,
             Err(e) => {
                 let msg = format!("無法建立執行緒：{e}");
@@ -203,15 +226,73 @@ impl OpsState {
 
     fn on_event(&mut self, job: &str, ev: OpEvent, cx: &mut Context<Self>) {
         let at = jiff::Zoned::now().datetime();
-        if let Some((kind, started, result)) = self.ops.apply(job, ev, at) {
-            cx.emit(OpsEvent::Finished {
-                job: job.to_string(),
-                kind,
-                result,
-                started,
-            });
+        if let Some(ev) = self.ops.apply(job, ev, at) {
+            cx.emit(ev);
         }
         cx.notify();
+    }
+
+    /// 中止 `job` 開始於 `started` 的作業。確認視窗開著時作業可能已經結束、甚至換成了
+    /// 下一個作業，所以用開始時間認人。
+    pub fn abort(&mut self, job: &str, started: DateTime, cx: &mut Context<Self>) {
+        let Some(run) = self.ops.running.get(job).filter(|r| r.started == started) else {
+            return;
+        };
+        let Some(cancel) = run.cancel.clone() else {
+            return;
+        };
+        applog::line(&format!("{job}：使用者中止{}", run.kind.label()));
+        // job 建立失敗時 cancel 會等 taskkill，不能卡住 UI；做完再重繪，按鈕才會變成「中止中…」。
+        let task = cx.background_executor().spawn(async move { cancel.cancel() });
+        cx.spawn(async move |this, cx| {
+            task.await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
+    }
+
+    /// 詢問後中止 `job` 目前的作業。
+    pub fn confirm_abort(ops: &Entity<Self>, job: &str, window: &mut Window, cx: &mut App) {
+        let Some(run) = ops.read(cx).running(job) else {
+            return;
+        };
+        let (kind, started) = (run.kind, run.started);
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("中止 {job} 的{}？", kind.label()),
+            Some("目前的進度會捨棄，下次執行會重新開始。"),
+            &["中止", "取消"],
+            cx,
+        );
+        let (ops, job) = (ops.clone(), job.to_string());
+        cx.spawn(async move |cx| {
+            if answer.await == Ok(0) {
+                cx.update(|cx| ops.update(cx, |ops, cx| ops.abort(&job, started, cx)));
+            }
+        })
+        .detach();
+    }
+
+    /// `job` 正在執行可中止的作業時的「中止」按鈕；已按過時停用並顯示「中止中…」。
+    pub fn abort_button(ops: &Entity<Self>, job: &str, cx: &App) -> Option<AnyElement> {
+        let run = ops.read(cx).running(job)?;
+        if run.aborting() {
+            let b = Button::new("abort").small().label("中止中…").disabled(true);
+            return Some(b.into_any_element());
+        }
+        if !run.can_abort() {
+            return None;
+        }
+        let (ops, job) = (ops.clone(), job.to_string());
+        Some(
+            Button::new("abort")
+                .small()
+                .danger()
+                .outline()
+                .label("中止")
+                .on_click(move |_, window, cx| Self::confirm_abort(&ops, &job, window, cx))
+                .into_any_element(),
+        )
     }
 
     pub fn running(&self, job: &str) -> Option<&Running> {
@@ -276,24 +357,53 @@ mod tests {
         let at = datetime(2026, 11, 10, 9, 0, 0, 0);
         let mut ops = Ops::default();
         assert!(ops.running.is_empty());
-        assert_eq!(ops.start("a", OpKind::Backup, &[], at), Ok(()));
+        assert!(ops.start("a", OpKind::Backup, &[], at).is_ok());
         assert!(ops.start("a", OpKind::Verify, &[], at).is_err());
-        assert_eq!(ops.start("b", OpKind::Usage, &[], at), Ok(()));
+        assert!(ops.start("b", OpKind::Usage, &[], at).is_ok());
         assert!(!ops.running.is_empty());
 
         assert_eq!(ops.apply("a", OpEvent::Usage(RepoUsage { bytes: 1, snapshots: 1 }), at), None);
         assert_eq!(
             ops.apply("a", OpEvent::Done(Ok(())), at),
-            Some((OpKind::Backup, at, Ok(())))
+            Some(finished("a", OpKind::Backup, at, Ok(()), false))
         );
         assert!(!ops.running.contains_key("a"));
         assert!(!ops.running.is_empty());
         assert_eq!(
             ops.apply("b", OpEvent::Done(Err("boom".into())), at),
-            Some((OpKind::Usage, at, Err("boom".into())))
+            Some(finished("b", OpKind::Usage, at, Err("boom".into()), false))
         );
         assert!(ops.running.is_empty());
-        assert_eq!(ops.start("a", OpKind::Verify, &[], at), Ok(()));
+        assert!(ops.start("a", OpKind::Verify, &[], at).is_ok());
+    }
+
+    fn finished(
+        job: &str,
+        kind: OpKind,
+        started: DateTime,
+        result: Result<(), String>,
+        aborted: bool,
+    ) -> OpsEvent {
+        OpsEvent::Finished { job: job.into(), kind, result, started, aborted }
+    }
+
+    /// 失敗代表按了「中止」的作業被當成失敗（提示列與通知會報錯），中止後按鈕還能再按，
+    /// 或空間用量也出現「中止」按鈕。
+    #[::core::prelude::v1::test]
+    fn aborted_op_is_not_a_failure() {
+        let at = datetime(2026, 11, 10, 9, 0, 0, 0);
+        let mut ops = Ops::default();
+        let cancel = ops.start("a", OpKind::Maintain, &[], at).unwrap().unwrap();
+        assert!(ops.running["a"].can_abort());
+        cancel.cancel();
+        assert!(!ops.running["a"].can_abort());
+        assert!(ops.running["a"].aborting());
+        let ev = ops.apply("a", OpEvent::Done(Err("操作已中止".into())), at).unwrap();
+        assert_eq!(ev, finished("a", OpKind::Maintain, at, Err("操作已中止".into()), true));
+        assert_eq!(ev.failure_notice(), None);
+
+        assert!(ops.start("a", OpKind::Usage, &[], at).unwrap().is_none());
+        assert!(!ops.running["a"].can_abort());
     }
 
     /// 失敗代表空間用量的結果或失敗原因沒有留給畫面顯示、其他操作的失敗被當成空間用量的失敗，
@@ -322,7 +432,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn failure_notice_shows_first_line_of_error() {
         let started = datetime(2026, 11, 10, 9, 0, 0, 0);
-        let ev = |kind, result| OpsEvent::Finished { job: "a".into(), kind, result, started };
+        let ev = |kind, result| finished("a", kind, started, result, false);
         assert_eq!(
             ev(OpKind::Backup, Err("無法建立任務 log：權限不足\n詳細".into())).failure_notice(),
             Some("a：備份失敗：無法建立任務 log：權限不足".into())

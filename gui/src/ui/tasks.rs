@@ -817,6 +817,14 @@ impl TasksView {
                     .child(pair(result_label, result.unwrap_or_else(|| "—".into()), fg)),
             );
         let can_retry = is_failure(it.state) && retry_kind(it.kind).is_some();
+        // 任務紀錄不知道是哪個程式啟動的；同一個 job 正在跑同種的 GUI 作業，就當成是它。
+        let gui_run = it.state == TaskState::Running
+            && self
+                .ops
+                .read(cx)
+                .running(&it.job)
+                .is_some_and(|r| retry_kind(it.kind) == Some(r.kind));
+        let abort = gui_run.then(|| OpsState::abort_button(&self.ops, &it.job, cx)).flatten();
         let tools = h_flex()
             .gap_2()
             .child(div().w(px(220.)).child(Input::new(&self.search).small()))
@@ -850,7 +858,8 @@ impl TasksView {
                         .label("重試")
                         .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
                 )
-            });
+            })
+            .children(abort);
         v_flex()
             .size_full()
             .min_w_0()

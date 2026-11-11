@@ -251,7 +251,7 @@ impl TaskRun {
                         crate::rustic::explain_failure(&String::from_utf8_lossy(&log))
                     })
                     .map(str::to_string);
-                let res = if crate::process::is_closed() {
+                let res = if crate::process::is_closed() || crate::process::is_aborted(e) {
                     TaskResult::Cancelled
                 } else {
                     TaskResult::Failed
@@ -571,6 +571,20 @@ mod tests {
             crate::rustic::explain_failure(msg)
         );
         assert!(history::load(&p).unwrap().records.iter().any(|r| r.id == rec.id));
+    }
+
+    /// 失敗代表使用者在 GUI 按「中止」的作業被記成失敗，會出現在「僅顯示失敗」並發失敗通知。
+    #[test]
+    fn aborted_task_is_recorded_as_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = job(&dir);
+        let t = TaskRun::start(&p, TaskKind::Maintain, true).unwrap();
+        let cancel = crate::process::Cancel::new();
+        cancel.cancel();
+        let err = cancel.ensure_open().unwrap_err().context("prune 失敗");
+        let rec = t.finish(&Err(err)).unwrap();
+        assert_eq!(rec.result, TaskResult::Cancelled);
+        assert!(read_log(&p, &t).contains("✘ 維護已中止"));
     }
 
     /// 失敗代表執行中的任務在 GUI 看不到，或結束後還顯示執行中。

@@ -8,6 +8,7 @@ use anyhow::{Context, Result, anyhow, bail};
 
 use crate::job::InitParams;
 use crate::paths::{Layout, write_text};
+use crate::process::Cancel;
 use crate::profile::check_repository;
 use crate::report::{self, Reporter};
 use crate::history::TaskKind;
@@ -63,8 +64,11 @@ fn rustic_for(
     name: &str,
     r: &Arc<dyn Reporter>,
     task: &Option<Arc<TaskRun>>,
+    cancel: Option<&Cancel>,
 ) -> Rustic {
-    let rustic = Rustic::new(layout, name).with_reporter(r.clone());
+    let rustic = Rustic::new(layout, name)
+        .with_reporter(r.clone())
+        .with_cancel(cancel.cloned());
     match task {
         Some(t) => rustic.with_task(t.clone()),
         None => rustic,
@@ -104,7 +108,7 @@ fn init_inner(
     )?;
     paths.create_dirs()?;
 
-    let rustic = rustic_for(layout, name, r, task);
+    let rustic = rustic_for(layout, name, r, task, None);
     rustic.warn_if_too_old()?;
 
     ensure_password_file(&paths.password_file(), &**r)?;
@@ -218,7 +222,7 @@ fn seed_inner(
     profile.check_sources_exist()?;
     profile.check_iglobs()?;
     let paths = layout.job(name);
-    let rustic = rustic_for(layout, name, r, task);
+    let rustic = rustic_for(layout, name, r, task, None);
 
     for attempt in 1..=max_attempts {
         r.info(&format!("\n── 種子備份，第 {attempt}/{max_attempts} 次嘗試 ──"));
@@ -295,7 +299,7 @@ fn record_failure(
 
 /// 增量備份（排程用）。
 pub fn backup(layout: &Layout, name: &str, dry_run: bool) -> Result<()> {
-    let opts = BackupOpts { dry_run, json_progress: false, manual: false };
+    let opts = BackupOpts { dry_run, json_progress: false, manual: false, cancel: None };
     backup_with(layout, name, opts, report::terminal())
 }
 
@@ -306,6 +310,7 @@ pub struct BackupOpts {
     pub json_progress: bool,
     /// 由使用者手動觸發（GUI），而非排程。
     pub manual: bool,
+    pub cancel: Option<Cancel>,
 }
 
 pub fn backup_with(
@@ -338,7 +343,7 @@ fn backup_inner(
     profile.check_sources_exist()?;
     profile.check_iglobs()?;
     let paths = layout.job(name);
-    let rustic = rustic_for(layout, name, r, task);
+    let rustic = rustic_for(layout, name, r, task, opts.cancel.as_ref());
     let mut args = vec!["backup"];
     if opts.dry_run {
         args.push("--dry-run");
@@ -357,18 +362,19 @@ fn backup_inner(
 
 /// forget + prune + check。
 pub fn maintain(layout: &Layout, name: &str) -> Result<()> {
-    maintain_with(layout, name, false, report::terminal())
+    maintain_with(layout, name, false, None, report::terminal())
 }
 
 pub fn maintain_with(
     layout: &Layout,
     name: &str,
     manual: bool,
+    cancel: Option<Cancel>,
     r: Arc<dyn Reporter>,
 ) -> Result<()> {
     let mut site = FailureSite::new("forget");
     let (task, r) = begin_task(layout, name, TaskKind::Maintain, manual, r);
-    let result = maintain_inner(layout, name, &r, &task, &mut site);
+    let result = maintain_inner(layout, name, &r, &task, cancel.as_ref(), &mut site);
     let result = record_failure(layout, name, &site, result);
     finish_task(task, &result);
     result
@@ -379,13 +385,14 @@ fn maintain_inner(
     name: &str,
     r: &Arc<dyn Reporter>,
     task: &Option<Arc<TaskRun>>,
+    cancel: Option<&Cancel>,
     site: &mut FailureSite,
 ) -> Result<()> {
     let profile = load_profile(layout, name)?;
     profile.check_labels(name)?;
     let job = load_job(layout, name)?;
     let paths = layout.job(name);
-    let rustic = rustic_for(layout, name, r, task);
+    let rustic = rustic_for(layout, name, r, task, cancel);
     for (verb, args) in [
         ("forget", vec!["forget"]),
         (
@@ -411,7 +418,7 @@ fn maintain_inner(
 /// 取樣是從**來源路徑**挑檔案而不是從快照列表挑：這樣比對的兩邊一邊是磁碟上的真實
 /// 檔案、一邊是 repo 裡的內容，真的驗到了「還原出來的東西跟原檔一樣」。
 pub fn verify(layout: &Layout, name: &str, count: usize) -> Result<()> {
-    verify_with(layout, name, count, false, report::terminal())
+    verify_with(layout, name, count, false, None, report::terminal())
 }
 
 pub fn verify_with(
@@ -419,11 +426,12 @@ pub fn verify_with(
     name: &str,
     count: usize,
     manual: bool,
+    cancel: Option<Cancel>,
     r: Arc<dyn Reporter>,
 ) -> Result<()> {
     let site = FailureSite::new("verify");
     let (task, r) = begin_task(layout, name, TaskKind::Verify, manual, r);
-    let mut result = verify_inner(layout, name, count, &r, &task);
+    let mut result = verify_inner(layout, name, count, &r, &task, cancel.as_ref());
     if result.is_ok() {
         result = Status::record_ok(&layout.job(name), "verify");
     }
@@ -438,9 +446,10 @@ fn verify_inner(
     count: usize,
     r: &Arc<dyn Reporter>,
     task: &Option<Arc<TaskRun>>,
+    cancel: Option<&Cancel>,
 ) -> Result<()> {
     let profile = load_profile(layout, name)?;
-    let rustic = rustic_for(layout, name, r, task);
+    let rustic = rustic_for(layout, name, r, task, cancel);
 
     r.info("從來源路徑挑選檔案…");
     let samples = sample_files(&profile.sources(), count * 3, 8 * 1024 * 1024);
@@ -822,7 +831,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("沒有這個來源");
         let layout = layout_with_profile(dir.path(), &format!("{:?}", missing.display().to_string()));
-        let opts = BackupOpts { dry_run: false, json_progress: false, manual: true };
+        let opts = BackupOpts { dry_run: false, json_progress: false, manual: true, cancel: None };
         let err = backup_with(&layout, "j", opts, quiet()).unwrap_err();
 
         let history = crate::history::load(&layout.job("j")).unwrap();
@@ -842,7 +851,7 @@ mod tests {
     fn unknown_job_creates_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let layout = Layout::new(dir.path().join("root"), dir.path().join("cfg"));
-        assert!(maintain_with(&layout, "nope", false, quiet()).is_err());
+        assert!(maintain_with(&layout, "nope", false, None, quiet()).is_err());
         assert!(!layout.job("nope").dir().exists());
     }
 
@@ -854,7 +863,7 @@ mod tests {
         std::fs::create_dir_all(&src).unwrap();
         let layout = layout_with_profile(dir.path(), &format!("{:?}", src.display().to_string()));
         let _fake = crate::test_support::FakeRustic::new(&["ok"], &[], 0);
-        let opts = BackupOpts { dry_run: true, json_progress: false, manual: false };
+        let opts = BackupOpts { dry_run: true, json_progress: false, manual: false, cancel: None };
         backup_with(&layout, "j", opts, quiet()).unwrap();
         assert!(crate::history::load(&layout.job("j")).unwrap().records.is_empty());
     }

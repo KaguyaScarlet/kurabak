@@ -29,6 +29,7 @@ pub struct Rustic {
     paths: JobPaths,
     reporter: Arc<dyn Reporter>,
     task: Option<Arc<TaskRun>>,
+    cancel: Option<process::Cancel>,
 }
 
 /// 一次子行程執行的結果。
@@ -84,6 +85,22 @@ impl Rustic {
             paths: layout.job(name),
             reporter: report::terminal(),
             task: None,
+            cancel: None,
+        }
+    }
+
+    /// `c` 中止後，進行中的 rustic 被結束、之後的呼叫一律回傳 [`process::Aborted`]。
+    pub fn with_cancel(mut self, c: Option<process::Cancel>) -> Self {
+        self.cancel = c;
+        self
+    }
+
+    /// 程式正在結束或這個作業已中止時回傳 [`process::Aborted`]。
+    fn ensure_open(&self) -> Result<()> {
+        process::ensure_open()?;
+        match &self.cancel {
+            Some(c) => c.ensure_open(),
+            None => Ok(()),
         }
     }
 
@@ -148,7 +165,7 @@ impl Rustic {
     /// 擷取原始位元組的 stdout（`dump` 出來的是檔案內容，不是文字）。
     pub fn capture_bytes(&self, verb: &str, args: &[&str]) -> Result<RunBytes> {
         self.check_profile()?;
-        process::ensure_open()?;
+        self.ensure_open()?;
         let mut child = process::command(&self.exe)
             .arg("-P")
             .arg(&self.profile)
@@ -158,7 +175,7 @@ impl Rustic {
             .stderr(Stdio::piped())
             .spawn()
             .with_context(|| format!("執行 {} 失敗", self.exe.display()))?;
-        let guard = process::register(&child);
+        let guard = process::register(&child, self.cancel.as_ref());
         let stdout_handle = read_all(child.stdout.take().expect("已要求 piped"));
         let stderr_handle = read_all(child.stderr.take().expect("已要求 piped"));
         let status = child
@@ -179,9 +196,9 @@ impl Rustic {
             None if !status.success() => self.write_log(verb, &stderr).ok(),
             None => None,
         };
-        // 被 kill_all 中止的結果不能當成 rustic 自己的失敗：verify 會把它報成「不在最新快照裡」
+        // 被中止的結果不能當成 rustic 自己的失敗：verify 會把它報成「不在最新快照裡」
         // 然後去 dump 下一個檔案。
-        process::ensure_open()?;
+        self.ensure_open()?;
         Ok(RunBytes {
             status,
             stdout,
@@ -193,7 +210,7 @@ impl Rustic {
     /// `stream_to_terminal` 同時控制 stdout 與 stderr 的即時轉發：備份要看得到進度，
     /// 查詢類指令則只要拿到結果。兩股輸出無論如何都會被收集起來。
     fn spawn(&self, verb: &str, args: &[&str], stream_to_terminal: bool) -> Result<Run> {
-        process::ensure_open()?;
+        self.ensure_open()?;
         let mut cmd = process::command(&self.exe);
         cmd.arg("-P").arg(&self.profile).args(args);
         cmd.stdin(Stdio::null())
@@ -206,7 +223,7 @@ impl Rustic {
                 self.exe.display()
             )
         })?;
-        let guard = process::register(&child);
+        let guard = process::register(&child, self.cancel.as_ref());
 
         let stderr_handle = {
             let stderr = child.stderr.take().expect("已要求 piped");
@@ -264,8 +281,8 @@ impl Rustic {
             None if !status.success() => self.write_log(verb, &stderr).ok(),
             None => None,
         };
-        // 同 capture_bytes：被 kill_all 中止的結果改成錯誤回傳。
-        process::ensure_open()?;
+        // 同 capture_bytes：被中止的結果改成錯誤回傳。
+        self.ensure_open()?;
         Ok(Run {
             status,
             stderr,
@@ -284,7 +301,7 @@ impl Rustic {
 
     /// `rustic --version` 的輸出，例如 `rustic 0.11.4`。
     pub fn version(&self) -> Result<String> {
-        process::ensure_open()?;
+        self.ensure_open()?;
         let out = process::command(&self.exe)
             .arg("--version")
             .output()
@@ -621,6 +638,18 @@ mod tests {
             paths.resolve_log("logs/backup-1.log"),
             paths.dir().join("logs").join("backup-1.log")
         );
+    }
+
+    /// 失敗代表作業中止後還會啟動下一個 rustic（例如 prune 被中止後又跑 check）。
+    #[test]
+    fn cancelled_rustic_refuses_to_start() {
+        let _fake = FakeRustic::new(&[], &[], 0);
+        let (_dir, layout) = job_fixture("j");
+        let cancel = process::Cancel::new();
+        cancel.cancel();
+        let rustic = Rustic::new(&layout, "j").with_cancel(Some(cancel));
+        assert!(process::is_aborted(&rustic.run("check", &["check"]).unwrap_err()));
+        assert!(process::is_aborted(&rustic.capture_bytes("dump", &["dump"]).unwrap_err()));
     }
 
     /// 失敗代表任務的 rustic 輸出沒有進任務 log，或又在 state/ 多寫了一份零碎 log。

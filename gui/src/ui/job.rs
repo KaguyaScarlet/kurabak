@@ -406,6 +406,7 @@ impl JobView {
             .child(backup)
             .child(maint)
             .child(verify)
+            .children(OpsState::abort_button(&self.ops, &self.name, cx))
             .child(usage)
             .child(
                 Button::new("restore")
