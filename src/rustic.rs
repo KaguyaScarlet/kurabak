@@ -3,7 +3,7 @@
 //! 不直接用 `rustic_core`：保留 `rustic -P d-drive snapshots` 這條手動逃生口，
 //! 而且 `rustic_core` 自述 API 仍在 early stage。
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -149,7 +149,7 @@ impl Rustic {
     pub fn capture_bytes(&self, verb: &str, args: &[&str]) -> Result<RunBytes> {
         self.check_profile()?;
         process::ensure_open()?;
-        let child = process::command(&self.exe)
+        let mut child = process::command(&self.exe)
             .arg("-P")
             .arg(&self.profile)
             .args(args)
@@ -159,11 +159,16 @@ impl Rustic {
             .spawn()
             .with_context(|| format!("執行 {} 失敗", self.exe.display()))?;
         let guard = process::register(&child);
-        let out = child
-            .wait_with_output()
+        let stdout_handle = read_all(child.stdout.take().expect("已要求 piped"));
+        let stderr_handle = read_all(child.stderr.take().expect("已要求 piped"));
+        let status = child
+            .wait()
             .with_context(|| format!("執行 {} 失敗", self.exe.display()))?;
+        // 必須在 join 之前：見 ChildGuard。
         drop(guard);
-        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        let stdout = stdout_handle.join().unwrap_or_default();
+        let stderr = stderr_handle.join().unwrap_or_default();
+        let stderr = String::from_utf8_lossy(&stderr).into_owned();
         let log = match &self.task {
             Some(t) => {
                 for l in stderr.lines() {
@@ -171,15 +176,15 @@ impl Rustic {
                 }
                 Some(t.log_path())
             }
-            None if !out.status.success() => self.write_log(verb, &stderr).ok(),
+            None if !status.success() => self.write_log(verb, &stderr).ok(),
             None => None,
         };
         // 被 kill_all 中止的結果不能當成 rustic 自己的失敗：verify 會把它報成「不在最新快照裡」
         // 然後去 dump 下一個檔案。
         process::ensure_open()?;
         Ok(RunBytes {
-            status: out.status,
-            stdout: out.stdout,
+            status,
+            stdout,
             stderr,
             log,
         })
@@ -249,6 +254,7 @@ impl Rustic {
 
         let status = child.wait().context("等待 rustic 結束失敗")?;
         // wait 回傳後 pid 就可能被系統重用；登記留到 join 之後，kill_all 會殺到無關的行程。
+        // 也必須在 join 之前：見 ChildGuard。
         drop(guard);
         let stderr = stderr_handle.join().unwrap_or_default();
         let stdout = stdout_handle.join().unwrap_or_default();
@@ -310,6 +316,14 @@ impl Rustic {
         }
         Ok(())
     }
+}
+
+fn read_all(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = r.read_to_end(&mut buf);
+        buf
+    })
 }
 
 /// 純數字比較，看不懂的部分一律當成「不低於」，寧可不警告也不要誤報。

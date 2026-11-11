@@ -31,6 +31,15 @@ jiff = "0.2"
 getrandom = "0.3"
 serde_json = "1"
 
+[target.'cfg(windows)'.dependencies]
+# 0.61 的 rust-version 為 1.71
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
 # rustic-rs 只用於測試：把模板代換後的 profile 餵給 rustic 真正的 RusticConfig 反序列化。
 # 放 dev-dependency 的理由見 DESIGN.md §14。
 [dev-dependencies]
