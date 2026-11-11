@@ -383,11 +383,15 @@ fn maintain_inner(
 ) -> Result<()> {
     let profile = load_profile(layout, name)?;
     profile.check_labels(name)?;
+    let job = load_job(layout, name)?;
     let paths = layout.job(name);
     let rustic = rustic_for(layout, name, r, task);
     for (verb, args) in [
         ("forget", vec!["forget"]),
-        ("prune", vec!["prune"]),
+        (
+            "prune",
+            vec!["prune", "--max-unused", job.prune.max_unused.as_str()],
+        ),
         ("check", vec!["check"]),
     ] {
         r.info(&format!("\n── {verb} ──"));

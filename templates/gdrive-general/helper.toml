@@ -31,3 +31,10 @@ pack-size = '128MiB'
 pack-growfactor = 32
 # zstd 預設等級。文字類資料通常能壓到三成以下，上傳量的節省遠大於 CPU 成本。
 compression = 6
+
+# 維護時傳給 `rustic prune` 的參數（rustic 的 profile 沒有 prune 區段）。
+[prune]
+# 容許 repo 裡未使用的空間占多少，超過才把部分使用的 pack 下載、重新打包、再上傳。
+# Drive 的傳輸受頻寬上限限制，rustic 預設的 5% 可能為了回收幾百 GiB 搬動數 TiB；
+# 多占一些 Drive 空間換得幾乎不重打包。可寫百分比、大小（例如 '100GiB'）或 'unlimited'。
+max-unused = '20%'

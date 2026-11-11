@@ -20,3 +20,10 @@ maintain = '{{maintain}}'
 # 舊 pack 要全量 repack，等於重傳整個 repo。已經 init 過的 repo 改這裡沒有作用。
 # 省略的項目沿用 rustic 的預設。可用的鍵：chunk-size、pack-size、pack-growfactor、compression。
 [init]
+
+# 維護時傳給 `rustic prune` 的參數（rustic 的 profile 沒有 prune 區段）。
+[prune]
+# 容許 repo 裡未使用的空間占多少，超過才把部分使用的 pack 下載、重新打包、再上傳。
+# 越大越少搬資料，代價是多占一些空間。可寫百分比、大小（例如 '100GiB'）或 'unlimited'。
+# 省略時為 20%；rustic 自己的預設是 5%。
+max-unused = '20%'

@@ -1,4 +1,4 @@
-//! `helper.toml`：rustic 不管、但本工具需要的設定 —— 排程時間與 init 參數（DESIGN.md §6）。
+//! `helper.toml`：rustic 不管、但本工具需要的設定 —— 排程時間、init 與 prune 參數（DESIGN.md §6）。
 //!
 //! 其餘設定都在 rustic 自己的 profile 裡，由 [`crate::profile`] 讀取。
 
@@ -26,6 +26,29 @@ pub struct Job {
     // ⚠ 以下都是 TOML table。新增頂層欄位要加在這一行之上。
     #[serde(default)]
     pub init: InitParams,
+    #[serde(default)]
+    pub prune: PruneParams,
+}
+
+/// 維護時傳給 `rustic prune` 的參數。rustic 的 profile 沒有 prune 區段，只能從命令列傳。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct PruneParams {
+    #[serde(default = "default_max_unused")]
+    pub max_unused: String,
+}
+
+impl Default for PruneParams {
+    fn default() -> Self {
+        Self {
+            max_unused: default_max_unused(),
+        }
+    }
+}
+
+/// rustic 的預設 5% 在雲端 repo 上常為了回收少量空間重傳大量 pack。
+fn default_max_unused() -> String {
+    "20%".to_string()
 }
 
 /// init 時才能決定、之後不可改的參數。省略的項目交給 rustic 用自己的預設。
@@ -263,6 +286,14 @@ impl Job {
                 bail!("[init].compression = {c} 超出 rustic 允許的範圍（-7..=22）");
             }
         }
+        // 大小（例如 '100GiB'）的寫法交給 rustic 解析；百分比寫錯在這裡就擋下，
+        // 免得要等到排程維護的 prune 才失敗。
+        let m = &self.prune.max_unused;
+        if let Some(n) = m.strip_suffix('%') {
+            if n.parse::<u64>().is_err() {
+                bail!("[prune].max-unused = {m:?} 不是合法的百分比，例如 '20%'");
+            }
+        }
         Ok(())
     }
 }
@@ -333,6 +364,23 @@ chunk-size = "2MiB"
         let job = Job::parse(MINIMAL, "d-drive").unwrap();
         assert_eq!(job.name, "d-drive");
         assert_eq!(job.init.chunk_size.as_deref(), Some("2MiB"));
+    }
+
+    /// 失敗代表沒寫 [prune] 的既有 helper.toml 維護時退回 rustic 的 5%，
+    /// 雲端 repo 會為了回收少量空間重傳大量 pack。
+    #[test]
+    fn max_unused_defaults_to_20_percent_and_can_be_overridden() {
+        assert_eq!(Job::parse(MINIMAL, "d").unwrap().prune.max_unused, "20%");
+        let text = format!("{MINIMAL}\n[prune]\nmax-unused = 'unlimited'\n");
+        assert_eq!(Job::parse(&text, "d").unwrap().prune.max_unused, "unlimited");
+    }
+
+    /// 失敗代表百分比寫錯要等到排程維護的 prune 才失敗。
+    #[test]
+    fn rejects_bad_max_unused_percentage() {
+        let text = format!("{MINIMAL}\n[prune]\nmax-unused = '20.5%'\n");
+        let err = format!("{:#}", Job::parse(&text, "d").unwrap_err());
+        assert!(err.contains("max-unused"), "{err}");
     }
 
     /// 少了這道檢查，打錯的 key 會被靜默忽略，該設定沿用預設值而沒有任何提示。

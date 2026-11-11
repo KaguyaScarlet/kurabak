@@ -56,7 +56,7 @@ wizard 會依序問：
 | 檔案 | 內容 |
 |---|---|
 | `%APPDATA%\rustic\config\d-drive.toml` | **rustic profile**：來源、排除清單、保留策略、後端參數。rustic 原生的設定檔，`rustic -P d-drive snapshots` 直接可用 |
-| `%LOCALAPPDATA%\rustic-helper\data\jobs\d-drive\helper.toml` | 排程時間與 init 參數，也就是 rustic 不管的部分。同一個目錄下還有 repo 密碼、cache 與 log |
+| `%LOCALAPPDATA%\rustic-helper\data\jobs\d-drive\helper.toml` | 排程時間、init 與 prune 參數，也就是 rustic 不管的部分。同一個目錄下還有 repo 密碼、cache 與 log |
 
 **兩個檔案都帶註解，下一步之前請先看過一遍。** 特別是 `helper.toml` 的 `[init]`（chunk、pack 大小、壓縮等級），這些參數只能在 init 時決定，之後改不了。
 
@@ -113,7 +113,7 @@ CLI 不負責排程；`backup`、`maintain` 仍可手動執行，常駐的 GUI �
 |---|---|
 | `list` | 列出所有 job、最近一次執行狀態，以及兩個設定檔的路徑 |
 | `backup --job X [--dry-run]` | 增量備份 |
-| `maintain --job X` | forget + prune + check |
+| `maintain --job X` | forget + prune + check；prune 帶 `helper.toml` 的 `[prune].max-unused`（預設 20%） |
 | `verify --job X [--files 5]` | 還原演練 |
 | `doctor [--job X]` | 檢查設定，省略 `--job` 則檢查全部 |
 | `remove --job X` | 移除 job 的設定檔，不動遠端資料 |

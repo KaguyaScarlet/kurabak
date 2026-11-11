@@ -37,7 +37,7 @@
 | 1 | 多個備份工作是否同機共存 | 是 | 三顆碟在同一台 Windows |
 | 2 | repo 拓樸 | **每個 job 一個獨立 repository** | init 參數（chunk／pack／compression）只能在 init 時決定且全 repo 共用；不同性質的資料需要不同調校。跨碟去重收益接近零 |
 | 3 | job 粒度 | 一組來源路徑，可以是整顆碟，也可以是單一資料夾 | |
-| 4 | 設定來源 | **rustic 自己的 profile 就是設定**，直接編輯；rustic 不管的排程時間與 init 參數放 `helper.toml` | 每個值只存在一處，而且那一處就是 rustic 讀的檔案。見 §6 |
+| 4 | 設定來源 | **rustic 自己的 profile 就是設定**，直接編輯；rustic 不管的排程時間、init 與 prune 參數放 `helper.toml` | 每個值只存在一處，而且那一處就是 rustic 讀的檔案。見 §6 |
 | 5 | 命名 | 一個 job 名稱推導 profile 名、label 與 job 目錄 | 見 §5 |
 | 6 | 排除清單 | 共用清單庫 `<root>\excludes\`，profile 以 `iglob-files` 直接引用多份 | 系統層級的排除規則沒理由存在三份；rustic 本來就接受多份清單，不必合併 |
 | 7 | 交付形式 | **Rust 單一執行檔 CLI** | serde 的 `deny_unknown_fields` 驗證 `helper.toml`，且能直接重用 rustic 自己的設定型別在測試裡驗證模板（§3.6）。不支援 VSS 之後，CLI 沒有 Windows 專屬的平台工作；排程改由 GUI 常駐執行（決策 15、18） |
@@ -91,7 +91,7 @@ rclone 的環境變數通則（`--config` → `RCLONE_CONFIG`）成立，且是*
 
 `RusticConfig`、`GlobalOptions`、`[backup]`、`[forget]`、`[repository]` 等全部標了 `#[serde(deny_unknown_fields)]`，多一個欄位就啟動失敗。
 
-所以**排程時間、init 參數必然放在獨立的 `helper.toml`**，不能塞進 rustic 的 profile。唯一能自由放 key 的是型別為 `BTreeMap<String,String>` 的幾個表：`[global.env]`、`[repository.options]`、`[global.metrics-labels]` —— 拿它們存工具的設定會變成 rustic 的環境變數或後端參數，不採用。
+所以**排程時間、init 與 prune 參數必然放在獨立的 `helper.toml`**，不能塞進 rustic 的 profile。唯一能自由放 key 的是型別為 `BTreeMap<String,String>` 的幾個表：`[global.env]`、`[repository.options]`、`[global.metrics-labels]` —— 拿它們存工具的設定會變成 rustic 的環境變數或後端參數，不採用。
 
 ### 3.5 支援的後端與字串格式
 
@@ -147,7 +147,7 @@ rustic.exe                          ← PATH 上任何位置
     ...
   jobs\
     d-drive\
-      helper.toml                   ← 排程時間與 init 參數（手改）
+      helper.toml                   ← 排程時間、init 與 prune 參數（手改）
       secrets\
         repo-password.txt
         repo-config.json            ← init 時匯出，可讀性參考
@@ -236,7 +236,13 @@ chunk-size = '2MiB'
 pack-size = '128MiB'
 pack-growfactor = 32
 compression = 1
+
+# 維護時傳給 rustic prune（rustic 的 profile 沒有 prune 區段）
+[prune]
+max-unused = '20%'
 ```
+
+`[prune].max-unused` 省略時為 20%，不沿用 rustic 的 5%：在 Google Drive 這類慢速後端上，5% 會為了回收少量空間把大量部分使用的 pack 下載、重打包、再上傳（實測一次要搬 1.8 TiB 只回收 365 GiB）。rustic 0.11.4 的設定檔沒有 `[prune]`，`[forget]` 又是 `deny_unknown_fields`，所以只能由本工具從命令列傳。
 
 排程字串只有四種形式：`daily HH:MM`、`every N days HH:MM`（1–365）、`weekly mon,thu HH:MM`、`monthly D HH:MM`（1–28）。由 GUI 的內建排程器解讀（`job::Schedule::next_after`，規則見設計文件 `docs/superpowers/specs/2026-11-10-gui-resident-scheduler-design.md` §3.2）。每月只到 28 號，因為 29–31 號在小月份不存在。「每 N 天」以該 job 最近一次執行的開始時間為基準，沒有紀錄時用程式啟動時間。
 

@@ -23,3 +23,10 @@ maintain = '{{maintain}}'
 chunk-size = '1MiB'
 # zstd 預設等級。本機備份的瓶頸通常是磁碟頻寬而非 CPU，壓縮換得到實際的寫入量下降。
 compression = 6
+
+# 維護時傳給 `rustic prune` 的參數（rustic 的 profile 沒有 prune 區段）。
+[prune]
+# 容許 repo 裡未使用的空間占多少，超過才把部分使用的 pack 讀出、重新打包、再寫回。
+# 本機重打包便宜，空間比較寶貴的話可改成 rustic 自己的預設 '5%'。
+# 可寫百分比、大小（例如 '100GiB'）或 'unlimited'。
+max-unused = '20%'
