@@ -12,7 +12,7 @@ use crate::process::Cancel;
 use crate::profile::check_repository;
 use crate::report::{self, Reporter};
 use crate::history::TaskKind;
-use crate::rustic::{Retry, Rustic, Status, classify_failure, explain_failure, first_error_line};
+use crate::rustic::{Retry, RunFailed, Rustic, Status, classify_failure, explain_failure, first_error_line};
 use crate::task::TaskRun;
 
 use super::{confirm, load_job, load_profile};
@@ -47,10 +47,12 @@ fn begin_task(
 /// 收尾；寫歷程失敗只警告，不蓋掉動詞本身的結果。
 ///
 /// 失敗時先把完整錯誤寫進 log：事前檢查與 verify 的失敗沒有 rustic 輸出，不寫就只剩結尾那行摘要。
+/// rustic 執行失敗的錯誤只寫摘要：它帶的 stderr 尾巴已經逐行寫在 log 裡了。
 fn finish_task(task: Option<Arc<TaskRun>>, result: &Result<()>) {
     if let Some(task) = task {
         if let Err(e) = result {
-            task.line(&format!("{e:#}"));
+            let text = RunFailed::headline_of(e).unwrap_or_else(|| format!("{e:#}"));
+            task.line(&text);
         }
         if let Err(e) = task.finish(result) {
             eprintln!("警告：無法寫入任務歷程：{e:#}");
@@ -844,6 +846,26 @@ mod tests {
         assert!(rec.reason.is_some());
         let log = std::fs::read_to_string(layout.job("j").dir().join(&rec.log)).unwrap();
         assert!(log.contains("以下來源路徑不存在"), "{log}");
+    }
+
+    /// 失敗代表 rustic 失敗時，錯誤帶的 stderr 尾巴又在任務 log 末尾重複一次，
+    /// 或摘要那行沒寫進 log。
+    #[test]
+    fn rustic_failure_tail_is_not_repeated_in_task_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let layout = layout_with_profile(dir.path(), &format!("{:?}", src.display().to_string()));
+        let _fake = crate::test_support::FakeRustic::new(&[], &["[ERROR] boom"], 1);
+        let opts = BackupOpts { dry_run: false, json_progress: false, manual: true, cancel: None };
+        let err = backup_with(&layout, "j", opts, quiet()).unwrap_err();
+        assert!(format!("{err:#}").contains("[ERROR] boom"), "錯誤本身仍要帶 stderr 尾巴");
+
+        let history = crate::history::load(&layout.job("j")).unwrap();
+        let log = std::fs::read_to_string(layout.job("j").dir().join(&history.records[0].log)).unwrap();
+        assert_eq!(log.matches("[ERROR] boom").count(), 1, "{log}");
+        assert!(log.contains("備份 失敗（exit code 1）。"), "{log}");
+        assert!(!log.contains("完整輸出："), "{log}");
     }
 
     /// 失敗代表打錯 job 名稱也會建出 jobs/<名稱>/ 與歷程。

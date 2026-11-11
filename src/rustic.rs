@@ -69,11 +69,38 @@ impl Run {
             Some(p) => format!("\n完整輸出：{}", p.display()),
             None => String::new(),
         };
-        bail!(
-            "{what} 失敗（exit code {}）。\n{}{where_}",
-            self.status.code().unwrap_or(-1),
-            tail.join("\n")
-        )
+        Err(RunFailed {
+            headline: format!("{what} 失敗（exit code {}）。", self.status.code().unwrap_or(-1)),
+            detail: format!("{}{where_}", tail.join("\n")),
+        }
+        .into())
+    }
+}
+
+/// [`Run::require_success`] 的錯誤：第一行是摘要，其後是 stderr 尾巴與完整輸出的位置。
+///
+/// 任務 log 裡已有 rustic 的完整輸出，寫進 log 時只寫摘要（[`RunFailed::headline_of`]）。
+#[derive(Debug)]
+pub struct RunFailed {
+    headline: String,
+    detail: String,
+}
+
+impl std::fmt::Display for RunFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}\n{}", self.headline, self.detail)
+    }
+}
+
+impl std::error::Error for RunFailed {}
+
+impl RunFailed {
+    /// `e` 由 [`RunFailed`] 造成時，回傳不含 stderr 尾巴的錯誤全文（外層的 context 仍保留）。
+    pub fn headline_of(e: &anyhow::Error) -> Option<String> {
+        let rf = e.chain().find_map(|c| c.downcast_ref::<RunFailed>())?;
+        let full = format!("{e:#}");
+        let cut = full.rfind(&rf.detail)?;
+        Some(full[..cut].trim_end().to_string())
     }
 }
 
