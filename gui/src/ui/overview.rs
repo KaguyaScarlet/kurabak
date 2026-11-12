@@ -1,11 +1,11 @@
 //! 首頁總覽：每個 job 一列，含 30 天備份格子、上次成功備份、維護欄與按鈕（設計 §5）。
 //! 資料只讀本機檔案。
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::component::button::*;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -47,8 +47,6 @@ pub struct Overview {
     tray_error_view: Option<Entity<ErrorPanel>>,
     /// 讀取 `settings.toml` 失敗（[`AppState::settings_error`]）
     settings_error_view: Option<Entity<ErrorPanel>>,
-    /// 每個 job 底下的錯誤面板，以內容為鍵，內容不變就沿用同一個（保留選取狀態）。
-    row_errors: HashMap<String, (String, Entity<ErrorPanel>)>,
     loading: bool,
     /// 讀取中又被要求重新讀取：讀取開始後才寫入的檔案要再讀一次
     reload_again: bool,
@@ -170,7 +168,7 @@ pub(crate) fn running_backup(running: &[RunningTask]) -> Option<&RunningTask> {
         .find(|t| matches!(t.kind, TaskKind::Backup | TaskKind::Seed))
 }
 
-/// 列底下錯誤面板的一句話與完整內容；沒有錯誤時為 `None`。
+/// 列上錯誤圖示的提示（一句話）與完整內容；沒有錯誤時為 `None`。
 fn row_error_text(row: &JobRow, history_file: Option<PathBuf>) -> Option<(String, String)> {
     let mut items = row.errors.clone();
     if row.bad_lines > 0 {
@@ -233,7 +231,6 @@ impl Overview {
             error_view: None,
             tray_error_view: None,
             settings_error_view: None,
-            row_errors: HashMap::new(),
             loading: false,
             reload_again: false,
             last_refresh: Instant::now(),
@@ -390,20 +387,6 @@ impl Overview {
             let summary = format!("設定檔無法讀取：{}", err.lines().next().unwrap_or_default());
             self.settings_error_view = Some(compact_error_panel(&summary, &err, window, cx));
         }
-        let mut next = HashMap::new();
-        for row in &self.rows {
-            let file = self.layout.as_ref().map(|l| l.job(&row.name).history_file());
-            let Some((summary, detail)) = row_error_text(row, file) else {
-                continue;
-            };
-            let key = format!("{summary}\n{detail}");
-            let panel = match self.row_errors.remove(&row.name) {
-                Some((k, p)) if k == key => p,
-                _ => compact_error_panel(&summary, &detail, window, cx),
-            };
-            next.insert(row.name.clone(), (key, panel));
-        }
-        self.row_errors = next;
     }
 
     fn header(&self, cx: &App) -> Div {
@@ -428,16 +411,36 @@ impl Overview {
         let name = row.name.clone();
         let (warn, muted) = (cx.theme().warning, cx.theme().muted_foreground);
 
-        let job_cell = div().w(px(JOB_W)).flex_shrink_0().min_w_0().child(
+        let file = self.layout.as_ref().map(|l| l.job(&name).history_file());
+        let error_icon = row_error_text(row, file).map(|(summary, _)| {
             div()
-                .id(("job", ix))
-                .truncate()
-                .font_weight(FontWeight::BOLD)
+                .id(("job-error", ix))
+                .flex_shrink_0()
+                .text_color(cx.theme().danger)
                 .cursor_pointer()
-                .hover(|s| s.underline())
-                .child(format!("{name} ›"))
-                .on_click(cx.listener(Self::go(Screen::Job(name.clone())))),
-        );
+                .child("⚠")
+                .tooltip(move |window, cx| {
+                    Tooltip::new(format!("{summary}\n點擊查看詳情")).build(window, cx)
+                })
+                .on_click(cx.listener(Self::go(Screen::Job(name.clone()))))
+        });
+        let job_cell = h_flex()
+            .w(px(JOB_W))
+            .flex_shrink_0()
+            .min_w_0()
+            .gap_1()
+            .child(
+                div()
+                    .id(("job", ix))
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::BOLD)
+                    .cursor_pointer()
+                    .hover(|s| s.underline())
+                    .child(format!("{name} ›"))
+                    .on_click(cx.listener(Self::go(Screen::Job(name.clone())))),
+            )
+            .children(error_icon);
 
         let grid = backup_grid(&name, &row.days, Back::Overview, cx);
 
@@ -510,13 +513,7 @@ impl Overview {
             .child(maint_cell)
             .child(buttons);
 
-        v_flex()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(line)
-            .when_some(self.row_errors.get(&row.name), |el, (_, panel)| {
-                el.child(div().px_3().pb_2().child(panel.clone()))
-            })
+        line.border_b_1().border_color(cx.theme().border)
     }
 
     /// 「立即備份」（排程等待中時改為 `排程等待中`）；備份執行中時改為進度按鈕，
@@ -745,8 +742,8 @@ mod tests {
         assert_ne!(fingerprint(&layout), started);
     }
 
-    /// 失敗代表某列的讀檔錯誤或無法解析的歷程行數沒有出現在錯誤面板上（設計 §7：不得靜默），
-    /// 或多行的錯誤整段塞進面板的那一句話。
+    /// 失敗代表某列的讀檔錯誤或無法解析的歷程行數沒有出現在錯誤圖示的提示上（設計 §7：不得靜默），
+    /// 或多行的錯誤整段塞進提示的那一句話。
     #[::core::prelude::v1::test]
     fn row_errors_include_bad_lines() {
         let mut r = row("j", vec![]);
