@@ -14,6 +14,8 @@ pub struct Settings {
     pub autostart: bool,
     /// 已提示過「關閉視窗後程式仍在背景執行」。
     pub close_hint_shown: bool,
+    /// 使用深色主題。
+    pub dark_mode: bool,
 }
 
 impl Default for Settings {
@@ -21,6 +23,7 @@ impl Default for Settings {
         Self {
             autostart: true,
             close_hint_shown: false,
+            dark_mode: false,
         }
     }
 }
@@ -60,10 +63,10 @@ mod tests {
     fn settings_default_and_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let default = Settings { autostart: true, close_hint_shown: false };
+        let default = Settings { autostart: true, close_hint_shown: false, dark_mode: false };
         assert_eq!(load(root).unwrap(), default);
 
-        let changed = Settings { autostart: false, close_hint_shown: true };
+        let changed = Settings { autostart: false, close_hint_shown: true, dark_mode: true };
         save(root, &changed).unwrap();
         assert_eq!(load(root).unwrap(), changed);
         assert!(!root.join("settings.toml.tmp").exists());
@@ -72,7 +75,7 @@ mod tests {
         std::fs::write(root.join("settings.toml"), "close_hint_shown = true\n").unwrap();
         assert_eq!(
             load(root).unwrap(),
-            Settings { autostart: true, close_hint_shown: true }
+            Settings { autostart: true, close_hint_shown: true, dark_mode: false }
         );
 
         let broken = "autostart = [oops";

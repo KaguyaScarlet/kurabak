@@ -1,4 +1,4 @@
-//! 設定畫面：登入時啟動。
+//! 設定畫面：登入時啟動、深色模式。
 
 use gpui_kit::component::button::*;
 use gpui_kit::component::switch::Switch;
@@ -26,6 +26,11 @@ impl SettingsView {
         self.error = app::set_autostart(enabled, cx).err();
         cx.notify();
     }
+
+    fn toggle_dark(&mut self, dark: bool, cx: &mut Context<Self>) {
+        self.error = app::set_dark_mode(dark, cx).err();
+        cx.notify();
+    }
 }
 
 impl Render for SettingsView {
@@ -34,6 +39,7 @@ impl Render for SettingsView {
         let load_error = state.settings_error.clone();
         let startup_error = state.autostart_error.clone();
         let checked = state.settings.autostart;
+        let dark = state.settings.dark_mode;
         let supported = autostart::supported();
         let disabled = !supported || load_error.is_some() || state.layout.is_none();
         let (danger, muted) = (cx.theme().danger, cx.theme().muted_foreground);
@@ -71,6 +77,16 @@ impl Render for SettingsView {
                 r.child(div().text_color(muted).child("此平台不支援"))
             });
 
+        let this = cx.entity();
+        let dark_row = h_flex()
+            .gap_3()
+            .items_center()
+            .child(div().child("深色模式"))
+            .child(Switch::new("dark-mode").checked(dark).on_click(move |v, _, cx| {
+                let v = *v;
+                this.update(cx, |t, cx| t.toggle_dark(v, cx));
+            }));
+
         v_flex()
             .size_full()
             .bg(cx.theme().background)
@@ -82,6 +98,7 @@ impl Render for SettingsView {
                     .p_3()
                     .gap_3()
                     .child(row)
+                    .child(dark_row)
                     .when_some(load_error, |v, e| {
                         v.child(
                             div()

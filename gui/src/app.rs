@@ -15,6 +15,7 @@ use crate::notify;
 use crate::ui::{Back, Screen};
 use crate::ui::ops::OpsEvent;
 use crate::settings::{self, Settings};
+use crate::theme;
 use crate::instance::Primary;
 use crate::tray::{self, Tray};
 use crate::ui::ops::OpsState;
@@ -141,6 +142,25 @@ pub fn set_autostart(enabled: bool, cx: &mut App) -> Result<(), String> {
     state.autostart_error = None;
     applog::line(&format!("登入時啟動：{}", if enabled { "開啟" } else { "關閉" }));
     Ok(())
+}
+
+/// 設定畫面切換深色主題：立即套用；存檔失敗（或設定檔讀不到而不寫回）時本次執行仍有效，
+/// 原因回傳給畫面顯示。
+pub fn set_dark_mode(dark: bool, cx: &mut App) -> Result<(), String> {
+    theme::apply(dark, cx);
+    let state = cx.global_mut::<AppState>();
+    state.settings.dark_mode = dark;
+    if state.settings_error.is_some() {
+        return Err("設定檔無法讀取，這次的選擇不會保存".to_string());
+    }
+    let Some(root) = state.layout.as_ref().map(|l| l.root().to_path_buf()) else {
+        return Err("找不到資料目錄，這次的選擇不會保存".to_string());
+    };
+    settings::save(&root, &state.settings).map_err(|e| {
+        let msg = format!("無法儲存設定：{e:#}");
+        applog::line(&msg);
+        msg
+    })
 }
 
 /// 建立工作列圖示並保存在 [`AppState`]。失敗時關閉視窗後就無法再叫出視窗，

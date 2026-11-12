@@ -7,6 +7,7 @@ mod instance;
 mod model;
 mod notify;
 mod settings;
+mod theme;
 mod tray;
 mod ui;
 
@@ -283,7 +284,9 @@ fn main() {
         app::bind_quit(cx);
         let wake = primary.as_ref().ok().map(|p| p.wake_requests());
         let state = AppState::new(layout, primary, cx);
+        let dark = state.settings.dark_mode;
         cx.set_global(state);
+        theme::init(dark, cx);
         app::install_tray(cx);
         app::install_notifications(cx);
         if let Some(wake) = wake {
