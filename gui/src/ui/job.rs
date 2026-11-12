@@ -406,13 +406,16 @@ impl JobView {
             .child(backup)
             .child(maint)
             .child(verify)
-            .children(OpsState::abort_button(&self.ops, &self.name, cx))
             .child(usage)
             .child(
                 Button::new("restore")
                     .small()
                     .label("還原")
                     .on_click(cx.listener(Self::go(Screen::Restore(self.name.clone())))),
+            )
+            .children(
+                OpsState::abort_button(&self.ops, &self.name, cx)
+                    .map(|b| div().ml_auto().child(b)),
             )
     }
 
