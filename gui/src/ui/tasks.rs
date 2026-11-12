@@ -72,14 +72,13 @@ pub fn scroll_target(rows: &[Row], row: usize) -> usize {
         .unwrap_or(row)
 }
 
-/// 錯誤面板的一句話與完整內容；沒有錯誤時為 `None`。
-fn errors_text(errors: &[String]) -> Option<(String, String)> {
-    let first = errors.first()?.lines().next().unwrap_or_default();
-    let summary = match errors.len() {
-        1 => format!("讀取任務失敗：{first}"),
-        n => format!("讀取任務失敗：{first}（共 {n} 項）"),
-    };
-    Some((summary, errors.join("\n")))
+/// 錯誤面板的內容；沒有錯誤時為 `None`。
+fn errors_text(errors: &[String]) -> Option<String> {
+    match errors {
+        [] => None,
+        [one] => Some(format!("讀取任務失敗：{one}")),
+        many => Some(format!("讀取任務失敗（共 {} 項）：\n{}", many.len(), many.join("\n"))),
+    }
 }
 
 /// 能從任務頁重試的種類（GUI 能啟動的任務）。
@@ -566,14 +565,13 @@ impl TasksView {
     }
 
     fn sync_error_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((summary, detail)) = errors_text(&self.errors) else {
+        let Some(text) = errors_text(&self.errors) else {
             self.error_panel = None;
             return;
         };
-        let key = format!("{summary}\n{detail}");
-        if self.error_panel.as_ref().map(|(k, _)| k) != Some(&key) {
-            let panel = compact_error_panel(&summary, &detail, window, cx);
-            self.error_panel = Some((key, panel));
+        if self.error_panel.as_ref().map(|(k, _)| k) != Some(&text) {
+            let panel = compact_error_panel(&text, window, cx);
+            self.error_panel = Some((text, panel));
         }
     }
 
@@ -1013,12 +1011,12 @@ mod tests {
         assert_eq!(jump_for(TaskState::Ok), Jump::Top);
     }
 
-    /// 失敗代表任務讀取錯誤沒有出現在畫面上（設計 §7：不得靜默），或多行錯誤整段塞進一句話。
+    /// 失敗代表任務讀取錯誤沒有出現在畫面上（設計 §7：不得靜默），或沒有標明是讀取任務失敗。
     #[::core::prelude::v1::test]
     fn errors_summary() {
         assert_eq!(errors_text(&[]), None);
-        let (s, d) = errors_text(&["a：壞了\n第二行".into(), "b：也壞了".into()]).unwrap();
-        assert_eq!(s, "讀取任務失敗：a：壞了（共 2 項）");
-        assert_eq!(d, "a：壞了\n第二行\nb：也壞了");
+        assert_eq!(errors_text(&["a：壞了".into()]).unwrap(), "讀取任務失敗：a：壞了");
+        let t = errors_text(&["a：壞了\n第二行".into(), "b：也壞了".into()]).unwrap();
+        assert_eq!(t, "讀取任務失敗（共 2 項）：\na：壞了\n第二行\nb：也壞了");
     }
 }

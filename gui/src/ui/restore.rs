@@ -13,7 +13,7 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rustic_helper::paths::Layout;
-use rustic_helper::rustic::{explain_failure, first_error_line};
+use rustic_helper::rustic::explain_failure;
 
 use crate::applog;
 use crate::model::query::{self, SnapshotInfo, human_size};
@@ -29,32 +29,31 @@ pub enum RestoreEvent {
 
 impl EventEmitter<RestoreEvent> for RestoreView {}
 
-/// 一句白話 + 完整內容；錯誤面板需要 `Window`，在 render 時才建立。
+/// 錯誤面板的內容；面板需要 `Window`，在 render 時才建立。
 struct Failure {
-    summary: String,
-    detail: String,
+    text: String,
     panel: Option<Entity<ErrorPanel>>,
 }
 
 impl Failure {
     fn new(what: &str, err: &anyhow::Error) -> Self {
         let detail = format!("{err:#}");
-        let reason = explain_failure(&detail)
-            .map(str::to_string)
-            .or_else(|| first_error_line(&detail))
-            .unwrap_or_default();
         applog::line(&format!("{what}：{detail}"));
-        Failure {
-            summary: format!("{what}：{reason}"),
-            detail,
-            panel: None,
-        }
+        Failure { text: failure_text(what, &detail), panel: None }
     }
 
     fn panel(&mut self, window: &mut Window, cx: &mut App) -> Entity<ErrorPanel> {
         self.panel
-            .get_or_insert_with(|| error_panel(&self.summary, &self.detail, window, cx))
+            .get_or_insert_with(|| error_panel(&self.text, window, cx))
             .clone()
+    }
+}
+
+/// 能翻成白話時，第一行是「{what}：白話」，空一行後接完整內容；否則直接「{what}：完整內容」。
+fn failure_text(what: &str, detail: &str) -> String {
+    match explain_failure(detail) {
+        Some(reason) => format!("{what}：{reason}\n\n{detail}"),
+        None => format!("{what}：{detail}"),
     }
 }
 
@@ -703,6 +702,15 @@ mod tests {
     fn sample() -> SnapshotTree {
         let ls = "[\"src\",\"src/文件\",\"src/文件/報告\",\"src/文件/報告/年度報告.docx\",\"src/文件/筆記.txt\",\"src/a.txt\"]";
         build_tree(&["/src".into()], ls.as_bytes()).unwrap()
+    }
+
+    /// 失敗代表還原錯誤的白話原因或完整內容沒有出現在錯誤框裡。
+    #[::core::prelude::v1::test]
+    fn failure_text_keeps_reason_and_detail() {
+        let detail = "rustic snapshots 失敗\nFatal: wrong password";
+        let t = failure_text("讀取快照清單失敗", detail);
+        assert_eq!(t, format!("讀取快照清單失敗：repo 密碼錯誤\n\n{detail}"));
+        assert_eq!(failure_text("還原失敗", "x 壞了"), "還原失敗：x 壞了");
     }
 
     /// 失敗代表選取項目換不回樹狀路徑或資料夾判斷，還原會指到錯的路徑或把資料夾內容攤開。

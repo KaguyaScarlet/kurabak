@@ -75,16 +75,6 @@ fn page_errors(page: &JobPage, history_file: Option<PathBuf>) -> Vec<String> {
     items
 }
 
-/// 錯誤面板的一句話與完整內容；沒有錯誤時為 `None`。
-fn errors_text(errors: &[String]) -> Option<(String, String)> {
-    let first = errors.first()?.lines().next().unwrap_or_default();
-    let summary = match errors.len() {
-        1 => first.to_string(),
-        n => format!("{first}（共 {n} 項）"),
-    };
-    Some((summary, errors.join("\n")))
-}
-
 impl JobView {
     pub fn new(
         layout: Option<Layout>,
@@ -270,11 +260,12 @@ impl JobView {
             (Some(l), Some(p)) => page_errors(p, Some(l.job(&self.name).history_file())),
             (Some(_), None) => vec![],
         };
-        self.error_view = errors_text(&errors).map(|(summary, detail)| {
-            let key = format!("{summary}\n{detail}");
-            match self.error_view.take() {
-                Some((k, p)) if k == key => (k, p),
-                _ => (key, compact_error_panel(&summary, &detail, window, cx)),
+        let text = (!errors.is_empty()).then(|| errors.join("\n"));
+        self.error_view = text.map(|text| match self.error_view.take() {
+            Some((k, p)) if k == text => (k, p),
+            _ => {
+                let panel = compact_error_panel(&text, window, cx);
+                (text, panel)
             }
         });
 
@@ -284,13 +275,12 @@ impl JobView {
             _ => None,
         };
         self.usage_error = failed.map(|detail| {
-            let first = detail.lines().next().unwrap_or_default();
-            let summary = format!("查詢失敗：{first}");
+            let text = format!("查詢空間用量失敗：{detail}");
             match self.usage_error.take() {
-                Some((k, p)) if k == detail => (k, p),
+                Some((k, p)) if k == text => (k, p),
                 _ => {
-                    let panel = compact_error_panel(&summary, &detail, window, cx);
-                    (detail, panel)
+                    let panel = compact_error_panel(&text, window, cx);
+                    (text, panel)
                 }
             }
         });
@@ -677,7 +667,7 @@ mod tests {
     }
 
     /// 失敗代表 job 頁的讀檔錯誤（設定檔、歷程、任務、rustic profile）有一項沒顯示在錯誤面板上
-    /// （設計 §7：不得靜默），或多行錯誤整段塞進面板的那一句話。
+    /// （設計 §7：不得靜默）。
     #[::core::prelude::v1::test]
     fn page_errors_cover_every_source() {
         let mut p = page();
@@ -694,12 +684,5 @@ mod tests {
                 "rustic profile 讀取失敗：找不到 profile\n第二行".into(),
             ]
         );
-        let (summary, detail) = errors_text(&errors).unwrap();
-        assert_eq!(summary, "設定檔讀取失敗：壞了（共 4 項）");
-        assert_eq!(detail, errors.join("\n"));
-
-        let (summary, _) = errors_text(&errors[3..]).unwrap();
-        assert_eq!(summary, "rustic profile 讀取失敗：找不到 profile");
-        assert_eq!(errors_text(&[]), None);
     }
 }

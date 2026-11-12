@@ -367,7 +367,7 @@ impl Overview {
     fn sync_error_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(err) = &self.load_error {
             if self.error_view.as_ref().map(|(k, _)| k) != Some(err) {
-                let panel = error_panel("無法讀取 job 清單", err, window, cx);
+                let panel = error_panel(&format!("無法讀取 job 清單：{err}"), window, cx);
                 self.error_view = Some((err.clone(), panel));
             }
         } else {
@@ -377,15 +377,15 @@ impl Overview {
         if self.tray_error_view.is_none()
             && let Some(err) = cx.try_global::<AppState>().and_then(|s| s.tray_error.clone())
         {
-            let summary = format!("無法建立工作列圖示：{}", err.lines().next().unwrap_or_default());
-            self.tray_error_view = Some(compact_error_panel(&summary, &err, window, cx));
+            let text = format!("無法建立工作列圖示：{err}");
+            self.tray_error_view = Some(compact_error_panel(&text, window, cx));
         }
         // 同上，設定檔只在啟動時讀取。
         if self.settings_error_view.is_none()
             && let Some(err) = cx.try_global::<AppState>().and_then(|s| s.settings_error.clone())
         {
-            let summary = format!("設定檔無法讀取：{}", err.lines().next().unwrap_or_default());
-            self.settings_error_view = Some(compact_error_panel(&summary, &err, window, cx));
+            let text = format!("設定檔無法讀取：{err}");
+            self.settings_error_view = Some(compact_error_panel(&text, window, cx));
         }
     }
 
