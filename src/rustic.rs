@@ -344,21 +344,25 @@ impl Rustic {
     ///
     /// 只警告不中止：版本字串的形式由 rustic 決定，比對失敗不該讓備份停擺。
     pub fn warn_if_too_old(&self) -> Result<()> {
+        if let Some(w) = self.version_warning() {
+            eprintln!("{w}");
+        }
+        Ok(())
+    }
+
+    /// 版本過舊或查不到版本時的警告文字；版本正常則為 `None`。
+    pub fn version_warning(&self) -> Option<String> {
         let min = MIN_RUSTIC_VERSION;
         let found = match self.version() {
             Ok(v) => v,
-            Err(e) => {
-                eprintln!("⚠ 無法取得 rustic 版本：{e:#}");
-                return Ok(());
-            }
+            Err(e) => return Some(format!("⚠ 無法取得 rustic 版本：{e:#}")),
         };
-        if version_lt(&found, min) {
-            eprintln!(
+        version_lt(&found, min).then(|| {
+            format!(
                 "⚠ rustic {found} 低於內建模板驗證過的 {min}。\n\
                  rustic 的設定檔是 deny_unknown_fields，舊版不認得新選項會直接啟動失敗。"
-            );
-        }
-        Ok(())
+            )
+        })
     }
 }
 
