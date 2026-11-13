@@ -607,6 +607,13 @@ impl Render for Overview {
                     .on_click(cx.listener(Self::go(Screen::NewJob))),
             )
             .child(
+                Button::new("import")
+                    .flex_shrink_0()
+                    .small()
+                    .label("匯入")
+                    .on_click(cx.listener(Self::go(Screen::Import))),
+            )
+            .child(
                 Button::new("tasks")
                     .flex_shrink_0()
                     .small()
@@ -649,7 +656,7 @@ impl Render for Overview {
             let text = if self.loading {
                 "讀取中…"
             } else {
-                "尚無 job，請按「新增 job」建立"
+                "尚無 job，請按「新增 job」建立，或按「匯入」從備份包還原"
             };
             div()
                 .p_3()

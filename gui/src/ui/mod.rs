@@ -3,6 +3,7 @@ pub mod checks;
 pub mod error_panel;
 pub mod export;
 pub mod grid;
+pub mod import;
 pub mod job;
 pub mod log_view;
 pub mod ops;
@@ -31,6 +32,8 @@ pub enum Screen {
     Settings,
     /// 新增 job 精靈
     NewJob,
+    /// 從備份包匯入 job
+    Import,
 }
 
 /// 返回鍵回到的畫面。

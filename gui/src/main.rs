@@ -19,6 +19,7 @@ use gpui_kit::*;
 use instance::Instance;
 use rustic_helper::paths::Layout;
 use ui::export::ExportView;
+use ui::import::ImportView;
 use ui::job::JobView;
 use ui::ops::OpsState;
 use ui::overview::Overview;
@@ -41,6 +42,7 @@ pub struct Shell {
     export: Option<(Entity<ExportView>, Subscription)>,
     /// 新增 job 精靈；從精靈開啟離線保存時留著，返回時接著顯示
     wizard: Option<(Entity<WizardView>, Subscription)>,
+    import: Option<(Entity<ImportView>, Subscription)>,
     _events: Subscription,
 }
 
@@ -76,6 +78,7 @@ impl Shell {
             job: None,
             export: None,
             wizard: None,
+            import: None,
             _events: events,
         }
     }
@@ -153,6 +156,18 @@ impl Shell {
                     self.open_wizard(window, cx);
                 }
             }
+            Screen::Import => {
+                self.restore = None;
+                self.tasks = None;
+                self.settings = None;
+                self.job = None;
+                self.export = None;
+                self.wizard = None;
+                self.open_import(window, cx);
+            }
+        }
+        if screen != Screen::Import {
+            self.import = None;
         }
         self.screen = screen;
         cx.notify();
@@ -236,6 +251,15 @@ impl Shell {
         self.wizard = Some((view, sub));
     }
 
+    fn open_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.new(|cx| ImportView::new(self.layout.clone(), window, cx));
+        let sub = cx.subscribe_in(&view, window, |this, _, ev: &NavEvent, window, cx| {
+            let NavEvent::Go(screen) = ev;
+            this.go(screen.clone(), window, cx);
+        });
+        self.import = Some((view, sub));
+    }
+
     fn open_job(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
         let (layout, ops) = (self.layout.clone(), self.ops.clone());
         let view = cx.new(|cx| JobView::new(layout, name, ops, window, cx));
@@ -296,6 +320,9 @@ impl Render for Shell {
             return div().size_full().child(AnyView::from(v.clone()));
         }
         if let (Screen::NewJob, Some((v, _))) = (&self.screen, &self.wizard) {
+            return div().size_full().child(AnyView::from(v.clone()));
+        }
+        if let (Screen::Import, Some((v, _))) = (&self.screen, &self.import) {
             return div().size_full().child(AnyView::from(v.clone()));
         }
         let view: AnyElement = match (&self.screen, &self.restore, &self.tasks, &self.job) {
