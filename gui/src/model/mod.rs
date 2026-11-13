@@ -6,3 +6,4 @@ pub mod overview;
 pub mod tasks;
 pub mod job;
 pub mod autorun;
+pub mod secret;

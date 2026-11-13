@@ -84,7 +84,7 @@ fn same_kind(op: OpKind, t: TaskKind) -> bool {
         OpKind::Maintain => t == TaskKind::Maintain,
         OpKind::Verify => t == TaskKind::Verify,
         OpKind::Init => t == TaskKind::Init,
-        OpKind::Usage | OpKind::Adopt | OpKind::Remove => false,
+        OpKind::Usage | OpKind::Adopt | OpKind::Remove | OpKind::Export => false,
     }
 }
 

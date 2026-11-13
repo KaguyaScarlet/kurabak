@@ -1,4 +1,4 @@
-//! 操作的執行：空間用量、備份、維護、verify、init、沿用既有 repository、移除 job。
+//! 操作的執行：空間用量、備份、維護、verify、init、沿用既有 repository、移除 job、離線保存。
 //!
 //! 每個操作跑在自己的 `std::thread`：備份可能跑數小時，不能佔住 gpui 的背景執行緒池。
 //! 進度經 channel 送回 UI，由 [`OpsState`](super::ops::OpsState) 記錄每個 job 目前的狀態。
@@ -9,6 +9,7 @@ use std::sync::Arc;
 use rustic_helper::paths::Layout;
 use rustic_helper::process::Cancel;
 use rustic_helper::report::{Reporter, Stream};
+use rustic_helper::verbs::portable::export_to;
 use rustic_helper::verbs::run::{
     BackupOpts, adopt_repo, backup_with, init_with, maintain_with, remove_job, verify_with,
 };
@@ -25,6 +26,8 @@ pub const VERIFY_COUNT: usize = 5;
 pub enum OpEvent {
     Progress(BackupProgress),
     Usage(RepoUsage),
+    /// 備份包已寫好，在 `Done` 之前送出
+    Exported(PathBuf),
     /// 最後一個事件；Err 是 anyhow 錯誤的完整內容（`{:#}`）
     Done(Result<(), String>),
 }
@@ -68,7 +71,7 @@ pub fn spawn(
         OpKind::Maintain => maintain_with(&layout, &job, manual, cancel, reporter),
         OpKind::Init => init_with(&layout, &job, manual, cancel, reporter),
         OpKind::Verify => verify_with(&layout, &job, VERIFY_COUNT, manual, cancel, reporter),
-        OpKind::Adopt | OpKind::Remove => {
+        OpKind::Adopt | OpKind::Remove | OpKind::Export => {
             Err(anyhow::anyhow!("{}需要經專用的入口啟動", kind.label()))
         }
     })
@@ -95,6 +98,24 @@ pub fn spawn_remove(layout: Layout, job: String) -> std::io::Result<Receiver<OpE
         for p in remove_job(&layout, &job)? {
             applog::line(&format!("{job}：已刪除 {}", p.display()));
         }
+        Ok(())
+    })
+}
+
+/// 建立離線保存的備份包：[`export_to`]，備份包路徑寫進 gui.log 並以 [`OpEvent::Exported`] 送出。
+/// 不得把 `passphrase` 寫進 log 或錯誤訊息。
+pub fn spawn_export(
+    layout: Layout,
+    job: String,
+    dir: PathBuf,
+    passphrase: String,
+) -> std::io::Result<Receiver<OpEvent>> {
+    let name = job.clone();
+    spawn_with(name, OpKind::Export, move |tx, _| {
+        applog::line(&format!("{job}：備份包目的資料夾 {}", dir.display()));
+        let path = export_to(&layout, &job, &dir, &passphrase)?;
+        applog::line(&format!("{job}：已建立備份包 {}", path.display()));
+        let _ = tx.try_send(OpEvent::Exported(path));
         Ok(())
     })
 }

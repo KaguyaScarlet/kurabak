@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod checks;
 pub mod error_panel;
+pub mod export;
 pub mod grid;
 pub mod job;
 pub mod log_view;
@@ -24,6 +25,8 @@ pub enum Screen {
         back: Back,
     },
     Restore(String),
+    /// 離線保存（建立備份包），返回 job 頁
+    Export(String),
     Settings,
 }
 

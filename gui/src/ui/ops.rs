@@ -30,6 +30,9 @@ pub enum OpKind {
     Adopt,
     /// 移除 job（[`OpsState::start_remove`]）。不能中止。
     Remove,
+    /// 建立離線保存的備份包（[`OpsState::start_export`]）。不能中止；不佔 [`can_start`] 的
+    /// 「一個 job 一個作業」，備份進行中也能做，只和移除互斥。
+    Export,
 }
 
 impl OpKind {
@@ -42,12 +45,13 @@ impl OpKind {
             OpKind::Init => "建立 repository",
             OpKind::Adopt => "沿用既有 repository",
             OpKind::Remove => "移除 job",
+            OpKind::Export => "離線保存",
         }
     }
 
     /// 會留下任務紀錄（執行中標記與歷程）的操作。
     pub fn is_task(self) -> bool {
-        !matches!(self, OpKind::Usage | OpKind::Adopt | OpKind::Remove)
+        !matches!(self, OpKind::Usage | OpKind::Adopt | OpKind::Remove | OpKind::Export)
     }
 }
 
@@ -105,9 +109,41 @@ pub type UsageResult = Result<(RepoUsage, DateTime), String>;
 struct Ops {
     running: HashMap<String, Running>,
     usage: HashMap<String, UsageResult>,
+    /// 正在建立備份包的 job 與開始時間
+    exporting: HashMap<String, DateTime>,
+    /// 最近一次成功建立的備份包；下一次開始建立時清掉
+    exported: HashMap<String, PathBuf>,
 }
 
 impl Ops {
+    /// 開始建立備份包。和移除互斥：移除會刪掉正要打包的檔案。
+    fn start_export(&mut self, job: &str, started: DateTime) -> Result<(), &'static str> {
+        if self.exporting.contains_key(job) {
+            return Err("此 job 正在建立備份包");
+        }
+        if self.running.get(job).is_some_and(|r| r.kind == OpKind::Remove) {
+            return Err("此 job 正在移除");
+        }
+        self.exported.remove(job);
+        self.exporting.insert(job.to_string(), started);
+        Ok(())
+    }
+
+    /// 建立備份包結束；`res` 成功時是備份包路徑。
+    fn finish_export(&mut self, job: &str, res: Result<PathBuf, String>) -> Option<OpsEvent> {
+        let started = self.exporting.remove(job)?;
+        let result = res.map(|path| {
+            self.exported.insert(job.to_string(), path);
+        });
+        Some(OpsEvent::Finished {
+            job: job.to_string(),
+            kind: OpKind::Export,
+            result,
+            started,
+            aborted: false,
+        })
+    }
+
     /// 開始空間用量時清掉該 job 上一次的結果。`started` 是作業開始時間。
     /// 回傳要交給作業的中止開關；空間用量與移除不能中止，為 None。
     fn start(
@@ -118,6 +154,9 @@ impl Ops {
         started: DateTime,
     ) -> Result<Option<Cancel>, &'static str> {
         can_start(job, kind, self.running.get(job).map(|r| r.kind), cli_running)?;
+        if kind == OpKind::Remove && self.exporting.contains_key(job) {
+            return Err("此 job 正在建立備份包");
+        }
         if kind == OpKind::Usage {
             self.usage.remove(job);
         }
@@ -139,6 +178,7 @@ impl Ops {
         let run = self.running.get_mut(job)?;
         match ev {
             OpEvent::Progress(p) => run.progress = Some(p),
+            OpEvent::Exported(_) => {}
             OpEvent::Usage(u) => {
                 self.usage.insert(job.to_string(), Ok((u, at)));
             }
@@ -180,8 +220,8 @@ pub enum OpsEvent {
 }
 
 impl OpsEvent {
-    /// 備份、維護、verify、init、沿用、移除失敗時要顯示在提示列的字句。失敗不一定有歷程可看
-    /// （任務 log 建立失敗、執行緒異常結束、沿用與移除本來就沒有任務），所以一律顯示；
+    /// 備份、維護、verify、init、沿用、移除、離線保存失敗時要顯示在提示列的字句。失敗不一定有歷程可看
+    /// （任務 log 建立失敗、執行緒異常結束、沿用、移除與離線保存本來就沒有任務），所以一律顯示；
     /// 離開 job 頁之後，總覽與任務頁的提示列也會顯示。空間用量的失敗由 job 頁的用量欄顯示，不在此列。
     pub fn failure_notice(&self) -> Option<String> {
         let OpsEvent::Finished { job, kind, result, aborted, .. } = self;
@@ -220,7 +260,7 @@ impl OpsState {
         manual: bool,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if matches!(kind, OpKind::Adopt | OpKind::Remove) {
+        if matches!(kind, OpKind::Adopt | OpKind::Remove | OpKind::Export) {
             return Err(format!("{}需要經專用的入口啟動", kind.label()));
         }
         self.launch(job, kind, cli_running, cx, move |layout, job, cancel| {
@@ -251,6 +291,71 @@ impl OpsState {
         self.launch(job, OpKind::Remove, cli_running, cx, |layout, job, _| {
             actions::spawn_remove(layout, job)
         })
+    }
+
+    /// 把 job 的設定與 repo 密碼加密打包到 `dir`。`passphrase` 只交給作業執行緒，不留在這裡。
+    /// 結束時送出 kind 為 [`OpKind::Export`] 的 [`OpsEvent::Finished`]，成功時備份包路徑
+    /// 由 [`Self::exported`] 取得。
+    pub fn start_export(
+        &mut self,
+        job: String,
+        dir: PathBuf,
+        passphrase: String,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let Some(layout) = self.layout.clone() else {
+            return Err("找不到資料目錄，無法執行".into());
+        };
+        let started = jiff::Zoned::now().datetime();
+        self.ops.start_export(&job, started).map_err(String::from)?;
+        cx.notify();
+        let rx = match actions::spawn_export(layout, job.clone(), dir, passphrase) {
+            Ok(rx) => rx,
+            Err(e) => {
+                let msg = format!("無法建立執行緒：{e}");
+                applog::line(&format!("{job}：{}{msg}", OpKind::Export.label()));
+                self.finish_export(&job, Err(msg.clone()), cx);
+                return Err(msg);
+            }
+        };
+        cx.spawn(async move |this, cx| {
+            let mut path = None;
+            let res = loop {
+                match rx.recv().await {
+                    Ok(OpEvent::Exported(p)) => path = Some(p),
+                    Ok(OpEvent::Done(Ok(()))) => {
+                        break path.ok_or_else(|| "未回報備份包路徑（詳見 gui.log）".to_string());
+                    }
+                    Ok(OpEvent::Done(Err(e))) => break Err(e),
+                    Ok(OpEvent::Progress(_) | OpEvent::Usage(_)) => {}
+                    Err(_) => {
+                        let msg = "執行緒異常結束，未回報結果（詳見 gui.log）".to_string();
+                        applog::line(&format!("{job}：{}{msg}", OpKind::Export.label()));
+                        break Err(msg);
+                    }
+                }
+            };
+            this.update(cx, |this, cx| this.finish_export(&job, res, cx)).ok();
+        })
+        .detach();
+        Ok(())
+    }
+
+    fn finish_export(&mut self, job: &str, res: Result<PathBuf, String>, cx: &mut Context<Self>) {
+        if let Some(ev) = self.ops.finish_export(job, res) {
+            cx.emit(ev);
+        }
+        cx.notify();
+    }
+
+    /// `job` 正在建立備份包。
+    pub fn exporting(&self, job: &str) -> bool {
+        self.ops.exporting.contains_key(job)
+    }
+
+    /// `job` 最近一次成功建立的備份包。
+    pub fn exported(&self, job: &str) -> Option<&PathBuf> {
+        self.ops.exported.get(job)
     }
 
     /// 登記作業後用 `spawn` 開執行緒，把它的事件轉給 [`Self::on_event`]。
@@ -374,7 +479,7 @@ impl OpsState {
 
     /// 為 true 時結束程式要先確認（設計 §3.1）。
     pub fn any_running(&self) -> bool {
-        !self.ops.running.is_empty()
+        !self.ops.running.is_empty() || !self.ops.exporting.is_empty()
     }
 }
 
@@ -450,6 +555,37 @@ mod tests {
             Some("j：移除 job失敗：rustic cat config 失敗".into())
         );
         assert!(!OpKind::Adopt.is_task() && !OpKind::Remove.is_task() && OpKind::Init.is_task());
+    }
+
+    /// 失敗代表備份進行中不能離線保存（init 後排程隨時開始首次備份，那時正需要保存密碼）、
+    /// 離線保存能和移除同時進行（打包到一半檔案被刪）、同一個 job 能同時建兩個備份包、
+    /// 或結果沒有留給畫面（路徑）或提示列（失敗）。
+    #[::core::prelude::v1::test]
+    fn export_runs_beside_backup_but_not_remove() {
+        let at = datetime(2026, 11, 13, 9, 0, 0, 0);
+        let mut ops = Ops::default();
+        ops.start("j", OpKind::Backup, &[], at).unwrap();
+        assert!(ops.start_export("j", at).is_ok());
+        assert!(ops.start_export("j", at).is_err());
+
+        let ok = ops.finish_export("j", Ok(PathBuf::from("/x/a.tar.age"))).unwrap();
+        assert_eq!(ok, finished("j", OpKind::Export, at, Ok(()), false));
+        assert_eq!(ops.exported.get("j"), Some(&PathBuf::from("/x/a.tar.age")));
+        assert_eq!(ops.finish_export("j", Ok(PathBuf::new())), None);
+
+        ops.start_export("j", at).unwrap();
+        assert!(!ops.exported.contains_key("j"));
+        let err = ops.finish_export("j", Err("寫入失敗\n詳細".into())).unwrap();
+        assert_eq!(err.failure_notice(), Some("j：離線保存失敗：寫入失敗".into()));
+        assert!(!ops.exported.contains_key("j"));
+
+        ops.apply("j", OpEvent::Done(Ok(())), at);
+        ops.start_export("j", at).unwrap();
+        assert_eq!(ops.start("j", OpKind::Remove, &[], at).err(), Some("此 job 正在建立備份包"));
+        ops.finish_export("j", Err("x".into()));
+        ops.start("j", OpKind::Remove, &[], at).unwrap();
+        assert_eq!(ops.start_export("j", at), Err("此 job 正在移除"));
+        assert!(!OpKind::Export.is_task());
     }
 
     /// 失敗代表 init 和備份或維護可以同時對同一個 repo 執行。

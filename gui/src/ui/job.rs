@@ -125,6 +125,12 @@ impl JobView {
                     _ => {}
                 }
             }
+            let exported = this.ops.read(cx).exported(job).filter(|_| {
+                *job == this.name && *kind == OpKind::Export && result.is_ok()
+            });
+            if let Some(path) = exported {
+                this.notice = Some(format!("已建立備份包：{}", path.display()).into());
+            }
             if let Some(msg) = ev.failure_notice() {
                 this.set_notice(msg, cx);
             }
@@ -440,6 +446,8 @@ impl JobView {
             Some("找不到資料目錄")
         } else if self.page.is_none() {
             Some("讀取中")
+        } else if self.ops.read(cx).exporting(&self.name) {
+            Some("此 job 正在建立備份包")
         } else {
             self.blocked(OpKind::Remove, cx)
         }
@@ -656,9 +664,12 @@ impl JobView {
         let text = match kind {
             OpKind::Backup => scheduler::run_now_label(cx, &self.name, TaskKind::Backup, label),
             OpKind::Maintain => scheduler::run_now_label(cx, &self.name, TaskKind::Maintain, label),
-            OpKind::Verify | OpKind::Init | OpKind::Usage | OpKind::Adopt | OpKind::Remove => {
-                label
-            }
+            OpKind::Verify
+            | OpKind::Init
+            | OpKind::Usage
+            | OpKind::Adopt
+            | OpKind::Remove
+            | OpKind::Export => label,
         };
         Button::new(label)
             .small()
@@ -917,9 +928,10 @@ impl JobView {
             }))
     }
 
-    /// 「離線保存」區塊：上次離線保存的時間與來源；從沒保存過時提醒並提供「我已經離線保存過」。
+    /// 「離線保存」區塊：上次離線保存的時間與來源、「離線保存…」；從沒保存過時提醒並提供「我已經離線保存過」。
     fn export_section(&self, page: &JobPage, cx: &mut Context<Self>) -> Div {
         let exported = page.row.exported.as_ref();
+        let exporting = self.ops.read(cx).exporting(&self.name);
         let theme = cx.theme();
         let (warn, muted, fg) = (theme.warning, theme.muted_foreground, theme.foreground);
         let status = h_flex()
@@ -936,6 +948,15 @@ impl JobView {
                     .gap_3()
                     .flex_wrap()
                     .child(status)
+                    .child(
+                        Button::new("export")
+                            .small()
+                            .label("離線保存…")
+                            .on_click(cx.listener(Self::go(Screen::Export(self.name.clone())))),
+                    )
+                    .when(exporting, |el| {
+                        el.child(div().text_color(muted).child("建立備份包中…"))
+                    })
                     .when(exported.is_none(), |el| {
                         el.child(
                             Button::new("mark-exported")
