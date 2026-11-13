@@ -87,8 +87,32 @@ fn full_output_path(layout: &Layout, name: &str, task: &Option<Arc<TaskRun>>) ->
 
 /// 建立 repository。chunk／pack／compression 只能在這一步決定。
 pub fn init(layout: &Layout, name: &str) -> Result<()> {
-    let (task, r) = begin_task(layout, name, TaskKind::Init, false, report::terminal());
-    let result = init_inner(layout, name, &r, &task);
+    init_impl(layout, name, false, None, report::terminal(), true)
+}
+
+/// 同 [`init`]，輸出轉給 `r`，可取消。版本警告走 `r.info`，結尾不印 CLI 專用的 export 提示。
+pub fn init_with(
+    layout: &Layout,
+    name: &str,
+    manual: bool,
+    cancel: Option<Cancel>,
+    r: Arc<dyn Reporter>,
+) -> Result<()> {
+    init_impl(layout, name, manual, cancel, r, false)
+}
+
+/// `cli` 為真時維持 CLI 原本的輸出：版本警告印到 stderr（`Terminal::info` 是 stdout），
+/// 結尾多一行 export 提示。
+fn init_impl(
+    layout: &Layout,
+    name: &str,
+    manual: bool,
+    cancel: Option<Cancel>,
+    r: Arc<dyn Reporter>,
+    cli: bool,
+) -> Result<()> {
+    let (task, r) = begin_task(layout, name, TaskKind::Init, manual, r);
+    let result = init_inner(layout, name, &r, &task, cancel.as_ref(), cli);
     finish_task(task, &result);
     result
 }
@@ -98,6 +122,8 @@ fn init_inner(
     name: &str,
     r: &Arc<dyn Reporter>,
     task: &Option<Arc<TaskRun>>,
+    cancel: Option<&Cancel>,
+    cli: bool,
 ) -> Result<()> {
     let job = load_job(layout, name)?;
     let profile = load_profile(layout, name)?;
@@ -110,8 +136,12 @@ fn init_inner(
     )?;
     paths.create_dirs()?;
 
-    let rustic = rustic_for(layout, name, r, task, None);
-    rustic.warn_if_too_old()?;
+    let rustic = rustic_for(layout, name, r, task, cancel);
+    if cli {
+        rustic.warn_if_too_old()?;
+    } else if let Some(w) = rustic.version_warning() {
+        r.info(&w);
+    }
 
     ensure_password_file(&paths.password_file(), &**r)?;
 
@@ -125,13 +155,67 @@ fn init_inner(
     run.require_success("rustic init")?;
 
     export_repo_config(&rustic, &paths.repo_config_json(), &**r, task.as_deref())?;
-    r.info(&format!(
+    let mut done = format!(
         "\n✔ repository 已建立。\n\
-         ⚠ {} 遺失就再也打不開這個 repo，rustic 沒有救援機制。\n\
-           現在就執行 `rustic-helper export --job {name}` 把它存到離線位置。",
+         ⚠ {} 遺失就再也打不開這個 repo，rustic 沒有救援機制。",
         paths.password_file().display(),
-    ));
+    );
+    if cli {
+        done.push_str(&format!(
+            "\n現在就執行 `rustic-helper export --job {name}` 把它存到離線位置。"
+        ));
+    }
+    r.info(&done);
     Ok(())
+}
+
+/// 沿用既有 repo：把 `password_src` 複製成 job 的密碼檔，再用唯讀的 `rustic cat config` 確認打得開。
+///
+/// 排程在密碼檔出現後就會開始備份，所以複製之後的任何失敗（含取消）都要把密碼檔刪掉。
+/// 目標密碼檔已存在就拒絕，不覆寫（覆寫等於讓原本的 repo 永久打不開）。
+pub fn adopt_repo(
+    layout: &Layout,
+    name: &str,
+    password_src: &Path,
+    cancel: Option<Cancel>,
+    r: Arc<dyn Reporter>,
+) -> Result<()> {
+    let paths = layout.job(name);
+    let dest = paths.password_file();
+    let mut src = std::fs::File::open(password_src)
+        .with_context(|| format!("無法讀取密碼檔 {}", password_src.display()))?;
+    paths.create_dirs()?;
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&dest)
+        .with_context(|| format!("無法建立 {}（已存在的密碼檔不會被覆寫）", dest.display()))?;
+    let copied = std::io::copy(&mut src, &mut out)
+        .map(|_| ())
+        .with_context(|| format!("複製密碼檔到 {} 失敗", dest.display()));
+    drop(out);
+
+    let result = copied.and_then(|()| {
+        let rustic = Rustic::new(layout, name)
+            .with_reporter(r.clone())
+            .with_cancel(cancel);
+        r.info(&format!("執行：rustic -P {} cat config", rustic.profile_path().display()));
+        let run = rustic.capture("adopt", &["cat", "config"])?;
+        run.require_success("rustic cat config")?;
+        Status::record_ok(&paths, "adopt")
+    });
+    match result {
+        Ok(()) => {
+            r.info("\n✔ 已沿用既有的 repository。");
+            Ok(())
+        }
+        Err(e) => {
+            if let Err(rm) = std::fs::remove_file(&dest) {
+                return Err(e.context(format!("且無法刪除剛複製的密碼檔 {}：{rm}", dest.display())));
+            }
+            Err(e)
+        }
+    }
 }
 
 /// helper.toml 的 `[init]`。省略的項目不傳，交給 rustic 用自己的預設。
@@ -896,6 +980,57 @@ mod tests {
         backup_with(&layout, "j", opts, quiet()).unwrap();
         assert!(crate::history::load(&layout.job("j")).unwrap().records.is_empty());
         assert!(Status::load(&layout.job("j")).last.is_empty());
+    }
+
+    /// 放著密碼檔的 tempdir 與檔案路徑。
+    fn password_src(dir: &Path) -> PathBuf {
+        let src = dir.join("src-password");
+        std::fs::write(&src, "secret\n").unwrap();
+        src
+    }
+
+    /// 失敗代表打不開的既有 repo 留下了複製進來的密碼檔，排程會把它當成已 init。
+    #[test]
+    fn adopt_repo_rolls_back_password_on_failure() {
+        let (dir, layout) = crate::test_support::job_fixture("j");
+        let src = password_src(dir.path());
+        let _fake = crate::test_support::FakeRustic::new(&[], &["[ERROR] wrong password"], 1);
+        assert!(adopt_repo(&layout, "j", &src, None, quiet()).is_err());
+        assert!(!layout.job("j").password_file().exists());
+        assert!(!Status::load(&layout.job("j")).last.contains_key("adopt"));
+    }
+
+    /// 失敗代表沿用既有 repo 時蓋掉了已存在的密碼檔，或拒絕時順手把它刪了。
+    #[test]
+    fn adopt_repo_never_overwrites_password() {
+        let (dir, layout) = crate::test_support::job_fixture("j");
+        let src = password_src(dir.path());
+        let paths = layout.job("j");
+        std::fs::create_dir_all(paths.secrets_dir()).unwrap();
+        std::fs::write(paths.password_file(), "old\n").unwrap();
+        let _fake = crate::test_support::FakeRustic::new(&["ok"], &[], 0);
+        assert!(adopt_repo(&layout, "j", &src, None, quiet()).is_err());
+        assert_eq!(std::fs::read_to_string(paths.password_file()).unwrap(), "old\n");
+    }
+
+    /// 失敗代表成功沿用後 status.toml 沒有 adopt 紀錄，doctor 不會在密碼檔遺失時警告。
+    #[test]
+    fn adopt_repo_records_status() {
+        let (dir, layout) = crate::test_support::job_fixture("j");
+        let src = password_src(dir.path());
+        let _fake = crate::test_support::FakeRustic::new(&["ok"], &[], 0);
+        adopt_repo(&layout, "j", &src, None, quiet()).unwrap();
+        assert!(Status::load(&layout.job("j")).last.contains_key("adopt"));
+        assert_eq!(std::fs::read_to_string(layout.job("j").password_file()).unwrap(), "secret\n");
+    }
+
+    /// 失敗代表密碼來源不存在時還是在 job 底下留下空的密碼檔。
+    #[test]
+    fn adopt_repo_missing_source_leaves_nothing() {
+        let (dir, layout) = crate::test_support::job_fixture("j");
+        let _fake = crate::test_support::FakeRustic::new(&["ok"], &[], 0);
+        assert!(adopt_repo(&layout, "j", &dir.path().join("none"), None, quiet()).is_err());
+        assert!(!layout.job("j").password_file().exists());
     }
 
     /// 失敗代表失敗的 dry-run 蓋掉 status.toml 裡上一次真正備份的紀錄。
