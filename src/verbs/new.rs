@@ -120,8 +120,13 @@ pub fn create_job(layout: &Layout, job: &NewJob) -> Result<Created> {
     }
     write_text(&profile_path, &profile_text)?;
     if let Err(e) = write_text(&helper_path, &helper_text) {
-        let _ = std::fs::remove_file(&profile_path);
-        return Err(e);
+        return Err(match std::fs::remove_file(&profile_path) {
+            Ok(()) => e,
+            Err(rm) => e.context(format!(
+                "profile {} 已寫出但無法刪除（{rm}），請手動刪除",
+                profile_path.display()
+            )),
+        });
     }
     Ok(Created {
         profile: profile_path,
@@ -401,6 +406,19 @@ mod tests {
             "# 原本的\n"
         );
         assert!(!layout.job("d-drive").helper_file().exists());
+    }
+
+    /// 失敗代表只有 helper.toml 已存在時被蓋掉，或仍寫出 profile。
+    #[test]
+    fn create_job_refuses_existing_helper_and_writes_nothing() {
+        let (d, layout) = layout();
+        let job = new_job("local", "d-drive", vec![d.path().display().to_string()]);
+        let helper = layout.job("d-drive").helper_file();
+        std::fs::create_dir_all(helper.parent().unwrap()).unwrap();
+        std::fs::write(&helper, "# 原本的\n").unwrap();
+        assert!(create_job(&layout, &job).is_err());
+        assert_eq!(std::fs::read_to_string(&helper).unwrap(), "# 原本的\n");
+        assert!(!layout.rustic_profile("d-drive").exists());
     }
 
     /// 失敗代表 helper.toml 寫入失敗時留下只有 profile 的半套 job。
