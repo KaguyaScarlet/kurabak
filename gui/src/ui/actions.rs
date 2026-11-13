@@ -8,7 +8,7 @@ use std::sync::Arc;
 use rustic_helper::paths::Layout;
 use rustic_helper::process::Cancel;
 use rustic_helper::report::{Reporter, Stream};
-use rustic_helper::verbs::run::{BackupOpts, backup_with, maintain_with, verify_with};
+use rustic_helper::verbs::run::{BackupOpts, backup_with, init_with, maintain_with, verify_with};
 use smol::channel::{Receiver, Sender, unbounded};
 
 use crate::applog;
@@ -67,6 +67,7 @@ pub fn spawn(
                     reporter,
                 ),
                 OpKind::Maintain => maintain_with(&layout, &job, manual, cancel, reporter),
+                OpKind::Init => init_with(&layout, &job, manual, cancel, reporter),
                 OpKind::Verify => {
                     verify_with(&layout, &job, VERIFY_COUNT, manual, cancel, reporter)
                 }

@@ -9,6 +9,7 @@ use rustic_helper::paths::Layout;
 use rustic_helper::rustic::Status;
 use rustic_helper::task::{self, RunningTask};
 use rustic_helper::verbs::load_job;
+use rustic_helper::verbs::portable::{ExportSource, last_exported};
 
 use super::card::{maintain_outcome, relative};
 
@@ -258,6 +259,19 @@ pub struct JobRow {
     pub maint_schedule: Option<String>,
     /// repository 密碼檔已存在，即 `init` 已完成；GUI 只替已初始化的 job 排程。
     pub initialized: bool,
+    /// 最近一次離線保存 repo 密碼的時間與來源；沒有紀錄或狀態檔讀不到時為 `None`。
+    pub exported: Option<(String, ExportSource)>,
+}
+
+/// 總覽列名稱旁的提醒（與紅色 ⚠ 錯誤分開）。
+pub fn row_reminder(row: &JobRow) -> Option<String> {
+    if !row.initialized {
+        Some("尚未建立 repository".to_string())
+    } else if row.exported.is_none() {
+        Some("repo 密碼還沒離線保存".to_string())
+    } else {
+        None
+    }
 }
 
 impl JobRow {
@@ -444,6 +458,7 @@ fn build_row(layout: &Layout, name: &str, now: DateTime) -> JobRow {
     });
 
     let initialized = paths.password_file().is_file();
+    let exported = status.as_ref().and_then(last_exported);
     let scheduled = initialized && job.is_some();
 
     let records = &hist.records;
@@ -489,6 +504,7 @@ fn build_row(layout: &Layout, name: &str, now: DateTime) -> JobRow {
         backup_schedule: job.as_ref().map(|j| j.backup.to_string()),
         maint_schedule: job.as_ref().map(|j| j.maintain.to_string()),
         initialized,
+        exported,
     }
 }
 
@@ -543,6 +559,7 @@ mod tests {
             backup_schedule: None,
             maint_schedule: None,
             initialized: true,
+            exported: None,
         }
     }
 
@@ -773,6 +790,21 @@ mod tests {
             maint_text(&MaintState::Never, None),
             (Line { tone: Tone::Muted, text: "尚未執行".into() }, None)
         );
+    }
+
+    /// 失敗代表沒有離線保存紀錄的 job 不會提醒，或已保存的仍然提醒，或未 init 的沒有提醒。
+    #[::core::prelude::v1::test]
+    fn reminder_for_missing_export() {
+        let ok = MaintState::Ok(datetime(2026, 11, 8, 4, 0, 0, 0));
+        let r = JobRow { initialized: true, exported: None, ..row(ok) };
+        assert!(row_reminder(&r).unwrap().contains("離線保存"));
+        let saved = JobRow {
+            exported: Some(("2026-11-13 10:00:00".into(), ExportSource::Marked)),
+            ..r.clone()
+        };
+        assert_eq!(row_reminder(&saved), None);
+        let fresh = JobRow { initialized: false, ..r };
+        assert!(row_reminder(&fresh).unwrap().contains("尚未建立"));
     }
 
     /// 失敗代表尚未 init 的 job 被計入異常，或其格子被畫成未執行。

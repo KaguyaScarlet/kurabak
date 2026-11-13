@@ -16,6 +16,7 @@ pub fn notified_kind(kind: OpKind) -> Option<TaskKind> {
     match kind {
         OpKind::Backup => Some(TaskKind::Backup),
         OpKind::Maintain => Some(TaskKind::Maintain),
+        OpKind::Init => Some(TaskKind::Init),
         OpKind::Verify | OpKind::Usage => None,
     }
 }

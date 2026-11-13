@@ -18,7 +18,7 @@ use crate::app::AppState;
 use crate::applog;
 use crate::model::progress::BackupProgress;
 use crate::model::overview::{
-    JobRow, MaintLink, load_rows, maint_text, summary_text, when_text,
+    JobRow, MaintLink, load_rows, maint_text, row_reminder, summary_text, when_text,
 };
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel, error_panel};
 use crate::ui::grid::{backup_grid, grid_width, legend, tone_color};
@@ -83,6 +83,7 @@ fn same_kind(op: OpKind, t: TaskKind) -> bool {
         OpKind::Backup => matches!(t, TaskKind::Backup | TaskKind::Seed),
         OpKind::Maintain => t == TaskKind::Maintain,
         OpKind::Verify => t == TaskKind::Verify,
+        OpKind::Init => t == TaskKind::Init,
         OpKind::Usage => false,
     }
 }
@@ -424,6 +425,18 @@ impl Overview {
                 })
                 .on_click(cx.listener(Self::go(Screen::Job(name.clone()))))
         });
+        let reminder_icon = row_reminder(row).map(|text| {
+            div()
+                .id(("job-reminder", ix))
+                .flex_shrink_0()
+                .text_color(warn)
+                .cursor_pointer()
+                .child("●")
+                .tooltip(move |window, cx| {
+                    Tooltip::new(format!("{text}\n點擊前往 job 頁")).build(window, cx)
+                })
+                .on_click(cx.listener(Self::go(Screen::Job(name.clone()))))
+        });
         let job_cell = h_flex()
             .w(px(JOB_W))
             .flex_shrink_0()
@@ -440,6 +453,7 @@ impl Overview {
                     .child(format!("{name} ›"))
                     .on_click(cx.listener(Self::go(Screen::Job(name.clone())))),
             )
+            .children(reminder_icon)
             .children(error_icon);
 
         let grid = backup_grid(&name, &row.days, Back::Overview, cx);
@@ -701,6 +715,7 @@ mod tests {
             backup_schedule: None,
             maint_schedule: None,
             initialized: true,
+            exported: None,
         }
     }
 

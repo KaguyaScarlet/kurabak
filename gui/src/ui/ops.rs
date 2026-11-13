@@ -23,6 +23,8 @@ pub enum OpKind {
     Backup,
     Maintain,
     Verify,
+    #[expect(dead_code, reason = "尚無畫面入口啟動")]
+    Init,
 }
 
 impl OpKind {
@@ -32,6 +34,7 @@ impl OpKind {
             OpKind::Backup => "備份",
             OpKind::Maintain => "維護",
             OpKind::Verify => "verify",
+            OpKind::Init => "建立 repository",
         }
     }
 }
@@ -48,7 +51,7 @@ pub fn can_start(
     if gui_running.is_some() {
         return Err("此 job 已有作業正在執行");
     }
-    let exclusive = matches!(kind, OpKind::Backup | OpKind::Maintain);
+    let exclusive = matches!(kind, OpKind::Backup | OpKind::Maintain | OpKind::Init);
     let cli_busy = cli_running
         .iter()
         .any(|t| matches!(t.kind, TaskKind::Backup | TaskKind::Seed | TaskKind::Maintain));
@@ -322,6 +325,13 @@ mod tests {
             log: "logs/x.log".into(),
             manual: false,
         }
+    }
+
+    /// 失敗代表 init 和備份或維護可以同時對同一個 repo 執行。
+    #[::core::prelude::v1::test]
+    fn init_is_exclusive() {
+        assert!(can_start("j", OpKind::Init, None, &[cli(TaskKind::Maintain)]).is_err());
+        assert!(can_start("j", OpKind::Init, None, &[cli(TaskKind::Backup)]).is_err());
     }
 
     /// 失敗代表同一個 job 的備份與維護能同時執行（會搶 repo 鎖），或 CLI 正在跑備份或維護時 GUI 還能再啟動。

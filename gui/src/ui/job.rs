@@ -337,7 +337,7 @@ impl JobView {
         let text = match kind {
             OpKind::Backup => scheduler::run_now_label(cx, &self.name, TaskKind::Backup, label),
             OpKind::Maintain => scheduler::run_now_label(cx, &self.name, TaskKind::Maintain, label),
-            OpKind::Verify | OpKind::Usage => label,
+            OpKind::Verify | OpKind::Init | OpKind::Usage => label,
         };
         Button::new(label)
             .small()
@@ -659,6 +659,7 @@ mod tests {
                 backup_schedule: None,
                 maint_schedule: None,
                 initialized: true,
+                exported: None,
             },
             recent: vec![],
             settings: Err("找不到 profile\n第二行".into()),
