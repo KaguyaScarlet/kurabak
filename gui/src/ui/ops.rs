@@ -23,7 +23,7 @@ pub enum OpKind {
     Backup,
     Maintain,
     Verify,
-    #[expect(dead_code, reason = "尚無畫面入口啟動")]
+    #[cfg_attr(not(test), expect(dead_code, reason = "尚無畫面入口啟動"))]
     Init,
 }
 
