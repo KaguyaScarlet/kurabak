@@ -32,11 +32,17 @@ rclone lsd gdrive:     # 列得出目錄就代表授權成功
 
 ### 2. 建立 job
 
+開啟 `rustic-helper-gui.exe`，在總覽頁按「新增 job」，依精靈一步一步做完（模板、基本資料、排程、確認並建立檔案、
+建立 repository、離線保存）。精靈到「確認並建立檔案」才會寫入檔案。已經有別台機器 export 出來的備份包時，
+改按總覽頁的「匯入」（見[換新機器](#還原)）。
+
+用命令列的做法（與精靈等價）：
+
 ```
 rustic-helper new --job d-drive
 ```
 
-wizard 會依序問：
+精靈與 wizard 都會依序問：
 
 1. **模板**
 
@@ -62,6 +68,9 @@ wizard 會依序問：
 
 ### 3. 檢查
 
+GUI：job 頁按「檢查設定」。要改設定時，按「用編輯器開啟 rustic profile」或「用編輯器開啟 helper.toml」，存檔後再按「檢查設定」。
+CLI：
+
 ```
 rustic-helper doctor --job d-drive
 ```
@@ -69,6 +78,10 @@ rustic-helper doctor --job d-drive
 會檢查 label、密碼檔、repository 路徑、排除清單、來源路徑、rclone remote，並讓 rustic 驗證一次 profile。每次手改設定後都建議跑一次。
 
 ### 4. 建立 repository
+
+GUI：精靈的 repository 步驟按「建立 repository」。精靈中途離開的話，到 job 頁按「建立 repository」。
+repo 已經存在（例如重灌後）則按「沿用既有 repository…」，選原本的密碼檔。
+CLI：
 
 ```
 rustic-helper init --job d-drive
@@ -85,6 +98,9 @@ rustic-helper seed --job d-drive
 資料量大時會跑很久（Google Drive 每天約 750 GB 上傳上限）。遇到暫時性錯誤會自動重試；撞到每日配額時會等 6 小時再試。中斷後重跑，已上傳的資料不會重傳。
 
 ### 6. 離線保存密碼
+
+GUI：精靈在建立 repository 之後接著做；也可以隨時到 job 頁按「離線保存…」。已經保存過的話按「我已經離線保存過」。
+沒做過的 job，總覽頁和 job 頁會一直顯示提醒。CLI：
 
 ```
 rustic-helper export --job d-drive --to <離線位置，例如 USB 隨身碟>
@@ -116,12 +132,12 @@ CLI 不負責排程；`backup`、`maintain` 仍可手動執行，常駐的 GUI �
 | `maintain --job X` | forget + prune + check；prune 帶 `helper.toml` 的 `[prune].max-unused`（預設 20%） |
 | `verify --job X [--files 5]` | 還原演練 |
 | `doctor [--job X]` | 檢查設定，省略 `--job` 則檢查全部 |
-| `remove --job X` | 移除 job 的設定檔，不動遠端資料 |
+| `remove --job X` | 移除 job 的設定檔，不動遠端資料（GUI：job 頁的「移除 job…」） |
 | `rustic -P X ...` | 其餘操作（`snapshots`、`restore`、`ls`…）直接用 rustic |
 
 只有一個 job 時可以省略 `--job`。`rustic-helper --help` 有完整的指令說明。
 
-要做第二個相似的 job，可以再跑一次 `new`，也可以複製一份既有的 profile 來改。
+要做第二個相似的 job，可以再按一次「新增 job」（或跑 `new`），也可以複製一份既有的 profile 來改。
 
 ### 還原
 
@@ -153,6 +169,8 @@ rustic -P d-drive restore <快照ID>:D:\docs\a.xlsx E:\restore\               # 
 若讓多個 job 共用同一個 repo，改用 `snapshots` 查到的快照 ID。
 
 **3. 換新機器或重灌後**
+
+GUI：總覽頁按「匯入」，選 `.tar.age` 檔並輸入備份包密碼。CLI：
 
 ```
 rustic-helper import --from <export 產生的 .tar.age>   # 放回密碼、profile、rclone.conf
@@ -189,8 +207,8 @@ rclone 的輸出會轉發到 rustic 的 log 裡，所以 rustic 的等級要是 
 ## GUI
 
 GUI 是常駐工作列的程式：負責依排程自動備份與維護，也可以看狀態與還原檔案。到 GitHub Releases 下載
-`rustic-helper-gui.exe`（與 `rustic-helper.exe` 並列），放在任意位置雙擊即可。它讀的是 `rustic-helper new`
-建立的 job，所以要先用命令列建好 job 並 `init`，GUI 本身不建立 job。
+`rustic-helper-gui.exe`（與 `rustic-helper.exe` 並列），放在任意位置雙擊即可。job 在 GUI 建立與管理
+（總覽頁「新增 job」、「匯入」，job 頁的檢查、改設定、離線保存、移除）；用 `rustic-helper new` 建立的 job 也讀得到。
 
 ### 常駐與排程
 

@@ -3,10 +3,10 @@
 
 # 排程。可用的寫法：
 #   'daily 02:00'            每天
-#   'every 3 days 02:00'     每 3 天（1–365，從執行 schedule 那天起算）
+#   'every 3 days 02:00'     每 3 天（1–365）
 #   'weekly mon,thu 02:00'   每週一、四（sun mon tue wed thu fri sat）
 #   'monthly 1 02:00'        每月 1 號（1–28）
-# 改完要重跑 `rustic-helper schedule --job <名稱>` 才會生效。
+# 存檔後 GUI 會自動套用。
 
 # 增量備份。
 backup = '{{backup}}'
@@ -16,7 +16,7 @@ maintain = '{{maintain}}'
 # ⚠ 以下都是 TOML table。table 標頭之後的裸 key 都屬於那個 table，
 #   所以新增頂層設定要加在這一行之上。
 
-# init 參數：只在 `rustic-helper init` 時生效。之後改了只影響新資料 ——
+# init 參數：只在建立 repository 時生效。之後改了只影響新資料 ——
 # 舊 pack 要全量 repack，等於重傳整個 repo。已經 init 過的 repo 改這裡沒有作用。
 [init]
 # rustic 的預設值。本機沒有 API 請求數的壓力，沒有調大的理由。
