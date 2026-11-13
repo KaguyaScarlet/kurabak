@@ -13,7 +13,7 @@ use rustic_helper::verbs::portable::{ExportPlan, export_plan};
 
 use crate::applog;
 use crate::model::secret::new_passphrase;
-use crate::ui::error_panel::{ErrorPanel, error_panel};
+use crate::ui::error_panel::{ErrorPanel, sync_panel};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
 use crate::ui::{NavEvent, Screen};
 
@@ -22,6 +22,8 @@ impl EventEmitter<NavEvent> for ExportView {}
 pub struct ExportView {
     layout: Option<Layout>,
     job: String,
+    /// 返回鍵回到的畫面
+    back: Screen,
     ops: Entity<OpsState>,
     /// None：讀取中；Err 是錯誤全文
     plan: Option<Result<ExportPlan, String>>,
@@ -52,6 +54,7 @@ impl ExportView {
     pub fn new(
         layout: Option<Layout>,
         job: String,
+        back: Screen,
         ops: Entity<OpsState>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -93,6 +96,7 @@ impl ExportView {
         let mut this = Self {
             layout,
             job,
+            back,
             ops,
             plan: None,
             dir: None,
@@ -208,24 +212,8 @@ impl ExportView {
         }
     }
 
-    /// 錯誤框依內容建立或沿用（內容不變就保留選取狀態）。
-    fn sync_panel(
-        slot: &mut Option<(String, Entity<ErrorPanel>)>,
-        text: Option<String>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        *slot = text.map(|text| match slot.take() {
-            Some((k, p)) if k == text => (k, p),
-            _ => {
-                let panel = error_panel(&text, window, cx);
-                (text, panel)
-            }
-        });
-    }
-
     fn top_bar(&self, cx: &mut Context<Self>) -> Div {
-        let job = self.job.clone();
+        let back = self.back.clone();
         h_flex()
             .gap_2()
             .px_3()
@@ -238,7 +226,7 @@ impl ExportView {
                     .small()
                     .label("← 返回")
                     .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(NavEvent::Go(Screen::Job(job.clone())))
+                        cx.emit(NavEvent::Go(back.clone()))
                     })),
             )
             .child(
@@ -339,12 +327,12 @@ impl Render for ExportView {
             Some(Err(e)) => Some(e.clone()),
             _ => None,
         };
-        Self::sync_panel(&mut self.plan_error_view, plan_err, window, cx);
+        sync_panel(&mut self.plan_error_view, plan_err, window, cx);
         let result_err = match &self.result {
             Some(Err(e)) => Some(format!("建立備份包失敗\n{e}")),
             _ => None,
         };
-        Self::sync_panel(&mut self.result_error_view, result_err, window, cx);
+        sync_panel(&mut self.result_error_view, result_err, window, cx);
 
         let exporting = self.exporting(cx);
         let theme = cx.theme();

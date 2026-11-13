@@ -25,6 +25,7 @@ use ui::overview::Overview;
 use ui::restore::{RestoreEvent, RestoreView};
 use ui::settings::SettingsView;
 use ui::tasks::TasksView;
+use ui::wizard::WizardView;
 use ui::{Back, NavEvent, Screen};
 
 pub struct Shell {
@@ -38,6 +39,8 @@ pub struct Shell {
     settings: Option<(Entity<SettingsView>, Subscription)>,
     job: Option<(Entity<JobView>, Subscription)>,
     export: Option<(Entity<ExportView>, Subscription)>,
+    /// 新增 job 精靈；從精靈開啟離線保存時留著，返回時接著顯示
+    wizard: Option<(Entity<WizardView>, Subscription)>,
     _events: Subscription,
 }
 
@@ -72,6 +75,7 @@ impl Shell {
             settings: None,
             job: None,
             export: None,
+            wizard: None,
             _events: events,
         }
     }
@@ -90,6 +94,7 @@ impl Shell {
                 self.settings = None;
                 self.job = None;
                 self.export = None;
+                self.wizard = None;
             }
             Screen::Overview => {
                 self.restore = None;
@@ -97,6 +102,7 @@ impl Shell {
                 self.settings = None;
                 self.job = None;
                 self.export = None;
+                self.wizard = None;
                 self.overview.update(cx, |o, cx| o.refresh(cx));
             }
             Screen::Job(name) => {
@@ -104,6 +110,7 @@ impl Shell {
                 self.tasks = None;
                 self.settings = None;
                 self.export = None;
+                self.wizard = None;
                 self.open_job(name.clone(), window, cx);
             }
             Screen::Tasks { job, select, back } => {
@@ -111,6 +118,7 @@ impl Shell {
                 self.settings = None;
                 self.job = None;
                 self.export = None;
+                self.wizard = None;
                 self.open_tasks(job.clone(), select.clone(), back.clone(), window, cx);
             }
             Screen::Settings => {
@@ -118,6 +126,7 @@ impl Shell {
                 self.tasks = None;
                 self.job = None;
                 self.export = None;
+                self.wizard = None;
                 self.open_settings(window, cx);
             }
             Screen::Export(job) => {
@@ -125,7 +134,24 @@ impl Shell {
                 self.tasks = None;
                 self.settings = None;
                 self.job = None;
-                self.open_export(job.clone(), window, cx);
+                let back = if self.screen == Screen::NewJob && self.wizard.is_some() {
+                    Screen::NewJob
+                } else {
+                    self.wizard = None;
+                    Screen::Job(job.clone())
+                };
+                self.open_export(job.clone(), back, window, cx);
+            }
+            Screen::NewJob => {
+                let resume = matches!(self.screen, Screen::Export(_)) && self.wizard.is_some();
+                self.restore = None;
+                self.tasks = None;
+                self.settings = None;
+                self.job = None;
+                self.export = None;
+                if !resume {
+                    self.open_wizard(window, cx);
+                }
             }
         }
         self.screen = screen;
@@ -190,14 +216,24 @@ impl Shell {
         self.settings = Some((view, sub));
     }
 
-    fn open_export(&mut self, job: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_export(&mut self, job: String, back: Screen, window: &mut Window, cx: &mut Context<Self>) {
         let (layout, ops) = (self.layout.clone(), self.ops.clone());
-        let view = cx.new(|cx| ExportView::new(layout, job, ops, window, cx));
+        let view = cx.new(|cx| ExportView::new(layout, job, back, ops, window, cx));
         let sub = cx.subscribe_in(&view, window, |this, _, ev: &NavEvent, window, cx| {
             let NavEvent::Go(screen) = ev;
             this.go(screen.clone(), window, cx);
         });
         self.export = Some((view, sub));
+    }
+
+    fn open_wizard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (layout, ops) = (self.layout.clone(), self.ops.clone());
+        let view = cx.new(|cx| WizardView::new(layout, ops, window, cx));
+        let sub = cx.subscribe_in(&view, window, |this, _, ev: &NavEvent, window, cx| {
+            let NavEvent::Go(screen) = ev;
+            this.go(screen.clone(), window, cx);
+        });
+        self.wizard = Some((view, sub));
     }
 
     fn open_job(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -257,6 +293,9 @@ impl Render for Shell {
             return div().size_full().child(AnyView::from(v.clone()));
         }
         if let (Screen::Export(_), Some((v, _))) = (&self.screen, &self.export) {
+            return div().size_full().child(AnyView::from(v.clone()));
+        }
+        if let (Screen::NewJob, Some((v, _))) = (&self.screen, &self.wizard) {
             return div().size_full().child(AnyView::from(v.clone()));
         }
         let view: AnyElement = match (&self.screen, &self.restore, &self.tasks, &self.job) {

@@ -23,6 +23,22 @@ pub fn compact_error_panel(text: &str, window: &mut Window, cx: &mut App) -> Ent
     build(text, px(rows * 20. + 16.), window, cx)
 }
 
+/// 依 `text` 建立或沿用 `slot` 的錯誤框：內容不變就保留（連同選取狀態），`None` 時清掉。
+pub fn sync_panel(
+    slot: &mut Option<(String, Entity<ErrorPanel>)>,
+    text: Option<String>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    *slot = text.map(|text| match slot.take() {
+        Some((k, p)) if k == text => (k, p),
+        _ => {
+            let panel = error_panel(&text, window, cx);
+            (text, panel)
+        }
+    });
+}
+
 fn build(text: &str, height: Pixels, window: &mut Window, cx: &mut App) -> Entity<ErrorPanel> {
     let text: SharedString = text.to_string().into();
     let state = cx.new(|cx| TextareaState::new(window, cx).default_value(text.clone()));

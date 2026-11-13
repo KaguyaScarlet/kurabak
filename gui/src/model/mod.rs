@@ -7,3 +7,4 @@ pub mod tasks;
 pub mod job;
 pub mod autorun;
 pub mod secret;
+pub mod wizard;

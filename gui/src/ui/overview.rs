@@ -599,6 +599,14 @@ impl Render for Overview {
                     .children(self.notice.clone()),
             )
             .child(
+                Button::new("new-job")
+                    .flex_shrink_0()
+                    .small()
+                    .primary()
+                    .label("新增 job")
+                    .on_click(cx.listener(Self::go(Screen::NewJob))),
+            )
+            .child(
                 Button::new("tasks")
                     .flex_shrink_0()
                     .small()
@@ -641,7 +649,7 @@ impl Render for Overview {
             let text = if self.loading {
                 "讀取中…"
             } else {
-                "尚無 job，請先以 rustic-helper new 建立"
+                "尚無 job，請按「新增 job」建立"
             };
             div()
                 .p_3()

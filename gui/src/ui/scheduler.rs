@@ -348,6 +348,14 @@ pub fn slot(cx: &App, job: &str, kind: TaskKind) -> Option<SlotView> {
     }
 }
 
+/// 立刻做一次 tick，不等下一個 [`TICK`]。上一次的讀取還沒回來時不做事。
+pub fn refresh(cx: &mut App) {
+    let Some(Ok(s)) = cx.try_global::<AppState>().map(|s| s.scheduler.clone()) else {
+        return;
+    };
+    s.update(cx, |s, cx| s.tick(cx));
+}
+
 /// 「立即備份」「立即維護」按鈕的文字：該作業的排程等待中時為 `排程等待中`。總覽的按鈕仍可按（按下即手動執行）；job 頁在 `can_start` 擋下時停用按鈕。
 pub fn run_now_label(cx: &App, job: &str, kind: TaskKind, idle: &'static str) -> &'static str {
     match slot(cx, job, kind) {

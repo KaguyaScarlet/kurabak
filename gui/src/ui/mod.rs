@@ -11,6 +11,7 @@ pub mod restore;
 pub mod scheduler;
 pub mod settings;
 pub mod tasks;
+pub mod wizard;
 
 use std::path::Path;
 
@@ -25,9 +26,11 @@ pub enum Screen {
         back: Back,
     },
     Restore(String),
-    /// 離線保存（建立備份包），返回 job 頁
+    /// 離線保存（建立備份包）。從新增 job 精靈開啟時返回精靈，否則返回 job 頁
     Export(String),
     Settings,
+    /// 新增 job 精靈
+    NewJob,
 }
 
 /// 返回鍵回到的畫面。
