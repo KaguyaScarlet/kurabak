@@ -1,7 +1,5 @@
 //! 新增 job 精靈（phase 2 §4.1）的表單資料與檢查。
 
-use std::path::Path;
-
 use rustic_helper::job::{Every, Schedule, TimeOfDay, validate_name};
 use rustic_helper::profile::check_repository;
 use rustic_helper::template::Template;
@@ -183,15 +181,6 @@ pub fn source_list(rows: &[String]) -> Vec<String> {
     rows.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).map(String::from).collect()
 }
 
-/// 本機 repo 路徑的檢查。`check_repository` 只接受 Windows 的絕對路徑；非 Windows 主機上
-/// rustic 直接使用 POSIX 路徑，所以另外接受絕對的 POSIX 路徑。
-fn check_local_repo(path: &str) -> Result<(), String> {
-    if !cfg!(windows) && path.starts_with('/') && Path::new(path).is_absolute() {
-        return Ok(());
-    }
-    check_repository(path).map_err(|e| format!("{e:#}"))
-}
-
 /// 每一欄的錯誤，空的代表可以下一步。`existing`：現有 job 名稱。來源不存在只是警告，不在這裡。
 /// `needs_remote`：模板要 rclone remote；`local`：repo 是本機路徑，跑 `check_repository`。
 pub fn validate_basics(
@@ -221,9 +210,9 @@ pub fn validate_basics(
     if repo.is_empty() {
         errors.push((Field::RepoPath, "repo 路徑不可為空".into()));
     } else if local
-        && let Err(e) = check_local_repo(repo)
+        && let Err(e) = check_repository(repo)
     {
-        errors.push((Field::RepoPath, e));
+        errors.push((Field::RepoPath, format!("{e:#}")));
     }
     errors
 }
@@ -305,7 +294,8 @@ mod tests {
         assert_eq!(f.to_schedule().unwrap().to_string(), "daily 03:00");
     }
 
-    /// 失敗代表合法的輸入被擋下、本機 repo 路徑沒跑 `check_repository`（相對路徑被接受），
+    /// 失敗代表合法的輸入被擋下、本機 repo 路徑沒跑 `check_repository`（相對路徑或 init 會拒絕的
+    /// POSIX 路徑被接受），
     /// 不合法的 job 名稱被接受，或交給 `create_job` 的值留著空白列、空白與 remote 結尾的 `:`。
     #[test]
     fn basics_ok_and_repo_path_checks() {
@@ -322,6 +312,8 @@ mod tests {
         b.repo_path = r"rustic\d-drive".into();
         let errs = validate_basics(&b, false, true, &[]);
         assert_eq!(errs.iter().map(|e| e.0).collect::<Vec<_>>(), vec![Field::RepoPath]);
+        b.repo_path = "/mnt/backup/d-drive".into();
+        assert_eq!(validate_basics(&b, false, true, &[])[0].0, Field::RepoPath);
         assert_eq!(validate_basics(&b, true, false, &[]), vec![]);
         b.repo_path = "  ".into();
         assert_eq!(validate_basics(&b, true, false, &[])[0].0, Field::RepoPath);
