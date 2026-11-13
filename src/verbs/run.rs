@@ -328,7 +328,11 @@ pub fn backup_with(
         begin_task(layout, name, TaskKind::Backup, opts.manual, r)
     };
     let result = backup_inner(layout, name, &opts, &r, &task, &mut site);
-    let result = record_failure(layout, name, &site, result);
+    let result = if opts.dry_run {
+        result
+    } else {
+        record_failure(layout, name, &site, result)
+    };
     finish_task(task, &result);
     result
 }
@@ -355,8 +359,11 @@ fn backup_inner(
         args.extend(["--json-progress", "--progress-interval", "1s"]);
     }
     let run = rustic.run("backup", &args)?;
-    Status::record(&paths, "backup", &run)?;
-    site.recorded = true;
+    // GUI 的「上次成功備份」會讀 status.toml 的 backup 項。
+    if !opts.dry_run {
+        Status::record(&paths, "backup", &run)?;
+        site.recorded = true;
+    }
     run.require_success("備份")?;
     report_skipped(&run.stderr, &full_output_path(layout, name, task), &**r);
     Ok(())
@@ -877,7 +884,7 @@ mod tests {
         assert!(!layout.job("nope").dir().exists());
     }
 
-    /// 失敗代表 dry-run 也被當成一次備份記進歷程。
+    /// 失敗代表 dry-run 也被當成一次備份記進歷程或 status.toml，GUI 會把試跑時間顯示成上次成功備份。
     #[test]
     fn dry_run_is_not_a_task() {
         let dir = tempfile::tempdir().unwrap();
@@ -888,5 +895,19 @@ mod tests {
         let opts = BackupOpts { dry_run: true, json_progress: false, manual: false, cancel: None };
         backup_with(&layout, "j", opts, quiet()).unwrap();
         assert!(crate::history::load(&layout.job("j")).unwrap().records.is_empty());
+        assert!(Status::load(&layout.job("j")).last.is_empty());
+    }
+
+    /// 失敗代表失敗的 dry-run 蓋掉 status.toml 裡上一次真正備份的紀錄。
+    #[test]
+    fn failed_dry_run_leaves_status_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let layout = layout_with_profile(dir.path(), &format!("{:?}", src.display().to_string()));
+        let _fake = crate::test_support::FakeRustic::new(&[], &["[ERROR] boom"], 1);
+        let opts = BackupOpts { dry_run: true, json_progress: false, manual: false, cancel: None };
+        assert!(backup_with(&layout, "j", opts, quiet()).is_err());
+        assert!(Status::load(&layout.job("j")).last.is_empty());
     }
 }
