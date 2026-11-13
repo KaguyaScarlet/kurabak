@@ -4,7 +4,6 @@
 
 use std::cell::Cell;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::component::button::*;
@@ -16,9 +15,8 @@ use gpui_kit::*;
 use jiff::civil::DateTime;
 use rustic_helper::history::TaskKind;
 use rustic_helper::paths::Layout;
-use rustic_helper::report::{Reporter, Stream};
+use rustic_helper::task::RunningTask;
 use rustic_helper::verbs::portable::mark_exported;
-use rustic_helper::verbs::run::{adopt_repo, remove_job};
 
 use crate::applog;
 use crate::model::job::{
@@ -61,11 +59,7 @@ pub struct JobView {
     usage_error: Option<(String, Entity<ErrorPanel>)>,
     /// 按過「檢查設定」之後的清單
     checks: Option<(Entity<ChecksView>, Subscription)>,
-    /// 「沿用既有 repository」正在背景執行
-    adopting: bool,
-    /// 移除正在背景執行
-    removing: bool,
-    /// 沿用 repository、標記離線保存、移除失敗的全文；下一次沿用或移除開始、或標記成功時清掉
+    /// 沿用 repository、標記離線保存、移除失敗的全文；下一次在這頁啟動作業或標記成功時清掉
     action_error: Option<String>,
     action_error_view: Option<(String, Entity<ErrorPanel>)>,
     /// 移除對話框的名稱輸入框變動時重繪對話框
@@ -76,14 +70,6 @@ pub struct JobView {
 
 fn now() -> DateTime {
     jiff::Zoned::now().datetime()
-}
-
-/// 沿用 repository 時不顯示進度；失敗原因（含 rustic 的 stderr 尾巴）在回傳的錯誤裡。
-struct Quiet;
-
-impl Reporter for Quiet {
-    fn info(&self, _: &str) {}
-    fn rustic_line(&self, _: Stream, _: &str) {}
 }
 
 /// 頁面上方錯誤面板的內容，每項一句；`history_file` 用來指出無法解析的歷程在哪裡。
@@ -126,6 +112,19 @@ impl JobView {
         });
         let ops_changed = cx.observe(&ops, |_, _, cx| cx.notify());
         let ops_finished = cx.subscribe(&ops, |this, _, ev: &OpsEvent, cx| {
+            let OpsEvent::Finished { job, kind, result, aborted, .. } = ev;
+            // 失敗全文與刪掉的路徑已由作業執行緒寫進 gui.log；這頁不在時，第一行由其他畫面的提示列顯示
+            if *job == this.name && matches!(kind, OpKind::Adopt | OpKind::Remove) {
+                match result {
+                    Ok(()) if *kind == OpKind::Remove => {
+                        return cx.emit(NavEvent::Go(Screen::Overview));
+                    }
+                    Err(e) if !aborted => {
+                        this.action_error = Some(format!("{job}：{}失敗：{e}", kind.label()));
+                    }
+                    _ => {}
+                }
+            }
             if let Some(msg) = ev.failure_notice() {
                 this.set_notice(msg, cx);
             }
@@ -148,8 +147,6 @@ impl JobView {
             error_view: None,
             usage_error: None,
             checks: None,
-            adopting: false,
-            removing: false,
             action_error: None,
             action_error_view: None,
             _remove_input_sub: None,
@@ -240,6 +237,17 @@ impl JobView {
 
     /// 被擋下或無法啟動時，原因顯示在上方的提示列。
     fn start_op(&mut self, kind: OpKind, cx: &mut Context<Self>) {
+        self.start_with(kind, cx, move |ops, job, cli, cx| ops.start(job, kind, cli, true, cx));
+    }
+
+    /// 讀這個 job 由 CLI 執行中的任務，交給 `start` 向 [`OpsState`] 登記並啟動 `kind`。
+    /// 被擋下或無法啟動時，原因顯示在上方的提示列。
+    fn start_with(
+        &mut self,
+        kind: OpKind,
+        cx: &mut Context<Self>,
+        start: impl FnOnce(&mut OpsState, String, &[RunningTask], &mut Context<OpsState>) -> Result<(), String>,
+    ) {
         let job = self.name.clone();
         let cli = match &self.layout {
             Some(layout) => match rustic_helper::task::running(&layout.job(&job)) {
@@ -250,17 +258,23 @@ impl JobView {
                     return self.set_notice(msg, cx);
                 }
             },
-            // 交給 OpsState::start 回報找不到資料目錄
+            // 交給 OpsState 回報找不到資料目錄
             None => vec![],
         };
-        let res = self.ops.update(cx, |ops, cx| ops.start(job.clone(), kind, &cli, true, cx));
+        let res = self.ops.update(cx, |ops, cx| start(ops, job.clone(), &cli, cx));
         match res {
             Ok(()) => {
                 self.notice = None;
+                self.action_error = None;
                 self.refresh(cx);
             }
             Err(e) => self.set_notice(format!("{job}：{}未啟動：{e}", kind.label()), cx),
         }
+    }
+
+    /// 這個 job 目前的 GUI 作業。
+    fn gui_kind(&self, cx: &App) -> Option<OpKind> {
+        self.ops.read(cx).running(&self.name).map(|r| r.kind)
     }
 
     fn open_logs(&mut self, cx: &mut Context<Self>) {
@@ -276,9 +290,7 @@ impl JobView {
     }
 
     /// 失敗全文放進錯誤框，第一行放提示列。
-    fn action_failed(&mut self, what: &str, err: &str, cx: &mut Context<Self>) {
-        let msg = format!("{}：{what}失敗：{err}", self.name);
-        applog::line(&msg);
+    fn show_action_error(&mut self, msg: String, cx: &mut Context<Self>) {
         self.notice = Some(msg.lines().next().unwrap_or_default().to_string().into());
         self.action_error = Some(msg);
         cx.notify();
@@ -336,13 +348,10 @@ impl JobView {
         self.checks.as_ref().is_some_and(|(v, _)| v.read(cx).running())
     }
 
-    /// 選原本的密碼檔，在背景執行 [`adopt_repo`]。
+    /// 選原本的密碼檔，交給 [`OpsState::start_adopt`]。
     fn adopt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(layout) = self.layout.clone() else {
+        if self.layout.is_none() {
             return self.set_notice("找不到資料目錄，無法沿用 repository", cx);
-        };
-        if self.adopting {
-            return;
         }
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -350,7 +359,6 @@ impl JobView {
             multiple: false,
             prompt: Some("選擇原本的 repo 密碼檔".into()),
         });
-        let job = self.name.clone();
         cx.spawn_in(window, async move |this, cx| {
             let src = match picked.await {
                 Ok(Ok(Some(files))) => files.into_iter().next(),
@@ -365,34 +373,11 @@ impl JobView {
             let Some(src) = src else {
                 return;
             };
-            let started = this.update(cx, |this, cx| {
-                if let Some(why) = this.setup_blocked(cx) {
-                    this.set_notice(format!("{job}：未沿用 repository：{why}"), cx);
-                    return false;
-                }
-                this.adopting = true;
-                this.action_error = None;
-                this.notice = None;
-                cx.notify();
-                true
-            });
-            if !matches!(started, Ok(true)) {
-                return;
-            }
-            applog::line(&format!("{job}：沿用既有 repository，密碼檔 {}", src.display()));
-            let res = cx
-                .background_spawn({
-                    let job = job.clone();
-                    async move { adopt_repo(&layout, &job, &src, None, Arc::new(Quiet)) }
-                })
-                .await;
+            // 選檔期間離開了 job 頁就不啟動：使用者已看不到這個動作
             this.update(cx, |this, cx| {
-                this.adopting = false;
-                match res {
-                    Ok(()) => applog::line(&format!("{job}：已沿用既有 repository")),
-                    Err(e) => this.action_failed("沿用既有 repository ", &format!("{e:#}"), cx),
-                }
-                this.refresh(cx);
+                this.start_with(OpKind::Adopt, cx, |ops, job, cli, cx| {
+                    ops.start_adopt(job, src, cli, cx)
+                })
             })
             .ok();
         })
@@ -424,14 +409,17 @@ impl JobView {
                     let job = job.clone();
                     async move { mark_exported(&layout, &job) }
                 })
-                .await;
+                .await
+                .map_err(|e| format!("{job}：標記離線保存失敗：{e:#}"));
+            // 寫 log 放在 update 之外：離開 job 頁後 update 會失敗，結果仍要留下
+            match &res {
+                Ok(()) => applog::line(&format!("{job}：使用者標記已離線保存")),
+                Err(msg) => applog::line(msg),
+            }
             this.update(cx, |this, cx| {
                 match res {
-                    Ok(()) => {
-                        applog::line(&format!("{job}：使用者標記已離線保存"));
-                        this.action_error = None;
-                    }
-                    Err(e) => this.action_failed("標記離線保存", &format!("{e:#}"), cx),
+                    Ok(()) => this.action_error = None,
+                    Err(msg) => this.show_action_error(msg, cx),
                 }
                 this.refresh(cx);
             })
@@ -440,27 +428,20 @@ impl JobView {
         .detach();
     }
 
-    /// 建立或沿用 repository 不能開始的原因。
-    fn setup_blocked(&self, cx: &App) -> Option<&'static str> {
-        if self.adopting {
-            Some("正在沿用既有 repository")
-        } else if self.removing {
-            Some("正在移除 job")
-        } else if self.busy(cx) {
-            Some("此 job 已有作業正在執行")
-        } else {
-            None
-        }
+    /// 依 [`can_start`] 判斷 `kind` 不能開始的原因；CLI 任務用頁面上最近一次讀到的。
+    fn blocked(&self, kind: OpKind, cx: &App) -> Option<&'static str> {
+        let cli = self.page.as_ref().map(|p| p.row.running.as_slice()).unwrap_or_default();
+        can_start(&self.name, kind, self.gui_kind(cx), cli).err()
     }
 
-    /// 不能移除的原因：GUI 或 CLI 有作業正在執行，或正在沿用、移除。
+    /// 不能移除的原因。
     fn remove_blocked(&self, cx: &App) -> Option<&'static str> {
         if self.layout.is_none() {
             Some("找不到資料目錄")
-        } else if self.setup_blocked(cx).is_some() {
-            Some("此 job 有作業正在執行，不能移除")
+        } else if self.page.is_none() {
+            Some("讀取中")
         } else {
-            None
+            self.blocked(OpKind::Remove, cx)
         }
     }
 
@@ -563,49 +544,14 @@ impl JobView {
         });
     }
 
-    /// 在背景執行 [`remove_job`]，成功後回到總覽。
+    /// 交給 [`OpsState::start_remove`]（移除前重新讀一次 CLI 執行中的任務）。成功後由
+    /// `ops_finished` 回到總覽，失敗時顯示在錯誤框並重讀頁面。
     fn remove(&mut self, cx: &mut Context<Self>) {
         self._remove_input_sub = None;
         if let Some(why) = self.remove_blocked(cx) {
             return self.set_notice(why, cx);
         }
-        let Some(layout) = self.layout.clone() else {
-            return;
-        };
-        let job = self.name.clone();
-        // 頁面上的 CLI 任務最晚是上一次輪詢的結果，移除前再讀一次
-        match rustic_helper::task::running(&layout.job(&job)) {
-            Ok(cli) if cli.is_empty() => {}
-            Ok(_) => return self.set_notice("此 job 有作業正在執行，不能移除", cx),
-            Err(e) => return self.action_failed("讀取執行中的任務", &format!("{e:#}"), cx),
-        }
-        self.removing = true;
-        self.action_error = None;
-        self.notice = None;
-        cx.notify();
-        applog::line(&format!("{job}：移除 job"));
-        cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_spawn({
-                    let job = job.clone();
-                    async move { remove_job(&layout, &job) }
-                })
-                .await;
-            this.update(cx, |this, cx| {
-                this.removing = false;
-                match res {
-                    Ok(removed) => {
-                        for p in removed {
-                            applog::line(&format!("{job}：已刪除 {}", p.display()));
-                        }
-                        cx.emit(NavEvent::Go(Screen::Overview));
-                    }
-                    Err(e) => this.action_failed("移除 job ", &format!("{e:#}"), cx),
-                }
-            })
-            .ok();
-        })
-        .detach();
+        self.start_with(OpKind::Remove, cx, |ops, job, cli, cx| ops.start_remove(job, cli, cx));
     }
 
     fn go(screen: Screen) -> impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) {
@@ -706,19 +652,13 @@ impl JobView {
     /// 可啟動時為一般按鈕；被 [`can_start`] 擋下時停用，滑過顯示原因。
     /// 備份、維護的排程等待中時文字改為 `排程等待中`。
     fn op_button(&self, kind: OpKind, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
-        let gui = self.ops.read(cx).running(&self.name).map(|r| r.kind);
-        let cli = self.page.as_ref().map(|p| p.row.running.as_slice()).unwrap_or_default();
-        let blocked = if self.adopting {
-            Some("正在沿用既有 repository")
-        } else if self.removing {
-            Some("正在移除 job")
-        } else {
-            can_start(&self.name, kind, gui, cli).err()
-        };
+        let blocked = self.blocked(kind, cx);
         let text = match kind {
             OpKind::Backup => scheduler::run_now_label(cx, &self.name, TaskKind::Backup, label),
             OpKind::Maintain => scheduler::run_now_label(cx, &self.name, TaskKind::Maintain, label),
-            OpKind::Verify | OpKind::Init | OpKind::Usage => label,
+            OpKind::Verify | OpKind::Init | OpKind::Usage | OpKind::Adopt | OpKind::Remove => {
+                label
+            }
         };
         Button::new(label)
             .small()
@@ -767,9 +707,10 @@ impl JobView {
             self.op_button(OpKind::Usage, "查詢空間用量", cx)
         };
 
-        // 還沒有密碼檔：先建立或沿用 repository（init 進行中時密碼檔已出現，按鈕仍留著顯示進行中）
+        // 還沒有密碼檔：先建立或沿用 repository（進行中時密碼檔已出現，按鈕仍留著顯示進行中）
         let gui_init = gui.is_some_and(|(k, _)| k == OpKind::Init);
-        let setup = gui_init || self.page.as_ref().is_some_and(|p| !p.row.initialized);
+        let gui_adopt = gui.is_some_and(|(k, _)| k == OpKind::Adopt);
+        let setup = gui_init || gui_adopt || self.page.as_ref().is_some_and(|p| !p.row.initialized);
         let setup_buttons = setup.then(|| {
             let init_button = if gui_init {
                 Button::new("init-run")
@@ -780,11 +721,11 @@ impl JobView {
             } else {
                 self.op_button(OpKind::Init, "建立 repository", cx)
             };
-            let blocked = if self.adopting { None } else { self.setup_blocked(cx) };
+            let blocked = if gui_adopt { None } else { self.blocked(OpKind::Adopt, cx) };
             let adopt = Button::new("adopt")
                 .small()
                 .label("沿用既有 repository…")
-                .loading(self.adopting)
+                .loading(gui_adopt)
                 .disabled(blocked.is_some())
                 .when_some(blocked, |b, why| b.tooltip(why))
                 .on_click(cx.listener(|this, _, window, cx| this.adopt(window, cx)));
@@ -794,7 +735,7 @@ impl JobView {
                 .mr_1()
                 .border_r_1()
                 .border_color(cx.theme().border)
-                .when(!gui_init, |el| {
+                .when(!gui_init && !gui_adopt, |el| {
                     el.child(div().text_color(cx.theme().warning).child("尚未建立 repository："))
                 })
                 .child(init_button)
@@ -1025,7 +966,7 @@ impl JobView {
                 .danger()
                 .outline()
                 .label("移除 job…")
-                .loading(self.removing)
+                .loading(self.gui_kind(cx) == Some(OpKind::Remove))
                 .disabled(blocked.is_some())
                 .when_some(blocked, |b, why| b.tooltip(why))
                 .on_click(cx.listener(|this, _, window, cx| this.open_remove_dialog(window, cx))),

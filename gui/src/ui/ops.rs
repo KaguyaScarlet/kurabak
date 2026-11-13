@@ -2,6 +2,7 @@
 //! 它不屬於視窗，關閉主視窗後操作照常執行。
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use gpui_kit::component::button::*;
 use gpui_kit::component::*;
@@ -11,6 +12,7 @@ use rustic_helper::history::TaskKind;
 use rustic_helper::paths::Layout;
 use rustic_helper::process::Cancel;
 use rustic_helper::task::RunningTask;
+use smol::channel::Receiver;
 
 use crate::applog;
 use crate::model::progress::BackupProgress;
@@ -24,6 +26,10 @@ pub enum OpKind {
     Maintain,
     Verify,
     Init,
+    /// 沿用既有 repository（[`OpsState::start_adopt`]）
+    Adopt,
+    /// 移除 job（[`OpsState::start_remove`]）。不能中止。
+    Remove,
 }
 
 impl OpKind {
@@ -34,12 +40,20 @@ impl OpKind {
             OpKind::Maintain => "維護",
             OpKind::Verify => "verify",
             OpKind::Init => "建立 repository",
+            OpKind::Adopt => "沿用既有 repository",
+            OpKind::Remove => "移除 job",
         }
+    }
+
+    /// 會留下任務紀錄（執行中標記與歷程）的操作。
+    pub fn is_task(self) -> bool {
+        !matches!(self, OpKind::Usage | OpKind::Adopt | OpKind::Remove)
     }
 }
 
-/// 能否啟動操作。同一個 job 同時只有一個 GUI 操作（設計 §5.4）；備份（含 seed）與維護
-/// 會搶同一個 repo 的鎖，CLI 正在跑其中之一時，GUI 不再啟動備份或維護。
+/// 能否啟動操作。同一個 job 同時只有一個 GUI 操作（設計 §5.4），所以沿用或移除進行中時
+/// 排程器與按鈕都啟動不了別的作業；備份（含 seed）與維護會搶同一個 repo 的鎖，CLI 正在跑
+/// 其中之一時，GUI 不再啟動備份、維護、init 或沿用；移除要等 CLI 的所有任務結束（phase 2 §4.4）。
 /// `cli_running` 是該 job 的 [`rustic_helper::task::running`]。
 pub fn can_start(
     _job: &str,
@@ -50,7 +64,11 @@ pub fn can_start(
     if gui_running.is_some() {
         return Err("此 job 已有作業正在執行");
     }
-    let exclusive = matches!(kind, OpKind::Backup | OpKind::Maintain | OpKind::Init);
+    if kind == OpKind::Remove && !cli_running.is_empty() {
+        return Err("此 job 有任務正在執行");
+    }
+    let exclusive =
+        matches!(kind, OpKind::Backup | OpKind::Maintain | OpKind::Init | OpKind::Adopt);
     let cli_busy = cli_running
         .iter()
         .any(|t| matches!(t.kind, TaskKind::Backup | TaskKind::Seed | TaskKind::Maintain));
@@ -91,7 +109,7 @@ struct Ops {
 
 impl Ops {
     /// 開始空間用量時清掉該 job 上一次的結果。`started` 是作業開始時間。
-    /// 回傳要交給作業的中止開關；空間用量不能中止，為 None。
+    /// 回傳要交給作業的中止開關；空間用量與移除不能中止，為 None。
     fn start(
         &mut self,
         job: &str,
@@ -103,7 +121,7 @@ impl Ops {
         if kind == OpKind::Usage {
             self.usage.remove(job);
         }
-        let cancel = (kind != OpKind::Usage).then(Cancel::new);
+        let cancel = (!matches!(kind, OpKind::Usage | OpKind::Remove)).then(Cancel::new);
         self.running.insert(
             job.to_string(),
             Running {
@@ -126,8 +144,14 @@ impl Ops {
             }
             OpEvent::Done(res) => {
                 let run = self.running.remove(job).expect("上面剛取到");
-                if let (OpKind::Usage, Err(e)) = (run.kind, &res) {
-                    self.usage.insert(job.to_string(), Err(e.clone()));
+                match (run.kind, &res) {
+                    (OpKind::Usage, Err(e)) => {
+                        self.usage.insert(job.to_string(), Err(e.clone()));
+                    }
+                    (OpKind::Remove, Ok(())) => {
+                        self.usage.remove(job);
+                    }
+                    _ => {}
                 }
                 return Some(OpsEvent::Finished {
                     job: job.to_string(),
@@ -156,8 +180,9 @@ pub enum OpsEvent {
 }
 
 impl OpsEvent {
-    /// 備份、維護、verify 失敗時要顯示在提示列的字句。失敗不一定有歷程可看（任務 log 建立
-    /// 失敗、執行緒異常結束），所以一律顯示。空間用量的失敗由 job 頁的用量欄顯示，不在此列。
+    /// 備份、維護、verify、init、沿用、移除失敗時要顯示在提示列的字句。失敗不一定有歷程可看
+    /// （任務 log 建立失敗、執行緒異常結束、沿用與移除本來就沒有任務），所以一律顯示；
+    /// 離開 job 頁之後，總覽與任務頁的提示列也會顯示。空間用量的失敗由 job 頁的用量欄顯示，不在此列。
     pub fn failure_notice(&self) -> Option<String> {
         let OpsEvent::Finished { job, kind, result, aborted, .. } = self;
         let err = result.as_ref().err()?;
@@ -195,13 +220,55 @@ impl OpsState {
         manual: bool,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
+        if matches!(kind, OpKind::Adopt | OpKind::Remove) {
+            return Err(format!("{}需要經專用的入口啟動", kind.label()));
+        }
+        self.launch(job, kind, cli_running, cx, move |layout, job, cancel| {
+            actions::spawn(layout, job, kind, manual, cancel)
+        })
+    }
+
+    /// 沿用既有 repository：把 `password_src` 複製成 job 的密碼檔並確認打得開。可中止。
+    pub fn start_adopt(
+        &mut self,
+        job: String,
+        password_src: PathBuf,
+        cli_running: &[RunningTask],
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.launch(job, OpKind::Adopt, cli_running, cx, move |layout, job, cancel| {
+            actions::spawn_adopt(layout, job, password_src, cancel)
+        })
+    }
+
+    /// 移除 job。執行期間這個 job 的其他作業（含排程）都會被 [`can_start`] 擋下。
+    pub fn start_remove(
+        &mut self,
+        job: String,
+        cli_running: &[RunningTask],
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.launch(job, OpKind::Remove, cli_running, cx, |layout, job, _| {
+            actions::spawn_remove(layout, job)
+        })
+    }
+
+    /// 登記作業後用 `spawn` 開執行緒，把它的事件轉給 [`Self::on_event`]。
+    fn launch(
+        &mut self,
+        job: String,
+        kind: OpKind,
+        cli_running: &[RunningTask],
+        cx: &mut Context<Self>,
+        spawn: impl FnOnce(Layout, String, Option<Cancel>) -> std::io::Result<Receiver<OpEvent>>,
+    ) -> Result<(), String> {
         let Some(layout) = self.layout.clone() else {
             return Err("找不到資料目錄，無法執行".into());
         };
         let started = jiff::Zoned::now().datetime();
         let cancel = self.ops.start(&job, kind, cli_running, started).map_err(String::from)?;
         cx.notify();
-        let rx = match actions::spawn(layout, job.clone(), kind, manual, cancel) {
+        let rx = match spawn(layout, job.clone(), cancel) {
             Ok(rx) => rx,
             Err(e) => {
                 let msg = format!("無法建立執行緒：{e}");
@@ -324,6 +391,65 @@ mod tests {
             log: "logs/x.log".into(),
             manual: false,
         }
+    }
+
+    /// 失敗代表移除 job 進行中時，排程器或按鈕還能對同一個 job 啟動作業（會重建剛刪掉的 job 目錄），
+    /// CLI 有任何任務在跑時還能移除，移除可以被中止（刪到一半），或移除成功後還留著該 job 的空間用量。
+    #[::core::prelude::v1::test]
+    fn remove_excludes_everything() {
+        let at = datetime(2026, 11, 13, 9, 0, 0, 0);
+        let mut ops = Ops::default();
+        ops.start("a", OpKind::Usage, &[], at).unwrap();
+        ops.apply("a", OpEvent::Usage(RepoUsage { bytes: 1, snapshots: 1 }), at);
+        ops.apply("a", OpEvent::Done(Ok(())), at);
+
+        assert!(matches!(ops.start("a", OpKind::Remove, &[], at), Ok(None)));
+        for kind in [
+            OpKind::Backup,
+            OpKind::Maintain,
+            OpKind::Verify,
+            OpKind::Usage,
+            OpKind::Init,
+            OpKind::Adopt,
+            OpKind::Remove,
+        ] {
+            assert!(ops.start("a", kind, &[], at).is_err(), "{kind:?}");
+        }
+        assert!(ops.start("b", OpKind::Backup, &[], at).is_ok());
+
+        let ev = ops.apply("a", OpEvent::Done(Ok(())), at).unwrap();
+        assert_eq!(ev, finished("a", OpKind::Remove, at, Ok(()), false));
+        assert!(!ops.usage.contains_key("a"));
+
+        for t in [TaskKind::Verify, TaskKind::Init, TaskKind::Backup] {
+            assert!(can_start("a", OpKind::Remove, None, &[cli(t)]).is_err(), "{t:?}");
+        }
+        assert!(can_start("a", OpKind::Remove, Some(OpKind::Usage), &[]).is_err());
+    }
+
+    /// 失敗代表沿用既有 repository 能和備份、維護、init 同時執行，不能中止，
+    /// 或沿用、移除失敗時提示列不顯示（離開 job 頁後就沒有其他地方看得到）。
+    #[::core::prelude::v1::test]
+    fn adopt_is_exclusive_abortable_and_reported() {
+        let at = datetime(2026, 11, 13, 9, 0, 0, 0);
+        assert!(can_start("j", OpKind::Adopt, None, &[cli(TaskKind::Backup)]).is_err());
+        assert!(can_start("j", OpKind::Adopt, Some(OpKind::Init), &[]).is_err());
+        assert!(can_start("j", OpKind::Init, Some(OpKind::Adopt), &[]).is_err());
+
+        let mut ops = Ops::default();
+        assert!(ops.start("j", OpKind::Adopt, &[], at).unwrap().is_some());
+        assert!(ops.running["j"].can_abort());
+
+        let failed = |kind| finished("j", kind, at, Err("rustic cat config 失敗\n詳細".into()), false);
+        assert_eq!(
+            failed(OpKind::Adopt).failure_notice(),
+            Some("j：沿用既有 repository失敗：rustic cat config 失敗".into())
+        );
+        assert_eq!(
+            failed(OpKind::Remove).failure_notice(),
+            Some("j：移除 job失敗：rustic cat config 失敗".into())
+        );
+        assert!(!OpKind::Adopt.is_task() && !OpKind::Remove.is_task() && OpKind::Init.is_task());
     }
 
     /// 失敗代表 init 和備份或維護可以同時對同一個 repo 執行。

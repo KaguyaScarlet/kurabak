@@ -11,13 +11,14 @@ pub const CLOSE_HINT_BODY: &str = "排程會照常進行。要結束程式，請
 /// 與 lib 的 `history::TIME_FORMAT` 相同（lib 未公開）。
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 
-/// 只有備份、維護失敗要通知；verify 與空間用量不通知。回傳該操作寫進歷程的任務種類。
+/// 只有備份、維護、init 失敗要通知；verify、空間用量、沿用、移除不通知（後兩者是使用者在
+/// job 頁當下按的，失敗顯示在提示列）。回傳該操作寫進歷程的任務種類。
 pub fn notified_kind(kind: OpKind) -> Option<TaskKind> {
     match kind {
         OpKind::Backup => Some(TaskKind::Backup),
         OpKind::Maintain => Some(TaskKind::Maintain),
         OpKind::Init => Some(TaskKind::Init),
-        OpKind::Verify | OpKind::Usage => None,
+        OpKind::Verify | OpKind::Usage | OpKind::Adopt | OpKind::Remove => None,
     }
 }
 
@@ -177,5 +178,7 @@ mod tests {
         assert_eq!(notified_kind(OpKind::Maintain), Some(TaskKind::Maintain));
         assert_eq!(notified_kind(OpKind::Verify), None);
         assert_eq!(notified_kind(OpKind::Usage), None);
+        assert_eq!(notified_kind(OpKind::Adopt), None);
+        assert_eq!(notified_kind(OpKind::Remove), None);
     }
 }

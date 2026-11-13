@@ -66,12 +66,12 @@ fn now() -> DateTime {
 }
 
 /// 任務按鈕上的 ⟳N：所有 job 執行中的任務數。GUI 啟動的備份、維護、verify 也會留下執行中
-/// 標記（`rows[].running`），只在標記還沒出現時另外計入；空間用量不是任務，不計。
+/// 標記（`rows[].running`），只在標記還沒出現時另外計入；空間用量、沿用、移除不是任務，不計。
 fn running_count(rows: &[JobRow], gui: impl Fn(&str) -> Option<OpKind>) -> usize {
     rows.iter()
         .map(|r| {
             let gui_extra = gui(&r.name).is_some_and(|k| {
-                k != OpKind::Usage && !r.running.iter().any(|t| same_kind(k, t.kind))
+                k.is_task() && !r.running.iter().any(|t| same_kind(k, t.kind))
             });
             r.running.len() + usize::from(gui_extra)
         })
@@ -84,7 +84,7 @@ fn same_kind(op: OpKind, t: TaskKind) -> bool {
         OpKind::Maintain => t == TaskKind::Maintain,
         OpKind::Verify => t == TaskKind::Verify,
         OpKind::Init => t == TaskKind::Init,
-        OpKind::Usage => false,
+        OpKind::Usage | OpKind::Adopt | OpKind::Remove => false,
     }
 }
 

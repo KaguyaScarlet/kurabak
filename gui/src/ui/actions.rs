@@ -1,14 +1,17 @@
-//! 操作的執行：空間用量、備份、維護、verify。
+//! 操作的執行：空間用量、備份、維護、verify、init、沿用既有 repository、移除 job。
 //!
 //! 每個操作跑在自己的 `std::thread`：備份可能跑數小時，不能佔住 gpui 的背景執行緒池。
 //! 進度經 channel 送回 UI，由 [`OpsState`](super::ops::OpsState) 記錄每個 job 目前的狀態。
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use rustic_helper::paths::Layout;
 use rustic_helper::process::Cancel;
 use rustic_helper::report::{Reporter, Stream};
-use rustic_helper::verbs::run::{BackupOpts, backup_with, init_with, maintain_with, verify_with};
+use rustic_helper::verbs::run::{
+    BackupOpts, adopt_repo, backup_with, init_with, maintain_with, remove_job, verify_with,
+};
 use smol::channel::{Receiver, Sender, unbounded};
 
 use crate::applog;
@@ -43,6 +46,7 @@ impl Reporter for ChannelReporter {
 /// 在新的執行緒上執行操作。執行緒結束前一定送出 `Done`，除非它 panic。
 /// `manual` 寫進任務紀錄：GUI 按鈕為 true，排程器為 false；空間用量不是任務，不使用。
 /// `cancel` 交給作業啟動的每一個 rustic；空間用量不使用。
+/// 沿用與移除需要額外參數，走 [`spawn_adopt`]、[`spawn_remove`]。
 pub fn spawn(
     layout: Layout,
     job: String,
@@ -50,29 +54,64 @@ pub fn spawn(
     manual: bool,
     cancel: Option<Cancel>,
 ) -> std::io::Result<Receiver<OpEvent>> {
+    let name = job.clone();
+    spawn_with(name, kind, move |tx, reporter| match kind {
+        OpKind::Usage => repo_usage(&layout, &job).map(|u| {
+            let _ = tx.try_send(OpEvent::Usage(u));
+        }),
+        OpKind::Backup => backup_with(
+            &layout,
+            &job,
+            BackupOpts { dry_run: false, json_progress: true, manual, cancel },
+            reporter,
+        ),
+        OpKind::Maintain => maintain_with(&layout, &job, manual, cancel, reporter),
+        OpKind::Init => init_with(&layout, &job, manual, cancel, reporter),
+        OpKind::Verify => verify_with(&layout, &job, VERIFY_COUNT, manual, cancel, reporter),
+        OpKind::Adopt | OpKind::Remove => {
+            Err(anyhow::anyhow!("{}需要經專用的入口啟動", kind.label()))
+        }
+    })
+}
+
+/// 沿用既有 repository：[`adopt_repo`]，`cancel` 交給它啟動的 rustic。
+pub fn spawn_adopt(
+    layout: Layout,
+    job: String,
+    password_src: PathBuf,
+    cancel: Option<Cancel>,
+) -> std::io::Result<Receiver<OpEvent>> {
+    let name = job.clone();
+    spawn_with(name, OpKind::Adopt, move |_, reporter| {
+        applog::line(&format!("{job}：沿用的密碼檔 {}", password_src.display()));
+        adopt_repo(&layout, &job, &password_src, cancel, reporter)
+    })
+}
+
+/// 移除 job：[`remove_job`]，刪掉的每個路徑寫進 gui.log。
+pub fn spawn_remove(layout: Layout, job: String) -> std::io::Result<Receiver<OpEvent>> {
+    let name = job.clone();
+    spawn_with(name, OpKind::Remove, move |_, _| {
+        for p in remove_job(&layout, &job)? {
+            applog::line(&format!("{job}：已刪除 {}", p.display()));
+        }
+        Ok(())
+    })
+}
+
+/// 在新的執行緒上執行 `run`，開始與結果寫進 gui.log，最後送出 `Done`。
+fn spawn_with(
+    job: String,
+    kind: OpKind,
+    run: impl FnOnce(&Sender<OpEvent>, Arc<dyn Reporter>) -> anyhow::Result<()> + Send + 'static,
+) -> std::io::Result<Receiver<OpEvent>> {
     let (tx, rx) = unbounded();
     std::thread::Builder::new()
         .name(format!("{} {job}", kind.label()))
         .spawn(move || {
             applog::line(&format!("{job}：開始{}", kind.label()));
             let reporter: Arc<dyn Reporter> = Arc::new(ChannelReporter(tx.clone()));
-            let res = match kind {
-                OpKind::Usage => repo_usage(&layout, &job).map(|u| {
-                    let _ = tx.try_send(OpEvent::Usage(u));
-                }),
-                OpKind::Backup => backup_with(
-                    &layout,
-                    &job,
-                    BackupOpts { dry_run: false, json_progress: true, manual, cancel },
-                    reporter,
-                ),
-                OpKind::Maintain => maintain_with(&layout, &job, manual, cancel, reporter),
-                OpKind::Init => init_with(&layout, &job, manual, cancel, reporter),
-                OpKind::Verify => {
-                    verify_with(&layout, &job, VERIFY_COUNT, manual, cancel, reporter)
-                }
-            };
-            let res = res.map_err(|e| format!("{e:#}"));
+            let res = run(&tx, reporter).map_err(|e| format!("{e:#}"));
             match &res {
                 Ok(()) => applog::line(&format!("{job}：{}完成", kind.label())),
                 Err(e) => applog::line(&format!("{job}：{}失敗：{e}", kind.label())),
