@@ -431,7 +431,7 @@ impl Overview {
                 .flex_shrink_0()
                 .text_color(warn)
                 .cursor_pointer()
-                .child("●")
+                .child("⚠")
                 .tooltip(move |window, cx| {
                     Tooltip::new(format!("{text}\n點擊前往 job 頁")).build(window, cx)
                 })

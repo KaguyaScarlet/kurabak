@@ -3,6 +3,7 @@
 use jiff::civil::DateTime;
 use rustic_helper::paths::Layout;
 use rustic_helper::verbs::load_profile;
+use rustic_helper::verbs::portable::ExportSource;
 
 use super::overview::{JobRow, load_row, month_day};
 use super::query::{RepoUsage, human_size};
@@ -97,6 +98,24 @@ pub fn usage_text(querying: bool, result: Option<&Result<(RepoUsage, DateTime), 
     }
 }
 
+/// job 頁「離線保存」一列的文字。`exported` 是 [`JobRow::exported`]。
+pub fn export_text(exported: Option<&(String, ExportSource)>) -> String {
+    let Some((at, src)) = exported else {
+        return "尚未離線保存".to_string();
+    };
+    let from = match src {
+        ExportSource::Export => "",
+        ExportSource::Import => "（匯入）",
+        ExportSource::Marked => "（手動標記）",
+    };
+    format!("上次離線保存：{at}{from}")
+}
+
+/// 移除對話框的確認：輸入完全等於 job 名稱才能按。
+pub fn remove_confirmed(name: &str, typed: &str) -> bool {
+    !name.is_empty() && typed == name
+}
+
 /// 最近任務列的時間：今天 → `今天 14:40`；其他 → `11/7 03:00`。
 pub fn recent_when(t: DateTime, now: DateTime) -> String {
     let day = if t.date() == now.date() { "今天".to_string() } else { month_day(t.date()) };
@@ -138,6 +157,34 @@ mod tests {
         assert_eq!(usage_text(false, Some(&ok)), UsageText::Done("2.0 TB，45 個快照（14:42 查詢）".into()));
         let err = Err("無法連線\n詳細".to_string());
         assert_eq!(usage_text(false, Some(&err)), UsageText::Failed("無法連線\n詳細".into()));
+    }
+
+    /// 失敗代表離線保存列沒區分「從沒保存」與各種來源，或匯入、手動標記被說成是 export。
+    #[::core::prelude::v1::test]
+    fn export_row_text() {
+        let at = "2026-11-13 10:00:00".to_string();
+        assert_eq!(export_text(None), "尚未離線保存");
+        assert_eq!(
+            export_text(Some(&(at.clone(), ExportSource::Export))),
+            "上次離線保存：2026-11-13 10:00:00"
+        );
+        assert_eq!(
+            export_text(Some(&(at.clone(), ExportSource::Import))),
+            "上次離線保存：2026-11-13 10:00:00（匯入）"
+        );
+        assert_eq!(
+            export_text(Some(&(at, ExportSource::Marked))),
+            "上次離線保存：2026-11-13 10:00:00（手動標記）"
+        );
+    }
+
+    /// 失敗代表移除可以在沒打對名稱時執行（例如前後多空白、大小寫不同）。
+    #[::core::prelude::v1::test]
+    fn remove_needs_exact_name() {
+        assert!(remove_confirmed("d-drive", "d-drive"));
+        assert!(!remove_confirmed("d-drive", "d-drive "));
+        assert!(!remove_confirmed("d-drive", "D-drive"));
+        assert!(!remove_confirmed("d-drive", ""));
     }
 
     /// 失敗代表最近任務列的時間沒有區分今天與其他日期。

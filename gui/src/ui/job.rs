@@ -1,23 +1,32 @@
-//! job 頁（設計 §5.5）：操作按鈕、唯讀的概況、30 天備份格子與最近任務。資料只讀本機檔案，
-//! 空間用量除外（使用者按下「查詢空間用量」才連遠端）。
+//! job 頁（設計 §5.5、phase 2 §4.2）：操作按鈕、概況、30 天備份格子與最近任務，
+//! 加上未完成的設定步驟、檢查與修改設定、離線保存狀態、移除 job。資料只讀本機檔案，
+//! 空間用量與檢查設定除外（使用者按下按鈕才連遠端）。
 
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::component::button::*;
+use gpui_kit::component::dialog::DialogFooter;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::civil::DateTime;
 use rustic_helper::history::TaskKind;
 use rustic_helper::paths::Layout;
+use rustic_helper::report::{Reporter, Stream};
+use rustic_helper::verbs::portable::mark_exported;
+use rustic_helper::verbs::run::{adopt_repo, remove_job};
 
 use crate::applog;
 use crate::model::job::{
-    JobPage, UsageText, load_page, recent_when, usage_text,
+    JobPage, UsageText, export_text, load_page, recent_when, remove_confirmed, usage_text,
 };
 use crate::model::overview::{MaintLink, maint_text, schedule_text, when_text};
 use crate::model::tasks::TaskState;
+use crate::ui::checks::ChecksView;
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel};
 use crate::ui::grid::{backup_grid, legend, tone_color};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState, can_start};
@@ -50,12 +59,31 @@ pub struct JobView {
     /// 讀檔錯誤的面板與空間用量失敗的面板，以內容為鍵，內容不變就沿用（保留選取狀態）。
     error_view: Option<(String, Entity<ErrorPanel>)>,
     usage_error: Option<(String, Entity<ErrorPanel>)>,
+    /// 按過「檢查設定」之後的清單
+    checks: Option<(Entity<ChecksView>, Subscription)>,
+    /// 「沿用既有 repository」正在背景執行
+    adopting: bool,
+    /// 移除正在背景執行
+    removing: bool,
+    /// 沿用 repository、標記離線保存、移除失敗的全文；下一次沿用或移除開始、或標記成功時清掉
+    action_error: Option<String>,
+    action_error_view: Option<(String, Entity<ErrorPanel>)>,
+    /// 移除對話框的名稱輸入框變動時重繪對話框
+    _remove_input_sub: Option<Subscription>,
     _poll: Task<()>,
     _subs: Vec<Subscription>,
 }
 
 fn now() -> DateTime {
     jiff::Zoned::now().datetime()
+}
+
+/// 沿用 repository 時不顯示進度；失敗原因（含 rustic 的 stderr 尾巴）在回傳的錯誤裡。
+struct Quiet;
+
+impl Reporter for Quiet {
+    fn info(&self, _: &str) {}
+    fn rustic_line(&self, _: Stream, _: &str) {}
 }
 
 /// 頁面上方錯誤面板的內容，每項一句；`history_file` 用來指出無法解析的歷程在哪裡。
@@ -119,6 +147,12 @@ impl JobView {
             notice: None,
             error_view: None,
             usage_error: None,
+            checks: None,
+            adopting: false,
+            removing: false,
+            action_error: None,
+            action_error_view: None,
+            _remove_input_sub: None,
             _poll: poll,
             _subs: subs,
         };
@@ -241,6 +275,339 @@ impl JobView {
         }
     }
 
+    /// 失敗全文放進錯誤框，第一行放提示列。
+    fn action_failed(&mut self, what: &str, err: &str, cx: &mut Context<Self>) {
+        let msg = format!("{}：{what}失敗：{err}", self.name);
+        applog::line(&msg);
+        self.notice = Some(msg.lines().next().unwrap_or_default().to_string().into());
+        self.action_error = Some(msg);
+        cx.notify();
+    }
+
+    /// 用系統預設程式開啟設定檔。
+    fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        // open_path 只確認開啟程式啟動了；檔案不存在時開啟程式自己失敗，這裡看不到
+        let res = if path.is_file() {
+            super::open_path(&path).map_err(|e| e.to_string())
+        } else {
+            Err("檔案不存在".to_string())
+        };
+        if let Err(e) = res {
+            let msg = format!("無法開啟 {}：{e}", path.display());
+            applog::line(&msg);
+            self.set_notice(msg, cx);
+        }
+    }
+
+    /// 開啟 rustic profile 或 helper.toml；`helper` 為 true 時是後者。
+    fn open_config(&mut self, helper: bool, cx: &mut Context<Self>) {
+        let Some(layout) = &self.layout else {
+            return self.set_notice("找不到資料目錄，無法開啟設定檔", cx);
+        };
+        let path = if helper {
+            layout.job(&self.name).helper_file()
+        } else {
+            layout.rustic_profile(&self.name)
+        };
+        self.open_file(path, cx);
+    }
+
+    /// 展開檢查清單並檢查；已展開時重新檢查。
+    fn run_checks(&mut self, cx: &mut Context<Self>) {
+        let Some(layout) = self.layout.clone() else {
+            return self.set_notice("找不到資料目錄，無法檢查設定", cx);
+        };
+        match &self.checks {
+            Some((view, _)) => view.update(cx, |v, cx| {
+                if !v.running() {
+                    v.rerun(cx);
+                }
+            }),
+            None => {
+                let view = cx.new(|cx| ChecksView::new(layout, self.name.clone(), cx));
+                let sub = cx.observe(&view, |_, _, cx| cx.notify());
+                self.checks = Some((view, sub));
+            }
+        }
+        cx.notify();
+    }
+
+    fn checks_running(&self, cx: &App) -> bool {
+        self.checks.as_ref().is_some_and(|(v, _)| v.read(cx).running())
+    }
+
+    /// 選原本的密碼檔，在背景執行 [`adopt_repo`]。
+    fn adopt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(layout) = self.layout.clone() else {
+            return self.set_notice("找不到資料目錄，無法沿用 repository", cx);
+        };
+        if self.adopting {
+            return;
+        }
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("選擇原本的 repo 密碼檔".into()),
+        });
+        let job = self.name.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let src = match picked.await {
+                Ok(Ok(Some(files))) => files.into_iter().next(),
+                Ok(Err(e)) => {
+                    let msg = format!("無法開啟檔案選擇視窗：{e:#}");
+                    applog::line(&msg);
+                    this.update(cx, |this, cx| this.set_notice(msg, cx)).ok();
+                    None
+                }
+                _ => None,
+            };
+            let Some(src) = src else {
+                return;
+            };
+            let started = this.update(cx, |this, cx| {
+                if let Some(why) = this.setup_blocked(cx) {
+                    this.set_notice(format!("{job}：未沿用 repository：{why}"), cx);
+                    return false;
+                }
+                this.adopting = true;
+                this.action_error = None;
+                this.notice = None;
+                cx.notify();
+                true
+            });
+            if !matches!(started, Ok(true)) {
+                return;
+            }
+            applog::line(&format!("{job}：沿用既有 repository，密碼檔 {}", src.display()));
+            let res = cx
+                .background_spawn({
+                    let job = job.clone();
+                    async move { adopt_repo(&layout, &job, &src, None, Arc::new(Quiet)) }
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.adopting = false;
+                match res {
+                    Ok(()) => applog::line(&format!("{job}：已沿用既有 repository")),
+                    Err(e) => this.action_failed("沿用既有 repository ", &format!("{e:#}"), cx),
+                }
+                this.refresh(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 「我已經離線保存過」：確認後寫入 status.toml。
+    fn confirm_mark_exported(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(layout) = self.layout.clone() else {
+            return self.set_notice("找不到資料目錄，無法標記", cx);
+        };
+        let job = self.name.clone();
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("確定已經把 {job} 的 repo 密碼離線保存了？"),
+            Some(
+                "只在已經用其他方式（例如 CLI 的 export）把密碼檔存到離線位置時才按。\
+                 標記之後，job 頁與總覽不再提醒。",
+            ),
+            &["已經保存過", "取消"],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await != Ok(0) {
+                return;
+            }
+            let res = cx
+                .background_spawn({
+                    let job = job.clone();
+                    async move { mark_exported(&layout, &job) }
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match res {
+                    Ok(()) => {
+                        applog::line(&format!("{job}：使用者標記已離線保存"));
+                        this.action_error = None;
+                    }
+                    Err(e) => this.action_failed("標記離線保存", &format!("{e:#}"), cx),
+                }
+                this.refresh(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 建立或沿用 repository 不能開始的原因。
+    fn setup_blocked(&self, cx: &App) -> Option<&'static str> {
+        if self.adopting {
+            Some("正在沿用既有 repository")
+        } else if self.removing {
+            Some("正在移除 job")
+        } else if self.busy(cx) {
+            Some("此 job 已有作業正在執行")
+        } else {
+            None
+        }
+    }
+
+    /// 不能移除的原因：GUI 或 CLI 有作業正在執行，或正在沿用、移除。
+    fn remove_blocked(&self, cx: &App) -> Option<&'static str> {
+        if self.layout.is_none() {
+            Some("找不到資料目錄")
+        } else if self.setup_blocked(cx).is_some() {
+            Some("此 job 有作業正在執行，不能移除")
+        } else {
+            None
+        }
+    }
+
+    fn open_remove_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(why) = self.remove_blocked(cx) {
+            return self.set_notice(why, cx);
+        }
+        let (Some(layout), Some(page)) = (&self.layout, &self.page) else {
+            return;
+        };
+        let name = self.name.clone();
+        let job_dir = layout.job(&name).dir().to_path_buf();
+        let password = layout.job(&name).password_file();
+        let profile = layout.rustic_profile(&name);
+        let never_saved = page.row.initialized && page.row.exported.is_none();
+
+        let input = cx.new(|cx| InputState::new(window, cx));
+        self._remove_input_sub = Some(cx.subscribe_in(
+            &input,
+            window,
+            |_, _, ev: &InputEvent, window, _| {
+                if matches!(ev, InputEvent::Change) {
+                    window.refresh();
+                }
+            },
+        ));
+        let this = cx.entity().downgrade();
+        let focus_once = Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if focus_once.replace(false) {
+                input.focus_handle(cx).focus(window, cx);
+            }
+            let ok = remove_confirmed(&name, &input.read(cx).value());
+            let theme = cx.theme();
+            let (danger, muted) = (theme.danger, theme.muted_foreground);
+            let path_line = |p: &PathBuf, what: &'static str| {
+                v_flex()
+                    .child(div().text_color(muted).child(what))
+                    .child(div().pl_3().child(p.display().to_string()))
+            };
+            let body = v_flex()
+                .gap_3()
+                .text_sm()
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child("會刪掉以下本機檔案：")
+                        .child(path_line(&job_dir, "· job 目錄（含密碼檔與快取）"))
+                        .child(path_line(&profile, "· rustic profile")),
+                )
+                .child(div().child("遠端 repository 裡的資料不會動。"))
+                .child(div().child(format!(
+                    "密碼檔 {} 會一起刪掉，之後再也打不開那個 repository。",
+                    password.display()
+                )))
+                .when(never_saved, |el| {
+                    el.child(
+                        div()
+                            .p_2()
+                            .border_1()
+                            .rounded_md()
+                            .border_color(danger)
+                            .text_color(danger)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(
+                                "這個 job 的 repo 密碼從沒離線保存過。移除之後，\
+                                 repository 裡的所有備份將永遠無法還原。",
+                            ),
+                    )
+                })
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(format!("輸入 job 名稱「{name}」以確認："))
+                        .child(Input::new(&input)),
+                );
+            let this = this.clone();
+            dialog
+                .title(format!("移除 job：{name}"))
+                .w(px(600.))
+                .child(body)
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            Button::new("remove-cancel")
+                                .label("取消")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("remove-confirm")
+                                .danger()
+                                .label("移除")
+                                .disabled(!ok)
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    this.update(cx, |this, cx| this.remove(cx)).ok();
+                                }),
+                        ),
+                )
+        });
+    }
+
+    /// 在背景執行 [`remove_job`]，成功後回到總覽。
+    fn remove(&mut self, cx: &mut Context<Self>) {
+        self._remove_input_sub = None;
+        if let Some(why) = self.remove_blocked(cx) {
+            return self.set_notice(why, cx);
+        }
+        let Some(layout) = self.layout.clone() else {
+            return;
+        };
+        let job = self.name.clone();
+        // 頁面上的 CLI 任務最晚是上一次輪詢的結果，移除前再讀一次
+        match rustic_helper::task::running(&layout.job(&job)) {
+            Ok(cli) if cli.is_empty() => {}
+            Ok(_) => return self.set_notice("此 job 有作業正在執行，不能移除", cx),
+            Err(e) => return self.action_failed("讀取執行中的任務", &format!("{e:#}"), cx),
+        }
+        self.removing = true;
+        self.action_error = None;
+        self.notice = None;
+        cx.notify();
+        applog::line(&format!("{job}：移除 job"));
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_spawn({
+                    let job = job.clone();
+                    async move { remove_job(&layout, &job) }
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.removing = false;
+                match res {
+                    Ok(removed) => {
+                        for p in removed {
+                            applog::line(&format!("{job}：已刪除 {}", p.display()));
+                        }
+                        cx.emit(NavEvent::Go(Screen::Overview));
+                    }
+                    Err(e) => this.action_failed("移除 job ", &format!("{e:#}"), cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn go(screen: Screen) -> impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) {
         move |_, _, _, cx| cx.emit(NavEvent::Go(screen.clone()))
     }
@@ -262,6 +629,14 @@ impl JobView {
         };
         let text = (!errors.is_empty()).then(|| errors.join("\n"));
         self.error_view = text.map(|text| match self.error_view.take() {
+            Some((k, p)) if k == text => (k, p),
+            _ => {
+                let panel = compact_error_panel(&text, window, cx);
+                (text, panel)
+            }
+        });
+
+        self.action_error_view = self.action_error.clone().map(|text| match self.action_error_view.take() {
             Some((k, p)) if k == text => (k, p),
             _ => {
                 let panel = compact_error_panel(&text, window, cx);
@@ -333,7 +708,13 @@ impl JobView {
     fn op_button(&self, kind: OpKind, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
         let gui = self.ops.read(cx).running(&self.name).map(|r| r.kind);
         let cli = self.page.as_ref().map(|p| p.row.running.as_slice()).unwrap_or_default();
-        let blocked = can_start(&self.name, kind, gui, cli).err();
+        let blocked = if self.adopting {
+            Some("正在沿用既有 repository")
+        } else if self.removing {
+            Some("正在移除 job")
+        } else {
+            can_start(&self.name, kind, gui, cli).err()
+        };
         let text = match kind {
             OpKind::Backup => scheduler::run_now_label(cx, &self.name, TaskKind::Backup, label),
             OpKind::Maintain => scheduler::run_now_label(cx, &self.name, TaskKind::Maintain, label),
@@ -386,6 +767,40 @@ impl JobView {
             self.op_button(OpKind::Usage, "查詢空間用量", cx)
         };
 
+        // 還沒有密碼檔：先建立或沿用 repository（init 進行中時密碼檔已出現，按鈕仍留著顯示進行中）
+        let gui_init = gui.is_some_and(|(k, _)| k == OpKind::Init);
+        let setup = gui_init || self.page.as_ref().is_some_and(|p| !p.row.initialized);
+        let setup_buttons = setup.then(|| {
+            let init_button = if gui_init {
+                Button::new("init-run")
+                    .small()
+                    .label("建立 repository")
+                    .loading(true)
+                    .into_any_element()
+            } else {
+                self.op_button(OpKind::Init, "建立 repository", cx)
+            };
+            let blocked = if self.adopting { None } else { self.setup_blocked(cx) };
+            let adopt = Button::new("adopt")
+                .small()
+                .label("沿用既有 repository…")
+                .loading(self.adopting)
+                .disabled(blocked.is_some())
+                .when_some(blocked, |b, why| b.tooltip(why))
+                .on_click(cx.listener(|this, _, window, cx| this.adopt(window, cx)));
+            h_flex()
+                .gap_2()
+                .pr_2()
+                .mr_1()
+                .border_r_1()
+                .border_color(cx.theme().border)
+                .when(!gui_init, |el| {
+                    el.child(div().text_color(cx.theme().warning).child("尚未建立 repository："))
+                })
+                .child(init_button)
+                .child(adopt)
+        });
+
         h_flex()
             .gap_2()
             .px_3()
@@ -393,6 +808,7 @@ impl JobView {
             .flex_wrap()
             .border_b_1()
             .border_color(cx.theme().border)
+            .children(setup_buttons)
             .child(backup)
             .child(maint)
             .child(verify)
@@ -509,13 +925,111 @@ impl JobView {
                     .child(Self::kv("頻寬上限", setting(|s| &s.bwlimit), cx))
                     .child(Self::kv("空間用量", usage, cx)),
             )
+            .child(self.config_footer(cx))
+    }
+
+    /// 概況區塊底部：用編輯器開啟設定檔、「檢查設定」與檢查清單。
+    fn config_footer(&self, cx: &mut Context<Self>) -> Div {
+        let theme = cx.theme();
+        let (link, muted, border) = (theme.link, theme.muted_foreground, theme.border);
+        let open_link = |id: &'static str, text: &'static str, helper: bool| {
+            div()
+                .id(id)
+                .text_color(link)
+                .underline()
+                .cursor_pointer()
+                .child(text)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_config(helper, cx)))
+        };
+        let checking = self.checks_running(cx);
+        v_flex()
+            .pt_2()
+            .gap_2()
+            .border_t_1()
+            .border_color(border)
+            .child(
+                h_flex()
+                    .gap_4()
+                    .flex_wrap()
+                    .child(open_link("open-profile", "用編輯器開啟 rustic profile", false))
+                    .child(open_link("open-helper", "用編輯器開啟 helper.toml", true)),
+            )
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(
+                        Button::new("run-checks")
+                            .small()
+                            .label("檢查設定")
+                            .loading(checking)
+                            .on_click(cx.listener(|this, _, _, cx| this.run_checks(cx))),
+                    )
+                    .child(div().text_xs().text_color(muted).child("存檔後按『檢查設定』")),
+            )
+            .children(self.checks.as_ref().map(|(view, _)| {
+                div()
+                    .p_2()
+                    .border_1()
+                    .rounded_md()
+                    .border_color(border)
+                    .child(view.clone())
+            }))
+    }
+
+    /// 「離線保存」區塊：上次離線保存的時間與來源；從沒保存過時提醒並提供「我已經離線保存過」。
+    fn export_section(&self, page: &JobPage, cx: &mut Context<Self>) -> Div {
+        let exported = page.row.exported.as_ref();
+        let theme = cx.theme();
+        let (warn, muted, fg) = (theme.warning, theme.muted_foreground, theme.foreground);
+        let status = h_flex()
+            .gap_1()
+            .when(exported.is_none(), |el| el.child(div().text_color(warn).child("⚠")))
             .child(
                 div()
-                    .pt_1()
-                    .text_xs()
-                    .text_color(muted)
-                    .child("設定的修改將於第二階段提供。"),
+                    .text_color(if exported.is_none() { warn } else { fg })
+                    .child(export_text(exported)),
+            );
+        Self::section(Self::heading("離線保存"), cx)
+            .child(
+                h_flex()
+                    .gap_3()
+                    .flex_wrap()
+                    .child(status)
+                    .when(exported.is_none(), |el| {
+                        el.child(
+                            Button::new("mark-exported")
+                                .small()
+                                .label("我已經離線保存過")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.confirm_mark_exported(window, cx)
+                                })),
+                        )
+                    }),
             )
+            .when(exported.is_none(), |el| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child("repo 密碼檔目前只存在這台電腦；遺失就再也打不開這個 repository。"),
+                )
+            })
+    }
+
+    /// 頁面底部的「移除 job…」。
+    fn remove_bar(&self, cx: &mut Context<Self>) -> Div {
+        let blocked = self.remove_blocked(cx);
+        h_flex().px_3().pb_3().child(
+            Button::new("remove-job")
+                .small()
+                .danger()
+                .outline()
+                .label("移除 job…")
+                .loading(self.removing)
+                .disabled(blocked.is_some())
+                .when_some(blocked, |b, why| b.tooltip(why))
+                .on_click(cx.listener(|this, _, window, cx| this.open_remove_dialog(window, cx))),
+        )
     }
 
     fn recent_section(&self, page: &JobPage, cx: &mut Context<Self>) -> Div {
@@ -602,18 +1116,25 @@ impl Render for JobView {
                     .into_any_element()
             }
             Some(page) => {
-                let left = self.overview_section(&page, cx);
+                let mut left = v_flex().gap_3().child(self.overview_section(&page, cx));
+                if page.row.initialized {
+                    left = left.child(self.export_section(&page, cx));
+                }
                 let grid = Self::section(Self::heading("備份紀錄（近 30 天）"), cx)
                     .child(backup_grid(&self.name, &page.row.days, Back::Job(self.name.clone()), cx))
                     .child(legend(cx));
                 let recent = self.recent_section(&page, cx);
                 self.page = Some(page);
-                h_flex()
-                    .items_start()
-                    .gap_3()
-                    .p_3()
-                    .child(div().flex_1().min_w_0().child(left))
-                    .child(v_flex().flex_1().min_w_0().gap_3().child(grid).child(recent))
+                v_flex()
+                    .child(
+                        h_flex()
+                            .items_start()
+                            .gap_3()
+                            .p_3()
+                            .child(div().flex_1().min_w_0().child(left))
+                            .child(v_flex().flex_1().min_w_0().gap_3().child(grid).child(recent)),
+                    )
+                    .child(self.remove_bar(cx))
                     .into_any_element()
             }
         };
@@ -632,6 +1153,9 @@ impl Render for JobView {
                     .min_h_0()
                     .overflow_y_scroll()
                     .when_some(self.error_view.as_ref(), |el, (_, panel)| {
+                        el.child(div().px_3().pt_3().child(panel.clone()))
+                    })
+                    .when_some(self.action_error_view.as_ref(), |el, (_, panel)| {
                         el.child(div().px_3().pt_3().child(panel.clone()))
                     })
                     .child(body),

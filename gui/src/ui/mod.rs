@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod checks;
 pub mod error_panel;
 pub mod grid;
 pub mod job;
