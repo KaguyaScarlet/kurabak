@@ -649,15 +649,27 @@ pub fn remove(layout: &Layout, name: &str, assume_yes: bool) -> Result<()> {
         return Ok(());
     }
 
+    for p in remove_job(layout, name)? {
+        println!("· 已刪除 {}", p.display());
+    }
+    Ok(())
+}
+
+/// 刪除 job 目錄與 rustic profile，回傳實際刪掉的路徑。不詢問。
+pub fn remove_job(layout: &Layout, name: &str) -> Result<Vec<PathBuf>> {
+    super::require_job_dir(layout, name)?;
+    let paths = layout.job(name);
+    let profile = layout.rustic_profile(name);
+    let mut removed = Vec::new();
     if profile.exists() {
         std::fs::remove_file(&profile)?;
-        println!("· 已刪除 {}", profile.display());
+        removed.push(profile);
     }
     if paths.dir().exists() {
         std::fs::remove_dir_all(paths.dir())?;
-        println!("· 已刪除 {}", paths.dir().display());
+        removed.push(paths.dir().to_path_buf());
     }
-    Ok(())
+    Ok(removed)
 }
 
 /// 從 rustic 的輸出裡撈出讀取失敗的檔案數（DESIGN.md §11）。
@@ -762,6 +774,20 @@ fn strip_verbatim(path: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 失敗代表 remove_job 沒刪掉 profile 或 job 目錄，或回報的路徑與實際刪掉的不符。
+    #[test]
+    fn remove_job_deletes_profile_and_dir() {
+        let (_d, layout) = crate::test_support::job_fixture("j");
+        let paths = layout.job("j");
+        paths.create_dirs().unwrap();
+        std::fs::write(paths.helper_file(), "").unwrap();
+        let removed = remove_job(&layout, "j").unwrap();
+        assert_eq!(removed, vec![layout.rustic_profile("j"), paths.dir().to_path_buf()]);
+        assert!(!layout.rustic_profile("j").exists());
+        assert!(!paths.dir().exists());
+        assert!(remove_job(&layout, "j").is_err());
+    }
 
     /// 前綴沒去掉時，verify 印出的路徑和 `rustic ls` 對不上；UNC 被誤砍則路徑壞掉。
     #[test]
