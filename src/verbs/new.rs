@@ -3,6 +3,8 @@
 //! 只問「每個 job 都不一樣」的值：名稱、來源、目的地、排程。其餘（保留策略、
 //! 排除清單、後端調校、init 參數）由模板給預設，寫在帶註解的檔案裡讓使用者直接改。
 
+use std::path::PathBuf;
+
 use anyhow::{Context, Result, bail};
 
 use inquire::validator::Validation;
@@ -25,48 +27,88 @@ pub fn new(layout: &Layout, name_arg: Option<&str>, template_arg: Option<&str>) 
         String::new()
     };
 
-    let local = !template.needs_remote();
     let repo_path = inquire::Text::new("repo 路徑：")
-        .with_default(&if local {
-            format!(r"E:\rustic\{name}")
-        } else {
-            format!("rustic/{name}")
-        })
+        .with_default(&default_repo_path(template, &name))
         .with_help_message("目的地上的位置。沿用既有 repo 的話，這裡要填既有的值。")
         .prompt()?;
     let repo_path = repo_path.trim().to_string();
-    if local {
+    if !template.needs_remote() {
         check_repository(&repo_path)?;
     }
 
     let backup = pick_backup_schedule(layout)?;
-    let maintain = pick_schedule(
-        "維護（forget + prune + check）",
-        &Schedule {
-            every: Every::Weekdays(vec![0]),
-            at: TimeOfDay::parse("04:00")?,
+    let maintain = pick_schedule("維護（forget + prune + check）", &default_maintain())?;
+
+    let created = create_job(
+        layout,
+        &NewJob {
+            template,
+            name: name.clone(),
+            sources,
+            remote,
+            repo_path,
+            backup,
+            maintain,
         },
     )?;
+    let profile_path = created.profile;
+    let helper_path = created.helper;
 
+    println!("\n✔ 已建立");
+    println!("  {}   ← rustic profile：來源、排除、保留策略、後端參數", profile_path.display());
+    println!("  {}   ← 排程時間與 init 參數", helper_path.display());
+    println!("  {}\\   ← 排除清單庫（已存在的檔案不會被覆寫）", layout.excludes_dir().display());
+    println!("\n這一步沒有動到遠端。兩個檔案都帶註解，init 之前請先看過一遍：");
+    println!("[init] 的參數只能在 init 時決定，之後改不了。");
+    println!("\n接下來：");
+    println!("  1. rustic-helper doctor --job {name}");
+    println!("  2. rustic-helper init   --job {name}     # 建立 repository（沿用既有 repo 就跳過，改放入原本的密碼檔）");
+    println!("  3. rustic-helper export --job {name} --to <離線位置>");
+    println!("完成 init 後，開著 rustic-helper GUI 就會依 helper.toml 的時間自動備份；也可以在 GUI 按「立即備份」。");
+    Ok(())
+}
+
+/// `create_job` 的輸入。`remote` 對不需要 remote 的模板傳空字串。
+pub struct NewJob {
+    pub template: &'static Template,
+    pub name: String,
+    pub sources: Vec<String>,
+    pub remote: String,
+    pub repo_path: String,
+    pub backup: Schedule,
+    pub maintain: Schedule,
+}
+
+pub struct Created {
+    pub profile: PathBuf,
+    pub helper: PathBuf,
+}
+
+/// 渲染模板並寫出 rustic profile 與 helper.toml。不碰遠端，不覆寫既有檔案。
+///
+/// helper.toml 寫入失敗時會刪掉剛寫的 profile，不留下只有一半的 job。
+pub fn create_job(layout: &Layout, job: &NewJob) -> Result<Created> {
+    let name = &job.name;
     let vars = Vars {
         name: name.clone(),
-        sources,
-        remote,
-        repo_path,
-        backup: backup.to_string(),
-        maintain: maintain.to_string(),
+        sources: job.sources.clone(),
+        remote: job.remote.clone(),
+        repo_path: job.repo_path.clone(),
+        backup: job.backup.to_string(),
+        maintain: job.maintain.to_string(),
         layout: layout.clone(),
     };
-    let profile_path = layout.rustic_profile(&name);
-    let paths = layout.job(&name);
+    let profile_path = layout.rustic_profile(name);
+    let paths = layout.job(name);
+    let helper_path = paths.helper_file();
 
-    let profile_text = vars.render(template.rustic)?;
+    let profile_text = vars.render(job.template.rustic)?;
     Profile::parse(&profile_path, &profile_text)
         .context("wizard 收到的值組不成一份合法的 rustic profile")?;
-    let helper_text = vars.render(template.helper)?;
-    Job::parse(&helper_text, &name).context("wizard 收到的值組不成一份合法的 helper.toml")?;
+    let helper_text = vars.render(job.template.helper)?;
+    Job::parse(&helper_text, name).context("wizard 收到的值組不成一份合法的 helper.toml")?;
 
-    for p in [&profile_path, &paths.helper_file()] {
+    for p in [&profile_path, &helper_path] {
         if p.exists() {
             bail!("{} 已存在，不覆寫", p.display());
         }
@@ -77,20 +119,52 @@ pub fn new(layout: &Layout, name_arg: Option<&str>, template_arg: Option<&str>) 
         std::fs::create_dir_all(parent)?;
     }
     write_text(&profile_path, &profile_text)?;
-    write_text(&paths.helper_file(), &helper_text)?;
+    if let Err(e) = write_text(&helper_path, &helper_text) {
+        let _ = std::fs::remove_file(&profile_path);
+        return Err(e);
+    }
+    Ok(Created {
+        profile: profile_path,
+        helper: helper_path,
+    })
+}
 
-    println!("\n✔ 已建立");
-    println!("  {}   ← rustic profile：來源、排除、保留策略、後端參數", profile_path.display());
-    println!("  {}   ← 排程時間與 init 參數", paths.helper_file().display());
-    println!("  {}\\   ← 排除清單庫（已存在的檔案不會被覆寫）", layout.excludes_dir().display());
-    println!("\n這一步沒有動到遠端。兩個檔案都帶註解，init 之前請先看過一遍：");
-    println!("[init] 的參數只能在 init 時決定，之後改不了。");
-    println!("\n接下來：");
-    println!("  1. rustic-helper doctor --job {name}");
-    println!("  2. rustic-helper init   --job {name}     # 建立 repository（沿用既有 repo 就跳過，改放入原本的密碼檔）");
-    println!("  3. rustic-helper export --job {name} --to <離線位置>");
-    println!("完成 init 後，開著 rustic-helper GUI 就會依 helper.toml 的時間自動備份；也可以在 GUI 按「立即備份」。");
-    Ok(())
+/// 預設 repo 路徑：本機模板 `E:\rustic\<name>`，其餘 `rustic/<name>`。
+pub fn default_repo_path(template: &Template, name: &str) -> String {
+    if template.needs_remote() {
+        format!("rustic/{name}")
+    } else {
+        format!(r"E:\rustic\{name}")
+    }
+}
+
+/// 每週日 04:00。
+pub fn default_maintain() -> Schedule {
+    Schedule {
+        every: Every::Weekdays(vec![0]),
+        at: TimeOfDay::parse("04:00").expect("常數時間"),
+    }
+}
+
+/// 建議的備份時間：從 02:00 起，撞到既有 job 就加一小時（最多 24 次）。
+///
+/// 不上鎖的代價是三個 job 同時起跑會互搶上行頻寬，而真正會發生的狀況就是
+/// 「連建三個 job、每次都接受預設的 02:00」（DESIGN.md §12）。
+/// 第二個值是被跳過的時間與占用它的 job。
+pub fn suggest_backup_time(layout: &Layout) -> (TimeOfDay, Vec<(TimeOfDay, String)>) {
+    let taken = existing_backup_times(layout);
+    let mut suggested = TimeOfDay::parse("02:00").expect("常數時間");
+    let mut skipped = Vec::new();
+    for _ in 0..24 {
+        match taken.iter().find(|(t, _)| *t == suggested) {
+            Some((_, who)) => {
+                skipped.push((suggested, who.clone()));
+                suggested = suggested.plus_hours(1);
+            }
+            None => break,
+        }
+    }
+    (suggested, skipped)
 }
 
 fn pick_template() -> Result<&'static Template> {
@@ -174,22 +248,14 @@ fn pick_remote() -> Result<String> {
     Ok(name)
 }
 
-/// 撞到既有 job 的備份時間就自動往後推一小時（DESIGN.md §12）。
-///
-/// 不上鎖的代價是三個 job 同時起跑會互搶上行頻寬，而真正會發生的狀況就是
-/// 「連建三個 job、每次都接受預設的 02:00」。
+/// 備份時間的預設值見 `suggest_backup_time`，被跳過的時間照舊印出來。
 fn pick_backup_schedule(layout: &Layout) -> Result<Schedule> {
-    let taken = existing_backup_times(layout);
-    let mut suggested = TimeOfDay::parse("02:00")?;
-    for _ in 0..24 {
-        match taken.iter().find(|(t, _)| *t == suggested) {
-            Some((_, who)) => {
-                let next = suggested.plus_hours(1);
-                println!("  偵測到 {who} 已排在 {suggested}，本 job 改排 {next}（可自行修改）");
-                suggested = next;
-            }
-            None => break,
-        }
+    let (suggested, skipped) = suggest_backup_time(layout);
+    for (taken_at, who) in &skipped {
+        println!(
+            "  偵測到 {who} 已排在 {taken_at}，本 job 改排 {}（可自行修改）",
+            taken_at.plus_hours(1)
+        );
     }
     pick_schedule(
         "備份",
@@ -285,5 +351,86 @@ fn range_check(every: Every) -> Validation {
     match every.check() {
         Ok(()) => Validation::Valid,
         Err(e) => Validation::Invalid(e.to_string().into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn layout() -> (tempfile::TempDir, Layout) {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::new(dir.path(), dir.path().join("cfg"));
+        (dir, layout)
+    }
+
+    fn new_job(template: &str, name: &str, sources: Vec<String>) -> NewJob {
+        let template = Template::find(template).unwrap();
+        NewJob {
+            template,
+            name: name.into(),
+            sources,
+            remote: if template.needs_remote() { "r".into() } else { String::new() },
+            repo_path: default_repo_path(template, name),
+            backup: Schedule::parse("daily 02:00").unwrap(),
+            maintain: default_maintain(),
+        }
+    }
+
+    /// 失敗代表精靈產出的檔案讀不回來，或反斜線結尾、含單引號的來源路徑被寫壞。
+    #[test]
+    fn create_job_writes_files_the_tool_accepts() {
+        let (_d, layout) = layout();
+        let job = new_job("local", "d-drive", vec![r"D:\".into(), r"E:\it's".into()]);
+        let c = create_job(&layout, &job).unwrap();
+        let p = Profile::load(&c.profile).unwrap();
+        assert_eq!(p.sources(), job.sources);
+        Job::load(&c.helper, "d-drive").unwrap();
+    }
+
+    /// 失敗代表同名 job 已存在時仍寫出檔案（會蓋掉或留下半套設定）。
+    #[test]
+    fn create_job_refuses_existing_and_writes_nothing() {
+        let (d, layout) = layout();
+        let job = new_job("local", "d-drive", vec![d.path().display().to_string()]);
+        std::fs::create_dir_all(layout.rustic_config_dir()).unwrap();
+        std::fs::write(layout.rustic_profile("d-drive"), "# 原本的\n").unwrap();
+        assert!(create_job(&layout, &job).is_err());
+        assert_eq!(
+            std::fs::read_to_string(layout.rustic_profile("d-drive")).unwrap(),
+            "# 原本的\n"
+        );
+        assert!(!layout.job("d-drive").helper_file().exists());
+    }
+
+    /// 失敗代表 helper.toml 寫入失敗時留下只有 profile 的半套 job。
+    ///
+    /// helper.toml 位置放一個指向不存在目錄的懸空 symlink：`exists()` 為 false，
+    /// 通過覆寫檢查，但 `fs::write` 會失敗，所以一定走到第二次寫入。
+    #[cfg(unix)]
+    #[test]
+    fn create_job_cleans_up_when_second_write_fails() {
+        let (d, layout) = layout();
+        let job = new_job("local", "d-drive", vec![d.path().display().to_string()]);
+        let helper = layout.job("d-drive").helper_file();
+        std::fs::create_dir_all(helper.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(d.path().join("missing").join("x"), &helper).unwrap();
+        assert!(!helper.exists());
+        assert!(create_job(&layout, &job).is_err());
+        assert!(!layout.rustic_profile("d-drive").exists());
+    }
+
+    /// 失敗代表新 job 的建議備份時間和既有 job 相同。
+    #[test]
+    fn suggested_backup_time_skips_taken_hours() {
+        let (d, layout) = layout();
+        for (name, at) in [("a", "daily 02:00"), ("b", "daily 03:00")] {
+            let mut job = new_job("local", name, vec![d.path().display().to_string()]);
+            job.backup = Schedule::parse(at).unwrap();
+            create_job(&layout, &job).unwrap();
+        }
+        let (t, skipped) = suggest_backup_time(&layout);
+        assert_eq!(t.to_string(), "04:00");
+        assert_eq!(skipped.len(), 2);
     }
 }
