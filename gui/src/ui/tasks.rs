@@ -87,7 +87,9 @@ fn retry_kind(kind: TaskKind) -> Option<OpKind> {
         TaskKind::Backup => Some(OpKind::Backup),
         TaskKind::Maintain => Some(OpKind::Maintain),
         TaskKind::Verify => Some(OpKind::Verify),
-        TaskKind::Init | TaskKind::Seed => None,
+        // init 沿用已存在的密碼檔，重試不會換掉密碼
+        TaskKind::Init => Some(OpKind::Init),
+        TaskKind::Seed => None,
     }
 }
 
@@ -997,14 +999,15 @@ mod tests {
         assert_eq!(scroll_target(&rows, 9), 8);
     }
 
-    /// 失敗代表重試出現在 GUI 無法啟動的任務上，或打開失敗的任務時 log 沒有捲到第一個錯誤行。
+    /// 失敗代表重試出現在 GUI 無法啟動的任務上、失敗的 init 不能從任務頁重試，
+    /// 或打開失敗的任務時 log 沒有捲到第一個錯誤行。
     #[::core::prelude::v1::test]
     fn retry_kinds_and_jumps() {
         assert_eq!(retry_kind(TaskKind::Backup), Some(OpKind::Backup));
         assert_eq!(retry_kind(TaskKind::Maintain), Some(OpKind::Maintain));
         assert_eq!(retry_kind(TaskKind::Verify), Some(OpKind::Verify));
         assert_eq!(retry_kind(TaskKind::Seed), None);
-        assert_eq!(retry_kind(TaskKind::Init), None);
+        assert_eq!(retry_kind(TaskKind::Init), Some(OpKind::Init));
         assert_eq!(jump_for(TaskState::Failed), Jump::FirstError);
         assert_eq!(jump_for(TaskState::Crashed), Jump::FirstError);
         assert_eq!(jump_for(TaskState::Running), Jump::Bottom);

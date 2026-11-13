@@ -730,6 +730,7 @@ mod tests {
             backup_schedule: None,
             maint_schedule: None,
             initialized: true,
+            init_failed: false,
             exported: None,
         }
     }

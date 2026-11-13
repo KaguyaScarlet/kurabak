@@ -27,7 +27,7 @@ use crate::model::tasks::TaskState;
 use crate::ui::checks::ChecksView;
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel};
 use crate::ui::grid::{backup_grid, legend, tone_color};
-use crate::ui::ops::{OpKind, OpsEvent, OpsState, can_start};
+use crate::ui::ops::{OpKind, OpsEvent, OpsState, SETUP_RUNNING, can_start};
 use crate::ui::scheduler::{self, slot_text};
 use crate::ui::overview::{
     BUSY_REFRESH_EVERY, Fingerprint, REFRESH_EVERY, backup_run_label, fingerprint, run_button,
@@ -59,8 +59,9 @@ pub struct JobView {
     usage_error: Option<(String, Entity<ErrorPanel>)>,
     /// 按過「檢查設定」之後的清單
     checks: Option<(Entity<ChecksView>, Subscription)>,
-    /// 沿用 repository、標記離線保存、移除失敗的全文；下一次在這頁啟動作業或標記成功時清掉
+    /// 標記離線保存失敗的全文；下一次在這頁啟動作業、標記成功或關閉錯誤框時清掉
     action_error: Option<String>,
+    /// [`Self::action_error`] 加上 [`OpsState::failures`] 的錯誤框
     action_error_view: Option<(String, Entity<ErrorPanel>)>,
     /// 移除對話框的名稱輸入框變動時重繪對話框
     _remove_input_sub: Option<Subscription>,
@@ -112,18 +113,10 @@ impl JobView {
         });
         let ops_changed = cx.observe(&ops, |_, _, cx| cx.notify());
         let ops_finished = cx.subscribe(&ops, |this, _, ev: &OpsEvent, cx| {
-            let OpsEvent::Finished { job, kind, result, aborted, .. } = ev;
-            // 失敗全文與刪掉的路徑已由作業執行緒寫進 gui.log；這頁不在時，第一行由其他畫面的提示列顯示
-            if *job == this.name && matches!(kind, OpKind::Adopt | OpKind::Remove) {
-                match result {
-                    Ok(()) if *kind == OpKind::Remove => {
-                        return cx.emit(NavEvent::Go(Screen::Overview));
-                    }
-                    Err(e) if !aborted => {
-                        this.action_error = Some(format!("{job}：{}失敗：{e}", kind.label()));
-                    }
-                    _ => {}
-                }
+            let OpsEvent::Finished { job, kind, result, .. } = ev;
+            // 沿用、移除、離線保存失敗的全文由 OpsState::failures 保留，這頁打開時顯示在錯誤框
+            if *job == this.name && *kind == OpKind::Remove && result.is_ok() {
+                return cx.emit(NavEvent::Go(Screen::Overview));
             }
             let exported = this.ops.read(cx).exported(job).filter(|_| {
                 *job == this.name && *kind == OpKind::Export && result.is_ok()
@@ -406,8 +399,18 @@ impl JobView {
             &["已經保存過", "取消"],
             cx,
         );
+        let ops = self.ops.clone();
         cx.spawn(async move |this, cx| {
             if answer.await != Ok(0) {
+                return;
+            }
+            // 確認視窗開著時可能已開始 init 或沿用
+            if cx.update(|cx| ops.read(cx).setup_running(&job)) {
+                applog::line(&format!("{job}：標記離線保存未執行：{SETUP_RUNNING}"));
+                this.update(cx, |this, cx| {
+                    this.set_notice(format!("{job}：標記離線保存未執行：{SETUP_RUNNING}"), cx)
+                })
+                .ok();
                 return;
             }
             let res = cx
@@ -590,7 +593,8 @@ impl JobView {
             }
         });
 
-        self.action_error_view = self.action_error.clone().map(|text| match self.action_error_view.take() {
+        let action_text = self.action_error_text(cx);
+        self.action_error_view = action_text.map(|text| match self.action_error_view.take() {
             Some((k, p)) if k == text => (k, p),
             _ => {
                 let panel = compact_error_panel(&text, window, cx);
@@ -613,6 +617,25 @@ impl JobView {
                 }
             }
         });
+    }
+
+    /// 沿用、移除、離線保存（[`OpsState::failures`]）與標記離線保存失敗的全文，每項之間空一行。
+    fn action_error_text(&self, cx: &App) -> Option<String> {
+        let failures = self.ops.read(cx).failures(&self.name);
+        let items: Vec<&str> = failures
+            .iter()
+            .map(|(_, text)| text.as_str())
+            .chain(self.action_error.as_deref())
+            .collect();
+        (!items.is_empty()).then(|| items.join("\n\n"))
+    }
+
+    /// 關閉沿用、移除、離線保存與標記的錯誤框。
+    fn dismiss_action_errors(&mut self, cx: &mut Context<Self>) {
+        self.action_error = None;
+        let job = self.name.clone();
+        self.ops.update(cx, |ops, cx| ops.dismiss_failures(&job, cx));
+        cx.notify();
     }
 
     fn querying(&self, cx: &App) -> bool {
@@ -718,10 +741,13 @@ impl JobView {
             self.op_button(OpKind::Usage, "查詢空間用量", cx)
         };
 
-        // 還沒有密碼檔：先建立或沿用 repository（進行中時密碼檔已出現，按鈕仍留著顯示進行中）
+        // 還沒有密碼檔，或有密碼檔但 init 失敗：先建立或沿用 repository
+        // （進行中時密碼檔已出現，按鈕仍留著顯示進行中）
         let gui_init = gui.is_some_and(|(k, _)| k == OpKind::Init);
         let gui_adopt = gui.is_some_and(|(k, _)| k == OpKind::Adopt);
-        let setup = gui_init || gui_adopt || self.page.as_ref().is_some_and(|p| !p.row.initialized);
+        let setup = gui_init
+            || gui_adopt
+            || self.page.as_ref().is_some_and(|p| !p.row.initialized || p.row.init_failed);
         let setup_buttons = setup.then(|| {
             let init_button = if gui_init {
                 Button::new("init-run")
@@ -732,7 +758,15 @@ impl JobView {
             } else {
                 self.op_button(OpKind::Init, "建立 repository", cx)
             };
-            let blocked = if gui_adopt { None } else { self.blocked(OpKind::Adopt, cx) };
+            let init_failed = self.page.as_ref().is_some_and(|p| p.row.init_failed);
+            let blocked = if gui_adopt {
+                None
+            } else if init_failed {
+                // adopt_repo 不覆寫既有的密碼檔
+                Some("已有 init 產生的密碼檔；要沿用其他 repository，請先移除這個 job 再重新建立")
+            } else {
+                self.blocked(OpKind::Adopt, cx)
+            };
             let adopt = Button::new("adopt")
                 .small()
                 .label("沿用既有 repository…")
@@ -747,7 +781,8 @@ impl JobView {
                 .border_r_1()
                 .border_color(cx.theme().border)
                 .when(!gui_init && !gui_adopt, |el| {
-                    el.child(div().text_color(cx.theme().warning).child("尚未建立 repository："))
+                    let text = if init_failed { "repository 建立失敗：" } else { "尚未建立 repository：" };
+                    el.child(div().text_color(cx.theme().warning).child(text))
                 })
                 .child(init_button)
                 .child(adopt)
@@ -932,6 +967,8 @@ impl JobView {
     fn export_section(&self, page: &JobPage, cx: &mut Context<Self>) -> Div {
         let exported = page.row.exported.as_ref();
         let exporting = self.ops.read(cx).exporting(&self.name);
+        // 密碼檔在 init 或沿用失敗時會被撤回或從未生效，這時打包或標記都會指向錯的密碼
+        let setup = self.ops.read(cx).setup_running(&self.name).then_some(SETUP_RUNNING);
         let theme = cx.theme();
         let (warn, muted, fg) = (theme.warning, theme.muted_foreground, theme.foreground);
         let status = h_flex()
@@ -952,6 +989,8 @@ impl JobView {
                         Button::new("export")
                             .small()
                             .label("離線保存…")
+                            .disabled(setup.is_some())
+                            .when_some(setup, |b, why| b.tooltip(why))
                             .on_click(cx.listener(Self::go(Screen::Export(self.name.clone())))),
                     )
                     .when(exporting, |el| {
@@ -962,6 +1001,8 @@ impl JobView {
                             Button::new("mark-exported")
                                 .small()
                                 .label("我已經離線保存過")
+                                .disabled(setup.is_some())
+                                .when_some(setup, |b, why| b.tooltip(why))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.confirm_mark_exported(window, cx)
                                 })),
@@ -1118,7 +1159,23 @@ impl Render for JobView {
                         el.child(div().px_3().pt_3().child(panel.clone()))
                     })
                     .when_some(self.action_error_view.as_ref(), |el, (_, panel)| {
-                        el.child(div().px_3().pt_3().child(panel.clone()))
+                        el.child(
+                            h_flex()
+                                .items_start()
+                                .gap_2()
+                                .px_3()
+                                .pt_3()
+                                .child(div().flex_1().min_w_0().child(panel.clone()))
+                                .child(
+                                    Button::new("dismiss-action-error")
+                                        .flex_shrink_0()
+                                        .small()
+                                        .label("關閉")
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.dismiss_action_errors(cx)
+                                        })),
+                                ),
+                        )
                     })
                     .child(body),
             )
@@ -1145,6 +1202,7 @@ mod tests {
                 backup_schedule: None,
                 maint_schedule: None,
                 initialized: true,
+                init_failed: false,
                 exported: None,
             },
             recent: vec![],

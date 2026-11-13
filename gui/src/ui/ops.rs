@@ -31,7 +31,7 @@ pub enum OpKind {
     /// 移除 job（[`OpsState::start_remove`]）。不能中止。
     Remove,
     /// 建立離線保存的備份包（[`OpsState::start_export`]）。不能中止；不佔 [`can_start`] 的
-    /// 「一個 job 一個作業」，備份進行中也能做，只和移除互斥。
+    /// 「一個 job 一個作業」，備份進行中也能做，只和移除、init、沿用互斥。
     Export,
 }
 
@@ -55,10 +55,11 @@ impl OpKind {
     }
 }
 
-/// 能否啟動操作。同一個 job 同時只有一個 GUI 操作（設計 §5.4），所以沿用或移除進行中時
-/// 排程器與按鈕都啟動不了別的作業；備份（含 seed）與維護會搶同一個 repo 的鎖，CLI 正在跑
-/// 其中之一時，GUI 不再啟動備份、維護、init 或沿用；移除要等 CLI 的所有任務結束（phase 2 §4.4）。
-/// `cli_running` 是該 job 的 [`rustic_helper::task::running`]。
+/// 能否啟動操作。除了離線保存（[`OpKind::Export`]，不經這裡）之外，同一個 job 同時只有一個
+/// GUI 操作（設計 §5.4），所以沿用或移除進行中時排程器與按鈕都啟動不了別的作業；備份（含 seed）
+/// 與維護會搶同一個 repo 的鎖，CLI 正在跑其中之一時，GUI 不再啟動備份、維護、init 或沿用；
+/// CLI 正在 init 時 GUI 不再 init 或沿用（兩邊都會寫密碼檔）；移除要等 CLI 的所有任務結束
+/// （phase 2 §4.4）。`cli_running` 是該 job 的 [`rustic_helper::task::running`]。
 pub fn can_start(
     _job: &str,
     kind: OpKind,
@@ -79,6 +80,10 @@ pub fn can_start(
     if exclusive && cli_busy {
         return Err("此 job 的備份或維護正在執行");
     }
+    let setup = matches!(kind, OpKind::Init | OpKind::Adopt);
+    if setup && cli_running.iter().any(|t| t.kind == TaskKind::Init) {
+        return Err("此 job 正在建立 repository");
+    }
     Ok(())
 }
 
@@ -86,7 +91,7 @@ pub struct Running {
     pub kind: OpKind,
     pub progress: Option<BackupProgress>,
     started: DateTime,
-    /// 空間用量不能中止，為 None。
+    /// 空間用量與移除不能中止，為 None。
     cancel: Option<Cancel>,
 }
 
@@ -102,6 +107,9 @@ impl Running {
     }
 }
 
+/// init 或沿用進行中，不能離線保存或標記已離線保存的原因（[`OpsState::setup_running`]）。
+pub const SETUP_RUNNING: &str = "此 job 正在建立或沿用 repository";
+
 /// 空間用量的結果與取得時間；失敗時是錯誤全文。
 pub type UsageResult = Result<(RepoUsage, DateTime), String>;
 
@@ -113,16 +121,52 @@ struct Ops {
     exporting: HashMap<String, DateTime>,
     /// 最近一次成功建立的備份包；下一次開始建立時清掉
     exported: HashMap<String, PathBuf>,
+    /// 沿用、移除、離線保存最近一次失敗的全文（[`Self::failures`]）
+    failures: HashMap<String, Vec<(OpKind, String)>>,
 }
 
 impl Ops {
-    /// 開始建立備份包。和移除互斥：移除會刪掉正要打包的檔案。
+    /// `job` 正在 init 或沿用 repository：密碼檔可能剛產生或剛複製進來，失敗時會被撤回或換掉。
+    fn setup_running(&self, job: &str) -> bool {
+        self.running.get(job).is_some_and(|r| matches!(r.kind, OpKind::Init | OpKind::Adopt))
+    }
+
+    /// `job` 的沿用、移除、離線保存最近一次失敗的全文，每種最多一筆。這三種沒有任務歷程，
+    /// 留在這裡讓 job 頁在作業結束後才打開時也看得到。同種作業成功或 [`Self::dismiss_failures`] 時清掉。
+    fn failures(&self, job: &str) -> &[(OpKind, String)] {
+        self.failures.get(job).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    fn dismiss_failures(&mut self, job: &str) {
+        self.failures.remove(job);
+    }
+
+    /// 依結果更新 [`Self::failures`]；只記沿用、移除、離線保存，中止不算失敗。
+    fn note_result(&mut self, job: &str, kind: OpKind, result: &Result<(), String>, aborted: bool) {
+        if !matches!(kind, OpKind::Adopt | OpKind::Remove | OpKind::Export) || aborted {
+            return;
+        }
+        let list = self.failures.entry(job.to_string()).or_default();
+        list.retain(|(k, _)| *k != kind);
+        if let Err(e) = result {
+            list.push((kind, format!("{job}：{}失敗：{e}", kind.label())));
+        }
+        if list.is_empty() {
+            self.failures.remove(job);
+        }
+    }
+
+    /// 開始建立備份包。和移除互斥：移除會刪掉正要打包的檔案；和 init、沿用互斥：
+    /// 它們失敗時密碼檔會被撤回，打包的會是一份不存在的密碼。
     fn start_export(&mut self, job: &str, started: DateTime) -> Result<(), &'static str> {
         if self.exporting.contains_key(job) {
             return Err("此 job 正在建立備份包");
         }
         if self.running.get(job).is_some_and(|r| r.kind == OpKind::Remove) {
             return Err("此 job 正在移除");
+        }
+        if self.setup_running(job) {
+            return Err(SETUP_RUNNING);
         }
         self.exported.remove(job);
         self.exporting.insert(job.to_string(), started);
@@ -135,6 +179,7 @@ impl Ops {
         let result = res.map(|path| {
             self.exported.insert(job.to_string(), path);
         });
+        self.note_result(job, OpKind::Export, &result, false);
         Some(OpsEvent::Finished {
             job: job.to_string(),
             kind: OpKind::Export,
@@ -190,15 +235,19 @@ impl Ops {
                     }
                     (OpKind::Remove, Ok(())) => {
                         self.usage.remove(job);
+                        self.exported.remove(job);
+                        self.failures.remove(job);
                     }
                     _ => {}
                 }
+                let aborted = run.aborting();
+                self.note_result(job, run.kind, &res, aborted);
                 return Some(OpsEvent::Finished {
                     job: job.to_string(),
                     kind: run.kind,
                     result: res,
                     started: run.started,
-                    aborted: run.aborting(),
+                    aborted,
                 });
             }
         }
@@ -222,7 +271,8 @@ pub enum OpsEvent {
 impl OpsEvent {
     /// 備份、維護、verify、init、沿用、移除、離線保存失敗時要顯示在提示列的字句。失敗不一定有歷程可看
     /// （任務 log 建立失敗、執行緒異常結束、沿用、移除與離線保存本來就沒有任務），所以一律顯示；
-    /// 離開 job 頁之後，總覽與任務頁的提示列也會顯示。空間用量的失敗由 job 頁的用量欄顯示，不在此列。
+    /// 離開 job 頁之後，總覽與任務頁的提示列也會顯示。沿用、移除、離線保存的全文另由
+    /// [`OpsState::failures`] 留給 job 頁。空間用量的失敗由 job 頁的用量欄顯示，不在此列。
     pub fn failure_notice(&self) -> Option<String> {
         let OpsEvent::Finished { job, kind, result, aborted, .. } = self;
         let err = result.as_ref().err()?;
@@ -234,7 +284,9 @@ impl OpsEvent {
     }
 }
 
-/// 空間用量的結果留在這裡給 job 頁顯示；其他操作的失敗經 [`OpsEvent::failure_notice`] 顯示。
+/// 留在這裡給 job 頁顯示的有：空間用量的結果、最近一次建立的備份包路徑（[`Self::exported`]）、
+/// 沿用／移除／離線保存失敗的全文（[`Self::failures`]）。各操作失敗的第一行另經
+/// [`OpsEvent::failure_notice`] 顯示在當時所在畫面的提示列。
 pub struct OpsState {
     layout: Option<Layout>,
     ops: Ops,
@@ -356,6 +408,22 @@ impl OpsState {
     /// `job` 最近一次成功建立的備份包。
     pub fn exported(&self, job: &str) -> Option<&PathBuf> {
         self.ops.exported.get(job)
+    }
+
+    /// `job` 正在 init 或沿用 repository；這時不能離線保存，也不能標記已離線保存。
+    pub fn setup_running(&self, job: &str) -> bool {
+        self.ops.setup_running(job)
+    }
+
+    /// `job` 的沿用、移除、離線保存最近一次失敗的全文（[`OpKind`] 與文字）。
+    pub fn failures(&self, job: &str) -> &[(OpKind, String)] {
+        self.ops.failures(job)
+    }
+
+    /// 使用者關掉 job 頁的錯誤框。
+    pub fn dismiss_failures(&mut self, job: &str, cx: &mut Context<Self>) {
+        self.ops.dismiss_failures(job);
+        cx.notify();
     }
 
     /// 登記作業後用 `spawn` 開執行緒，把它的事件轉給 [`Self::on_event`]。
@@ -588,11 +656,75 @@ mod tests {
         assert!(!OpKind::Export.is_task());
     }
 
-    /// 失敗代表 init 和備份或維護可以同時對同一個 repo 執行。
+    /// 失敗代表 init 和備份或維護可以同時對同一個 repo 執行，或 CLI 正在 init 時 GUI 還能 init 或沿用
+    /// （兩邊同時寫密碼檔，其中一份 repo 的密碼會被蓋掉）。
     #[::core::prelude::v1::test]
     fn init_is_exclusive() {
         assert!(can_start("j", OpKind::Init, None, &[cli(TaskKind::Maintain)]).is_err());
         assert!(can_start("j", OpKind::Init, None, &[cli(TaskKind::Backup)]).is_err());
+        assert!(can_start("j", OpKind::Init, None, &[cli(TaskKind::Init)]).is_err());
+        assert!(can_start("j", OpKind::Adopt, None, &[cli(TaskKind::Init)]).is_err());
+        assert_eq!(can_start("j", OpKind::Verify, None, &[cli(TaskKind::Init)]), Ok(()));
+    }
+
+    /// 失敗代表沿用或 init 進行中還能離線保存或標記：沿用失敗會撤回密碼檔，備份包與紀錄卻留著，
+    /// 指向一份已不存在的密碼。
+    #[::core::prelude::v1::test]
+    fn export_refused_while_setup_runs() {
+        let at = datetime(2026, 11, 13, 9, 0, 0, 0);
+        for kind in [OpKind::Adopt, OpKind::Init] {
+            let mut ops = Ops::default();
+            ops.start("j", kind, &[], at).unwrap();
+            assert!(ops.setup_running("j"), "{kind:?}");
+            assert_eq!(ops.start_export("j", at), Err("此 job 正在建立或沿用 repository"));
+            assert!(ops.start_export("k", at).is_ok());
+            ops.apply("j", OpEvent::Done(Err("x".into())), at);
+            assert!(!ops.setup_running("j"));
+            assert!(ops.start_export("j", at).is_ok());
+        }
+    }
+
+    /// 失敗代表沿用、移除、離線保存失敗後，離開 job 頁再回來就看不到原因（這三種沒有任務歷程），
+    /// 中止被當成失敗留下，同種作業成功或使用者關閉後錯誤還在，或任務類作業的失敗也被留在這裡。
+    #[::core::prelude::v1::test]
+    fn failures_kept_until_success_or_dismissed() {
+        let at = datetime(2026, 11, 13, 9, 0, 0, 0);
+        let mut ops = Ops::default();
+        ops.start("j", OpKind::Adopt, &[], at).unwrap();
+        ops.apply("j", OpEvent::Done(Err("rustic cat config 失敗\n詳細".into())), at);
+        ops.start_export("j", at).unwrap();
+        ops.finish_export("j", Err("寫入失敗".into()));
+        ops.start("j", OpKind::Backup, &[], at).unwrap();
+        ops.apply("j", OpEvent::Done(Err("備份失敗".into())), at);
+        assert_eq!(
+            ops.failures("j"),
+            [
+                (OpKind::Adopt, "j：沿用既有 repository失敗：rustic cat config 失敗\n詳細".to_string()),
+                (OpKind::Export, "j：離線保存失敗：寫入失敗".to_string()),
+            ]
+        );
+        assert!(ops.failures("k").is_empty());
+
+        ops.start("j", OpKind::Adopt, &[], at).unwrap();
+        ops.apply("j", OpEvent::Done(Ok(())), at);
+        assert_eq!(ops.failures("j").len(), 1);
+        ops.dismiss_failures("j");
+        assert!(ops.failures("j").is_empty());
+
+        let cancel = ops.start("j", OpKind::Adopt, &[], at).unwrap().unwrap();
+        cancel.cancel();
+        ops.apply("j", OpEvent::Done(Err("操作已中止".into())), at);
+        assert!(ops.failures("j").is_empty());
+
+        ops.start("j", OpKind::Remove, &[], at).unwrap();
+        ops.apply("j", OpEvent::Done(Err("刪不掉".into())), at);
+        assert_eq!(ops.failures("j").len(), 1);
+        ops.start_export("j", at).unwrap();
+        ops.finish_export("j", Ok(PathBuf::from("/x/a.tar.age")));
+        ops.start("j", OpKind::Remove, &[], at).unwrap();
+        ops.apply("j", OpEvent::Done(Ok(())), at);
+        assert!(ops.failures("j").is_empty());
+        assert!(!ops.exported.contains_key("j"));
     }
 
     /// 失敗代表同一個 job 的備份與維護能同時執行（會搶 repo 鎖），或 CLI 正在跑備份或維護時 GUI 還能再啟動。

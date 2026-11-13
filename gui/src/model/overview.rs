@@ -257,15 +257,30 @@ pub struct JobRow {
     pub backup_schedule: Option<String>,
     /// helper.toml 的維護排程，格式同上。
     pub maint_schedule: Option<String>,
-    /// repository 密碼檔已存在，即 `init` 已完成；GUI 只替已初始化的 job 排程。
+    /// repository 密碼檔已存在；GUI 只替已初始化的 job 排程。
     pub initialized: bool,
+    /// 密碼檔存在，但 repository 沒建立成功（[`init_failed`]）。
+    pub init_failed: bool,
     /// 最近一次離線保存 repo 密碼的時間與來源；沒有紀錄或狀態檔讀不到時為 `None`。
     pub exported: Option<(String, ExportSource)>,
 }
 
+/// status.toml 最後一次 init 失敗，且之後沒有成功的沿用、匯入或備份：init 會先產生密碼檔再執行
+/// `rustic init`，失敗時密碼檔留著，光看密碼檔分不出 repository 有沒有建立。
+/// 沒有 init 紀錄（沿用、匯入或很早以前用 CLI 建立的 job）不算。
+pub fn init_failed(status: &Status) -> bool {
+    let Some(init) = status.last.get("init").filter(|r| r.exit_code != 0) else {
+        return false;
+    };
+    // finished 是同一格式的本地時間字串，字串比較即時間先後
+    !["adopt", "import", "backup", "seed"].iter().any(|k| {
+        status.last.get(*k).is_some_and(|r| r.exit_code == 0 && r.finished > init.finished)
+    })
+}
+
 /// 總覽列名稱旁的提醒（與紅色 ⚠ 錯誤分開）。
 pub fn row_reminder(row: &JobRow) -> Option<String> {
-    if !row.initialized {
+    if !row.initialized || row.init_failed {
         Some("尚未建立 repository".to_string())
     } else if row.exported.is_none() {
         Some("repo 密碼還沒離線保存".to_string())
@@ -504,6 +519,7 @@ fn build_row(layout: &Layout, name: &str, now: DateTime) -> JobRow {
         backup_schedule: job.as_ref().map(|j| j.backup.to_string()),
         maint_schedule: job.as_ref().map(|j| j.maintain.to_string()),
         initialized,
+        init_failed: initialized && status.as_ref().is_some_and(init_failed),
         exported,
     }
 }
@@ -559,6 +575,7 @@ mod tests {
             backup_schedule: None,
             maint_schedule: None,
             initialized: true,
+            init_failed: false,
             exported: None,
         }
     }
@@ -805,6 +822,40 @@ mod tests {
         assert_eq!(row_reminder(&saved), None);
         let fresh = JobRow { initialized: false, ..r };
         assert!(row_reminder(&fresh).unwrap().contains("尚未建立"));
+    }
+
+    fn status_of(records: &[(&str, &str, i32)]) -> Status {
+        let mut s = Status::default();
+        for (verb, finished, exit_code) in records {
+            s.last.insert(
+                verb.to_string(),
+                RunRecord { finished: finished.to_string(), exit_code: *exit_code, log: None, error: None },
+            );
+        }
+        s
+    }
+
+    /// 失敗代表 init 失敗（密碼檔已留下）之後 job 頁不再提供「建立 repository」，
+    /// 或之後已成功沿用、匯入、備份的 job 仍被當成 repository 尚未建立，
+    /// 或從沒有 init 紀錄的 job（以前用 CLI 建立）被當成 init 失敗。
+    #[::core::prelude::v1::test]
+    fn init_failed_until_a_later_success() {
+        assert!(!init_failed(&Status::default()));
+        assert!(!init_failed(&status_of(&[("backup", "2026-11-09 03:00:00", 0)])));
+        assert!(!init_failed(&status_of(&[("init", "2026-11-09 03:00:00", 0)])));
+
+        let failed = ("init", "2026-11-09 03:00:00", -1);
+        assert!(init_failed(&status_of(&[failed])));
+        assert!(init_failed(&status_of(&[failed, ("export-mark", "2026-11-09 04:00:00", 0)])));
+        assert!(init_failed(&status_of(&[failed, ("backup", "2026-11-09 04:00:00", 1)])));
+        assert!(init_failed(&status_of(&[failed, ("adopt", "2026-11-08 04:00:00", 0)])));
+        for later in ["adopt", "import", "backup", "seed"] {
+            let s = status_of(&[failed, (later, "2026-11-09 04:00:00", 0)]);
+            assert!(!init_failed(&s), "{later}");
+        }
+
+        let r = JobRow { init_failed: true, ..row(MaintState::Never) };
+        assert!(row_reminder(&r).unwrap().contains("尚未建立"));
     }
 
     /// 失敗代表尚未 init 的 job 被計入異常，或其格子被畫成未執行。
