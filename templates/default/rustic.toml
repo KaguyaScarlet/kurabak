@@ -1,6 +1,6 @@
 # 模板 default：其他 rclone remote，參數全部沿用 rustic 原生預設
 #
-# 這是 rustic 自己的設定檔，由 `rustic-helper new` 從模板複製而來，之後直接修改即可生效。
+# 這是 rustic 自己的設定檔，由 GUI 的新增 job 精靈（或 `rustic-helper new`）從模板複製而來，之後直接修改即可生效。
 # 手動操作：rustic -P {{name}} snapshots
 # 改完在 GUI 的 job 頁按「檢查設定」（或執行 `rustic-helper doctor --job {{name}}`）。
 # 排程時間與 init 參數不在這裡，在 {{job_dir}}/helper.toml。

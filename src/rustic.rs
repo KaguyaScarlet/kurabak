@@ -606,16 +606,38 @@ impl Status {
 
     /// 記錄一次沒有 rustic `Run` 的成功執行（如 verify）。
     pub fn record_ok(paths: &JobPaths, verb: &str) -> Result<()> {
-        Self::store(
-            paths,
-            verb,
+        Self::record_ok_forgetting(paths, verb, &[])
+    }
+
+    /// 同 [`Self::record_ok`]，並在同一次寫入裡刪掉 `forget` 的紀錄。
+    pub fn record_ok_forgetting(paths: &JobPaths, verb: &str, forget: &[&str]) -> Result<()> {
+        let mut status = Self::load(paths);
+        status.last.retain(|k, _| !forget.contains(&k.as_str()));
+        status.last.insert(
+            verb.to_string(),
             RunRecord { finished: now_string(), exit_code: 0, log: None, error: None },
-        )
+        );
+        Self::save(paths, &status)
+    }
+
+    /// 刪掉 `keys` 的紀錄；都不存在時不寫檔。
+    pub fn forget(paths: &JobPaths, keys: &[&str]) -> Result<()> {
+        let mut status = Self::load(paths);
+        let before = status.last.len();
+        status.last.retain(|k, _| !keys.contains(&k.as_str()));
+        if status.last.len() == before {
+            return Ok(());
+        }
+        Self::save(paths, &status)
     }
 
     fn store(paths: &JobPaths, verb: &str, record: RunRecord) -> Result<()> {
         let mut status = Self::load(paths);
         status.last.insert(verb.to_string(), record);
+        Self::save(paths, &status)
+    }
+
+    fn save(paths: &JobPaths, status: &Status) -> Result<()> {
         std::fs::create_dir_all(paths.state_dir())?;
         let text = toml::to_string_pretty(&status)?;
         // GUI 會在任何時刻讀這個檔：先寫暫存檔再 rename，讀的一方只會看到完整的舊檔或新檔。

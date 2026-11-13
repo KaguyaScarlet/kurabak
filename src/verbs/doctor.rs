@@ -29,7 +29,7 @@ struct JobChecks {
 
 /// 檢查一個 job。除了呼叫 rclone 與 rustic 之外不做任何寫入；兩者可能很慢。
 ///
-/// 當 rustic 可執行時，版本過舊的警告（[`Rustic::version_warning`]）會附在最後一個 `Note`。
+/// 當 rustic 可執行時，版本過舊的警告（[`Rustic::version_warning`]）會成為清單最後一個 `Note`。
 pub fn check_job(layout: &Layout, name: &str) -> Vec<Check> {
     let mut r = run_checks(layout, name);
     if r.rustic_ran {

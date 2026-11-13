@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail};
 
 use crate::job::InitParams;
-use crate::paths::{Layout, write_text};
+use crate::paths::{JobPaths, Layout, write_text};
 use crate::process::Cancel;
 use crate::profile::check_repository;
 use crate::report::{self, Reporter};
@@ -15,6 +15,7 @@ use crate::history::TaskKind;
 use crate::rustic::{Retry, RunFailed, Rustic, Status, classify_failure, explain_failure, first_error_line};
 use crate::task::TaskRun;
 
+use super::portable::OFFLINE_KEYS;
 use super::{confirm, load_job, load_profile};
 
 /// 為這次動詞建立任務，回傳任務與動詞該用的 reporter（已接上任務 log）。
@@ -101,7 +102,7 @@ pub fn init_with(
     init_impl(layout, name, manual, cancel, r, false)
 }
 
-/// `cli` 為真時維持 CLI 原本的輸出：版本警告印到 stderr（`Terminal::info` 是 stdout），
+/// `cli` 為真時是 CLI 的輸出：版本警告印到 stderr（`Terminal::info` 是 stdout），
 /// 結尾多一行 export 提示。
 fn init_impl(
     layout: &Layout,
@@ -143,16 +144,22 @@ fn init_inner(
         r.info(&w);
     }
 
-    ensure_password_file(&paths.password_file(), &**r)?;
+    ensure_password_file(&paths, &**r)?;
 
-    let args = init_args(&job.init);
-    r.info(&format!("執行：rustic -P {} init {}", rustic.profile_path().display(), args.join(" ")));
-    let argv: Vec<&str> = std::iter::once("init")
-        .chain(args.iter().map(String::as_str))
-        .collect();
-    let run = rustic.run("init", &argv)?;
-    Status::record(&paths, "init", &run)?;
-    run.require_success("rustic init")?;
+    // 密碼檔已經在了：之後的失敗都要留下 init 紀錄，GUI 才知道這個 job 的 repository 還沒建立
+    let mut site = FailureSite::new("init");
+    let result = (|| {
+        let args = init_args(&job.init);
+        r.info(&format!("執行：rustic -P {} init {}", rustic.profile_path().display(), args.join(" ")));
+        let argv: Vec<&str> = std::iter::once("init")
+            .chain(args.iter().map(String::as_str))
+            .collect();
+        let run = rustic.run("init", &argv)?;
+        Status::record(&paths, "init", &run)?;
+        site.recorded = true;
+        run.require_success("rustic init")
+    })();
+    record_failure(layout, name, &site, result)?;
 
     export_repo_config(&rustic, &paths.repo_config_json(), &**r, task.as_deref())?;
     let mut done = format!(
@@ -173,6 +180,7 @@ fn init_inner(
 ///
 /// 排程在密碼檔出現後就會開始備份，所以複製之後的任何失敗（含取消）都要把密碼檔刪掉。
 /// 目標密碼檔已存在就拒絕，不覆寫（覆寫等於讓原本的 repo 永久打不開）。
+/// 成功時刪掉 status.toml 的離線保存紀錄（[`OFFLINE_KEYS`]）：那些紀錄保存的不是這一份密碼。
 pub fn adopt_repo(
     layout: &Layout,
     name: &str,
@@ -202,7 +210,7 @@ pub fn adopt_repo(
         r.info(&format!("執行：rustic -P {} cat config", rustic.profile_path().display()));
         let run = rustic.capture("adopt", &["cat", "config"])?;
         run.require_success("rustic cat config")?;
-        Status::record_ok(&paths, "adopt")
+        Status::record_ok_forgetting(&paths, "adopt", &OFFLINE_KEYS)
     });
     match result {
         Ok(()) => {
@@ -243,8 +251,11 @@ fn init_args(init: &InitParams) -> Vec<String> {
 
 /// 密碼檔存在就一律保留不動（DESIGN.md §13 防護 5）。
 ///
-/// 覆寫一個既有 repo 的密碼檔，等於讓那個 repo 永久打不開。
-fn ensure_password_file(path: &Path, r: &dyn Reporter) -> Result<()> {
+/// 覆寫一個既有 repo 的密碼檔，等於讓那個 repo 永久打不開。所以新檔用 `create_new` 寫：
+/// 檢查之後另一個行程搶先寫出密碼檔時，這裡失敗而不是蓋掉它。
+/// 產生新密碼前先刪掉 status.toml 的離線保存紀錄（[`OFFLINE_KEYS`]）：那些紀錄保存的不是新密碼。
+fn ensure_password_file(paths: &JobPaths, r: &dyn Reporter) -> Result<()> {
+    let path = &paths.password_file();
     if path.is_file() {
         r.info(&format!(
             "· 沿用既有的密碼檔 {}。\n  要新增金鑰請用 `rustic key add`，不要改這個檔案。",
@@ -255,8 +266,22 @@ fn ensure_password_file(path: &Path, r: &dyn Reporter) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    Status::forget(paths, &OFFLINE_KEYS)?;
     let password = random_password()?;
-    write_text(path, &format!("{password}\n"))?;
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .with_context(|| format!("無法建立 {}（已存在的密碼檔不會被覆寫）", path.display()))?;
+    if let Err(e) = std::io::Write::write_all(&mut out, format!("{password}\n").as_bytes()) {
+        drop(out);
+        // 寫到一半的密碼檔會被下一次 init 當成既有密碼沿用
+        let rm = std::fs::remove_file(path)
+            .err()
+            .map(|rm| format!("；且無法刪除寫到一半的檔案：{rm}"))
+            .unwrap_or_default();
+        bail!("寫入 {} 失敗：{e}{rm}", path.display());
+    }
     r.info(&format!("· 已產生新的 repo 密碼：{}", path.display()));
     Ok(())
 }
@@ -1057,6 +1082,93 @@ mod tests {
         let _fake = crate::test_support::FakeRustic::new(&["ok"], &[], 0);
         assert!(adopt_repo(&layout, "j", &dir.path().join("none"), None, quiet()).is_err());
         assert!(!layout.job("j").password_file().exists());
+    }
+
+    /// status.toml 裡放好 export、import、export-mark 與 backup 四筆成功紀錄。
+    fn seed_offline_records(paths: &crate::paths::JobPaths) {
+        for verb in ["export", "import", "export-mark", "backup"] {
+            Status::record_ok(paths, verb).unwrap();
+        }
+    }
+
+    fn offline_keys_left(paths: &crate::paths::JobPaths) -> Vec<String> {
+        let s = Status::load(paths);
+        OFFLINE_KEYS.iter().filter(|k| s.last.contains_key(**k)).map(|k| k.to_string()).collect()
+    }
+
+    /// 失敗代表產生新密碼檔後，status.toml 還留著上一份密碼的離線保存紀錄（GUI 不再提醒，
+    /// 備份包裡卻是另一份密碼），或沿用既有密碼檔時誤刪了紀錄、碰了其他紀錄。
+    #[test]
+    fn new_password_file_forgets_offline_records() {
+        let (_d, layout) = crate::test_support::job_fixture("j");
+        let paths = layout.job("j");
+        seed_offline_records(&paths);
+        ensure_password_file(&paths, &Quiet).unwrap();
+        assert!(paths.password_file().is_file());
+        assert_eq!(offline_keys_left(&paths), Vec::<String>::new());
+        assert!(Status::load(&paths).last.contains_key("backup"));
+
+        seed_offline_records(&paths);
+        let before = std::fs::read_to_string(paths.password_file()).unwrap();
+        ensure_password_file(&paths, &Quiet).unwrap();
+        assert_eq!(std::fs::read_to_string(paths.password_file()).unwrap(), before);
+        assert_eq!(offline_keys_left(&paths).len(), 3);
+    }
+
+    /// 失敗代表沿用既有 repo 成功後還留著上一份密碼的離線保存紀錄，或沿用失敗（密碼檔已撤回）時
+    /// 動了原本的紀錄。
+    #[test]
+    fn adopt_repo_forgets_offline_records_only_on_success() {
+        let (dir, layout) = crate::test_support::job_fixture("j");
+        let src = password_src(dir.path());
+        let paths = layout.job("j");
+        seed_offline_records(&paths);
+        {
+            let _fake = crate::test_support::FakeRustic::new(&[], &["[ERROR] wrong password"], 1);
+            assert!(adopt_repo(&layout, "j", &src, None, quiet()).is_err());
+        }
+        assert_eq!(offline_keys_left(&paths).len(), 3);
+
+        let _fake = crate::test_support::FakeRustic::new(&["ok"], &[], 0);
+        adopt_repo(&layout, "j", &src, None, quiet()).unwrap();
+        assert_eq!(offline_keys_left(&paths), Vec::<String>::new());
+        let s = Status::load(&paths);
+        assert!(s.last.contains_key("adopt") && s.last.contains_key("backup"));
+    }
+
+    /// 用 default 模板建立 job `j`（remote repo，通過 init 的事前檢查）。
+    fn created_job(dir: &Path) -> Layout {
+        use crate::job::Schedule;
+        use crate::template::Template;
+        let layout = Layout::new(dir.join("root"), dir.join("cfg"));
+        let template = Template::find("default").unwrap();
+        let job = super::super::new::NewJob {
+            template,
+            name: "j".into(),
+            sources: vec![dir.join("src").display().to_string()],
+            remote: "r".into(),
+            repo_path: super::super::new::default_repo_path(template, "j"),
+            backup: Schedule::parse("daily 02:00").unwrap(),
+            maintain: super::super::new::default_maintain(),
+        };
+        super::super::new::create_job(&layout, &job).unwrap();
+        layout
+    }
+
+    /// 失敗代表密碼檔產生之後、rustic 執行之前就失敗（含中止）的 init 沒有記進 status.toml：
+    /// GUI 會把留下密碼檔的 job 當成已建立 repository，不再提供重新建立。
+    #[test]
+    fn init_failure_after_password_is_recorded() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = created_job(dir.path());
+        let _fake = crate::test_support::FakeRustic::new(&["ok"], &[], 0);
+        let cancel = Cancel::new();
+        cancel.cancel();
+        assert!(init_with(&layout, "j", true, Some(cancel), quiet()).is_err());
+        let paths = layout.job("j");
+        assert!(paths.password_file().is_file());
+        let s = Status::try_load(&paths).unwrap().unwrap();
+        assert_ne!(s.last["init"].exit_code, 0);
     }
 
     /// 失敗代表失敗的 dry-run 蓋掉 status.toml 裡上一次真正備份的紀錄。
