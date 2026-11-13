@@ -41,10 +41,15 @@ pub fn list(layout: &Layout) -> Result<()> {
         }
 
         let status = Status::load(&paths);
-        if status.last.is_empty() {
+        let runs: Vec<_> = status
+            .last
+            .iter()
+            .filter(|(verb, _)| !super::portable::OFFLINE_KEYS.contains(&verb.as_str()))
+            .collect();
+        if runs.is_empty() {
             println!("  最近狀態  還沒跑過");
         } else {
-            for (verb, rec) in &status.last {
+            for (verb, rec) in runs {
                 let mark = if rec.exit_code == 0 { "✔" } else { "✘" };
                 println!("  最近 {verb:<8} {mark} {}", rec.finished);
             }

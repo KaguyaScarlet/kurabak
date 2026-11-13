@@ -159,6 +159,9 @@ fn normalize(path: &Path) -> PathBuf {
     }
 }
 
+/// 離線保存在 status.toml 的三個 key；不是執行紀錄，`list` 不顯示。
+pub const OFFLINE_KEYS: [&str; 3] = ["export", "import", "export-mark"];
+
 /// 最近一次 export、import 或「我已經離線保存過」的來源。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportSource {
@@ -433,8 +436,10 @@ fn decrypt(ciphertext: &[u8], passphrase: &str) -> Result<Vec<u8>> {
     let mut reader = decryptor
         .decrypt([&identity as &dyn age::Identity].into_iter())
         .map_err(|e| match e {
-            age::DecryptError::Io(io) => anyhow::Error::new(io).context("解密失敗"),
-            other => anyhow::Error::new(WrongPassphrase(other)),
+            age::DecryptError::DecryptionFailed => {
+                anyhow::Error::new(WrongPassphrase(age::DecryptError::DecryptionFailed))
+            }
+            other => anyhow::Error::new(other).context("備份包損毀或不是用密碼加密的"),
         })?;
     let mut out = Vec::new();
     reader.read_to_end(&mut out)?;
@@ -573,6 +578,37 @@ mod tests {
         std::fs::write(dst.job("j").password_file(), "mine").unwrap();
         assert!(import_from(&dst, &file, "p").is_err());
         assert_eq!(std::fs::read_to_string(dst.job("j").password_file()).unwrap(), "mine");
+    }
+
+    /// 失敗代表用公鑰加密的檔案被當成密碼錯誤，GUI 會一直要求重打密碼。
+    #[test]
+    fn x25519_file_is_not_wrong_passphrase() {
+        let id = age::x25519::Identity::generate();
+        let recipient = id.to_public();
+        let enc = age::Encryptor::with_recipients([&recipient as &dyn age::Recipient].into_iter())
+            .unwrap();
+        let mut out = Vec::new();
+        let mut w = enc.wrap_output(&mut out).unwrap();
+        w.write_all(b"x").unwrap();
+        w.finish().unwrap();
+        let e = decrypt(&out, "p").unwrap_err();
+        assert!(!is_wrong_passphrase(&e), "{e:#}");
+    }
+
+    /// 失敗代表標頭損毀的備份包被當成密碼錯誤，GUI 會一直要求重打密碼。
+    #[test]
+    fn corrupted_header_mac_is_not_wrong_passphrase() {
+        let mut enc = encrypt(b"x", "p").unwrap();
+        let start = enc.windows(4).position(|w| w == b"--- ").unwrap() + 4;
+        enc[start] = if enc[start] == b'A' { b'B' } else { b'A' };
+        let e = decrypt(&enc, "p").unwrap_err();
+        assert!(!is_wrong_passphrase(&e), "{e:#}");
+    }
+
+    /// 失敗代表 list 把離線保存的紀錄當成執行紀錄顯示。
+    #[test]
+    fn offline_keys_match_recorded_kinds() {
+        assert_eq!(OFFLINE_KEYS, ["export", "import", "export-mark"]);
     }
 
     /// 失敗代表「我已經離線保存過」沒有消掉提醒。
