@@ -96,7 +96,7 @@ pub fn plan_tick(
     out
 }
 
-/// job 頁「下次備份」「下次維護」的文字與語氣（`None` 為一般文字色）。
+/// job 頁「下次備份」「下次維護」與總覽「下次備份」欄的文字與語氣（`None` 為一般文字色）。
 /// `view` 是 [`Scheduler::slot`]；沒有時看 `health`：排程器異常時寫出原因，否則還在第一次讀取。
 pub fn slot_text(
     view: Option<&SlotView>,

@@ -1,4 +1,4 @@
-//! 首頁總覽：每個 job 一列，含 30 天備份格子、上次成功備份、維護欄與按鈕（設計 §5）。
+//! 首頁總覽：每個 job 一列，含 30 天備份格子、上次成功備份、下次備份、維護欄與按鈕（設計 §5）。
 //! 資料只讀本機檔案。
 
 use std::path::PathBuf;
@@ -18,12 +18,12 @@ use crate::app::AppState;
 use crate::applog;
 use crate::model::progress::BackupProgress;
 use crate::model::overview::{
-    JobRow, MaintLink, load_rows, maint_text, row_reminder, summary_text, when_text,
+    JobRow, MaintLink, Tone, load_rows, maint_text, row_reminder, summary_text, when_text,
 };
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel, error_panel};
 use crate::ui::grid::{backup_grid, grid_width, legend, tone_color};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
-use crate::ui::scheduler;
+use crate::ui::scheduler::{self, SlotView, slot_text};
 use crate::ui::{Back, NavEvent, Screen};
 
 pub(crate) const REFRESH_EVERY: Duration = Duration::from_secs(30);
@@ -33,6 +33,7 @@ pub(crate) const BUSY_REFRESH_EVERY: Duration = Duration::from_secs(2);
 
 const JOB_W: f32 = 150.;
 const COL_MIN_W: f32 = 150.;
+const NEXT_MIN_W: f32 = 100.;
 const RUN_BTN_W: f32 = 112.;
 
 impl EventEmitter<NavEvent> for Overview {}
@@ -63,6 +64,27 @@ pub struct Overview {
 
 fn now() -> DateTime {
     jiff::Zoned::now().datetime()
+}
+
+/// 「下次備份」欄的語氣、短文字，以及放在 tooltip 的完整說明（[`slot_text`]）。
+/// 排程器異常時只寫 `—`，原因由摘要列顯示。
+fn next_backup_text(
+    view: Option<&SlotView>,
+    health: Result<(), String>,
+    now: DateTime,
+) -> (Option<Tone>, String, Option<String>) {
+    let short = match (view, &health) {
+        (None, Err(_)) => return (Some(Tone::Muted), "—".to_string(), None),
+        (Some(SlotView::Waiting { .. }), _) => "排程等待中",
+        (Some(SlotView::NotInitialized), _) => "尚未 init",
+        (Some(SlotView::Unreadable(_)), _) => "無法讀取 helper.toml",
+        (Some(SlotView::Next(_)), _) | (None, Ok(())) => {
+            let (tone, text) = slot_text(view, health, now);
+            return (tone, text, None);
+        }
+    };
+    let (tone, full) = slot_text(view, health, now);
+    (tone, short.to_string(), Some(full))
 }
 
 /// 任務按鈕上的 ⟳N：所有 job 執行中的任務數。GUI 啟動的備份、維護、verify 也會留下執行中
@@ -403,6 +425,7 @@ impl Overview {
             .child(div().w(px(JOB_W)).flex_shrink_0().child("Job"))
             .child(div().w(grid_width(crate::model::overview::DAYS)).flex_shrink_0().child("備份紀錄（近 30 天）"))
             .child(div().flex_1().min_w(px(COL_MIN_W)).child("上次成功備份"))
+            .child(div().flex_1().min_w(px(NEXT_MIN_W)).child("下次備份"))
             .child(div().flex_1().min_w(px(COL_MIN_W)).child("維護"))
             .child(div().w(px(RUN_BTN_W + 60.)).flex_shrink_0())
     }
@@ -472,6 +495,19 @@ impl Overview {
             .gap_x_1()
             .child(last);
 
+        let view = scheduler::slot(cx, &name, TaskKind::Backup);
+        let (tone, text, detail) = next_backup_text(view.as_ref(), scheduler::health(cx), now);
+        let next_cell = div()
+            .id(("next-backup", ix))
+            .flex_1()
+            .min_w(px(NEXT_MIN_W))
+            .line_clamp(2)
+            .text_color(tone.map_or(cx.theme().foreground, |t| tone_color(t, cx)))
+            .child(text)
+            .when_some(detail, |el, detail| {
+                el.tooltip(move |window, cx| Tooltip::new(detail.clone()).build(window, cx))
+            });
+
         let (maint, link) = maint_text(&row.maint, row.maint_schedule.as_deref());
         let maint_el = div()
             .id(("maint", ix))
@@ -524,6 +560,7 @@ impl Overview {
             .child(job_cell)
             .child(grid)
             .child(last_cell)
+            .child(next_cell)
             .child(maint_cell)
             .child(buttons);
 
@@ -787,5 +824,24 @@ mod tests {
         let (summary, detail) = row_error_text(&r, None).unwrap();
         assert_eq!(summary, "j：設定檔讀取失敗：壞了（共 2 項）");
         assert_eq!(detail, "設定檔讀取失敗：壞了\n  | backup = [\n歷程有 2 筆無法解析");
+    }
+
+    /// 失敗代表排程器異常時每一列都重複摘要列的錯誤、下次時間和 job 頁的寫法不同，
+    /// 或縮短的文字沒有在 tooltip 留下 job 頁的完整說明與語氣。
+    #[::core::prelude::v1::test]
+    fn next_backup_text_short_with_full_tooltip() {
+        let now = jiff::civil::datetime(2026, 11, 9, 1, 0, 0, 0);
+        let next = SlotView::Next(jiff::civil::datetime(2026, 11, 9, 5, 0, 0, 0));
+        assert_eq!(next_backup_text(None, Err("壞了".into()), now), (Some(Tone::Muted), "—".into(), None));
+        assert_eq!(next_backup_text(Some(&next), Ok(()), now), (None, "今天 05:00".into(), None));
+        assert_eq!(next_backup_text(None, Ok(()), now), (Some(Tone::Muted), "讀取中…".into(), None));
+        for (view, short) in [
+            (SlotView::Waiting { reason: "此 job 已有作業正在執行".into() }, "排程等待中"),
+            (SlotView::NotInitialized, "尚未 init"),
+            (SlotView::Unreadable("壞了".into()), "無法讀取 helper.toml"),
+        ] {
+            let (tone, full) = slot_text(Some(&view), Ok(()), now);
+            assert_eq!(next_backup_text(Some(&view), Ok(()), now), (tone, short.into(), Some(full)));
+        }
     }
 }
