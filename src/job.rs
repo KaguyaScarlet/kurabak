@@ -3,7 +3,7 @@
 //! 其餘設定都在 rustic 自己的 profile 裡，由 [`crate::profile`] 讀取。
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 use jiff::Span;
@@ -298,6 +298,158 @@ impl Job {
     }
 }
 
+/// 要寫回 `helper.toml` 的欄位；`None` 表示不動。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct JobEdit {
+    pub backup: Option<Schedule>,
+    pub maintain: Option<Schedule>,
+    pub max_unused: Option<String>,
+    /// 換掉 `[init]` 的值：欄位為 `None` 的 key 會從檔案移除，交給 rustic 用預設。
+    pub init: Option<InitParams>,
+}
+
+impl Job {
+    /// 把 `edit` 套到 `text` 上，回傳新的檔案內容。
+    ///
+    /// 只改值和原本不同的 key，其餘原文（註解、空行、順序、引號）一字不動；
+    /// 結果再跑一次 [`Job::parse`]，寫出去的檔案和手寫的走同一道檢查。
+    pub fn apply_edit(text: &str, name: &str, edit: &JobEdit) -> Result<String> {
+        let old = Self::parse(text, name)?;
+        let mut doc: toml_edit::DocumentMut = text.parse().context("解析 helper.toml 失敗")?;
+        let root = doc.as_table_mut();
+
+        for (key, new, old) in [
+            ("backup", &edit.backup, &old.backup),
+            ("maintain", &edit.maintain, &old.maintain),
+        ] {
+            if let Some(new) = new.as_ref().filter(|s| *s != old) {
+                set(root, key, Some(string_value(&new.to_string())));
+            }
+        }
+
+        if let Some(m) = edit.max_unused.as_ref().filter(|m| **m != old.prune.max_unused) {
+            set(table(root, "prune")?, "max-unused", Some(string_value(m)));
+        }
+
+        if let Some(new) = edit.init.as_ref().filter(|i| **i != old.init) {
+            let t = table(root, "init")?;
+            let str_value = |s: &Option<String>| s.as_deref().map(string_value);
+            if new.chunk_size != old.init.chunk_size {
+                set(t, "chunk-size", str_value(&new.chunk_size));
+            }
+            if new.pack_size != old.init.pack_size {
+                set(t, "pack-size", str_value(&new.pack_size));
+            }
+            if new.pack_growfactor != old.init.pack_growfactor {
+                set(t, "pack-growfactor", new.pack_growfactor.map(|n| i64::from(n).into()));
+            }
+            if new.compression != old.init.compression {
+                set(t, "compression", new.compression.map(|n| i64::from(n).into()));
+            }
+        }
+
+        let out = doc.to_string();
+        Self::parse(&out, name).context("修改後的 helper.toml 沒通過檢查")?;
+        Ok(out)
+    }
+}
+
+/// 取得 `key` 這個 table，沒有就在檔尾新增 `[key]`。
+fn table<'a>(
+    root: &'a mut toml_edit::Table,
+    key: &str,
+) -> Result<&'a mut dyn toml_edit::TableLike> {
+    root.entry(key)
+        .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()))
+        .as_table_like_mut()
+        .ok_or_else(|| anyhow!("helper.toml 的 {key} 不是 table"))
+}
+
+/// 設定或移除（`None`）一個 key。既有 key 原地換值並保留值兩側的空白與行尾註解。
+///
+/// 不得改用 `TableLike::insert` 取代既有 key：它會重設 key 的格式（toml_edit 0.25
+/// `Table::insert` 裡的 `entry.key_mut().fmt()`），寫在 key 上一行的註解就跟著消失。
+fn set(t: &mut dyn toml_edit::TableLike, key: &str, value: Option<toml_edit::Value>) {
+    let Some(mut value) = value else {
+        t.remove(key);
+        return;
+    };
+    match t.get_mut(key).and_then(toml_edit::Item::as_value_mut) {
+        Some(old) => {
+            *value.decor_mut() = old.decor().clone();
+            *old = value;
+        }
+        None => {
+            t.insert(key, toml_edit::Item::Value(value));
+        }
+    }
+}
+
+/// 模板一律用單引號的 literal string；值裡有單引號或換行寫不成 literal 時才用雙引號。
+fn string_value(s: &str) -> toml_edit::Value {
+    if !s.contains(['\'', '\n', '\r']) {
+        if let Ok(mut v) = format!("'{s}'").parse::<toml_edit::Value>() {
+            v.decor_mut().clear();
+            return v;
+        }
+    }
+    s.into()
+}
+
+/// 讀進來的 `helper.toml` 連同原文。存檔時拿原文比對，判斷檔案在這之間是否被別人改過。
+#[derive(Debug, Clone)]
+pub struct JobFile {
+    pub job: Job,
+    path: PathBuf,
+    text: String,
+}
+
+/// [`JobFile::save`] 發現檔案在讀取之後被改過（例如使用者同時用編輯器改了它）。
+/// 呼叫端可用 `err.downcast_ref::<ChangedOnDisk>()` 辨認，提示重新載入。
+#[derive(Debug)]
+pub struct ChangedOnDisk(pub PathBuf);
+
+impl fmt::Display for ChangedOnDisk {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} 在讀取之後被改過，請重新載入再修改", self.0.display())
+    }
+}
+
+impl std::error::Error for ChangedOnDisk {}
+
+impl JobFile {
+    pub fn load(path: &Path, name: &str) -> Result<Self> {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("讀取 {} 失敗", path.display()))?;
+        let job = Job::parse(&text, name).with_context(|| format!("{} 有問題", path.display()))?;
+        Ok(Self {
+            job,
+            path: path.to_path_buf(),
+            text,
+        })
+    }
+
+    /// 套用 `edit` 並寫回檔案，回傳寫入後的狀態。檔案內容和 `load` 時不同就拒絕寫入，
+    /// 錯誤可 downcast 成 [`ChangedOnDisk`]。
+    pub fn save(&self, edit: &JobEdit) -> Result<Self> {
+        let current = std::fs::read_to_string(&self.path)
+            .with_context(|| format!("讀取 {} 失敗", self.path.display()))?;
+        if current != self.text {
+            return Err(ChangedOnDisk(self.path.clone()).into());
+        }
+        let text = Job::apply_edit(&current, &self.job.name, edit)
+            .with_context(|| format!("{} 有問題", self.path.display()))?;
+        if text != current {
+            // 排程器隨時會重讀這個檔：先寫暫存檔再 rename，讀的一方只會看到完整的舊檔或新檔。
+            let tmp = self.path.with_extension("toml.tmp");
+            crate::paths::write_text(&tmp, &text)?;
+            std::fs::rename(&tmp, &self.path)
+                .with_context(|| format!("寫入 {} 失敗", self.path.display()))?;
+        }
+        Self::load(&self.path, &self.job.name)
+    }
+}
+
 /// job 名稱同時是目錄名、檔名、快照 label，字元集必須各處都安全。
 pub fn validate_name(name: &str) -> Result<()> {
     if name.is_empty() {
@@ -488,6 +640,174 @@ chunk-size = "2MiB"
         let text = MINIMAL.replace("daily 02:00", "every day 02:00");
         let err = format!("{:#}", Job::parse(&text, "d-drive").unwrap_err());
         assert!(err.contains("every 3 days"), "{err}");
+    }
+
+    /// `new` 產生的 helper.toml：寫回要面對的就是這份滿是註解的檔案。
+    fn template_helper() -> String {
+        include_str!("../templates/default/helper.toml")
+            .replace("{{profile}}", "d.toml")
+            .replace("{{backup}}", "daily 02:00")
+            .replace("{{maintain}}", "weekly sun 04:00")
+    }
+
+    fn schedule(s: &str) -> Option<Schedule> {
+        Some(Schedule::parse(s).unwrap())
+    }
+
+    /// 失敗代表寫回時動到了沒改的部分：模板的註解、空行或引號被重排或刪掉。
+    #[test]
+    fn edit_changes_only_the_edited_value() {
+        let text = template_helper();
+        let edit = JobEdit {
+            backup: schedule("weekly mon,thu 03:30"),
+            ..Default::default()
+        };
+        let out = Job::apply_edit(&text, "d", &edit).unwrap();
+        assert_eq!(
+            out,
+            text.replace("backup = 'daily 02:00'", "backup = 'weekly mon,thu 03:30'")
+        );
+    }
+
+    /// 失敗代表值沒變也改寫檔案，使用者手寫的格式（大小寫、星期順序）被正規化掉。
+    #[test]
+    fn edit_with_equivalent_values_leaves_text_untouched() {
+        let text = template_helper().replace("weekly sun 04:00", "Weekly Sunday 04:00");
+        let edit = JobEdit {
+            backup: schedule("daily 02:00"),
+            maintain: schedule("weekly sun 04:00"),
+            max_unused: Some("20%".into()),
+            init: Some(InitParams::default()),
+        };
+        assert_eq!(Job::apply_edit(&text, "d", &edit).unwrap(), text);
+    }
+
+    /// 失敗代表換值時把 key 上一行的註解或行尾註解弄丟。
+    #[test]
+    fn edit_keeps_comments_attached_to_the_key() {
+        let text = format!("{MINIMAL}\n[prune]\n# 說明\nmax-unused = '20%' # 行尾\n");
+        let edit = JobEdit {
+            max_unused: Some("unlimited".into()),
+            ..Default::default()
+        };
+        let out = Job::apply_edit(&text, "d", &edit).unwrap();
+        assert!(out.contains("# 說明\nmax-unused = 'unlimited' # 行尾\n"), "{out}");
+    }
+
+    /// 失敗代表沒有 [prune] 的舊檔改不了 max-unused，或新增的 table 讀不回來。
+    #[test]
+    fn edit_adds_missing_table() {
+        let edit = JobEdit {
+            max_unused: Some("10%".into()),
+            ..Default::default()
+        };
+        let out = Job::apply_edit(MINIMAL, "d", &edit).unwrap();
+        assert!(out.starts_with(MINIMAL), "{out}");
+        assert_eq!(Job::parse(&out, "d").unwrap().prune.max_unused, "10%");
+    }
+
+    /// 失敗代表 [init] 的 None 沒有移除 key（rustic 拿不到自己的預設），
+    /// 或新增的 key 落在 table 之外。
+    #[test]
+    fn edit_sets_and_removes_init_keys() {
+        let text = template_helper();
+        let set = InitParams {
+            chunk_size: Some("4MiB".into()),
+            compression: Some(5),
+            ..Default::default()
+        };
+        let edit = JobEdit {
+            init: Some(set.clone()),
+            ..Default::default()
+        };
+        let out = Job::apply_edit(&text, "d", &edit).unwrap();
+        assert_eq!(Job::parse(&out, "d").unwrap().init, set);
+        assert!(out.contains("chunk-size = '4MiB'\ncompression = 5\n"), "{out}");
+
+        let cleared = JobEdit {
+            init: Some(InitParams::default()),
+            ..Default::default()
+        };
+        let back = Job::apply_edit(&out, "d", &cleared).unwrap();
+        assert_eq!(back, text);
+    }
+
+    /// 手改時也可能寫成 inline table 或 dotted key，寫回不能因此失敗或改變寫法。
+    #[test]
+    fn edit_handles_inline_and_dotted_tables() {
+        for text in [
+            "backup = 'daily 02:00'\nmaintain = 'weekly sun 04:00'\nprune = { max-unused = '20%' }\n",
+            "backup = 'daily 02:00'\nmaintain = 'weekly sun 04:00'\nprune.max-unused = '20%'\n",
+        ] {
+            let edit = JobEdit {
+                max_unused: Some("30%".into()),
+                ..Default::default()
+            };
+            let out = Job::apply_edit(text, "d", &edit).unwrap();
+            assert_eq!(out, text.replace("20%", "30%"));
+        }
+    }
+
+    /// 失敗代表不合法的值會被寫進檔案，等到排程時才發現 helper.toml 讀不進來。
+    #[test]
+    fn edit_rejects_values_that_fail_validation() {
+        let edit = JobEdit {
+            max_unused: Some("abc%".into()),
+            ..Default::default()
+        };
+        assert!(Job::apply_edit(MINIMAL, "d", &edit).is_err());
+        let edit = JobEdit {
+            init: Some(InitParams {
+                compression: Some(30),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(Job::apply_edit(MINIMAL, "d", &edit).is_err());
+    }
+
+    /// 失敗代表 GUI 存檔會蓋掉使用者在編輯器裡同時做的修改。
+    #[test]
+    fn save_refuses_when_file_changed_since_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("helper.toml");
+        std::fs::write(&path, MINIMAL).unwrap();
+        let file = JobFile::load(&path, "d").unwrap();
+        std::fs::write(&path, MINIMAL.replace("02:00", "05:00")).unwrap();
+
+        let edit = JobEdit {
+            maintain: schedule("daily 06:00"),
+            ..Default::default()
+        };
+        let err = file.save(&edit).unwrap_err();
+        assert!(err.downcast_ref::<ChangedOnDisk>().is_some(), "{err:#}");
+        assert!(std::fs::read_to_string(&path).unwrap().contains("05:00"));
+    }
+
+    /// 失敗代表存檔沒寫進檔案、留下暫存檔，或回傳的狀態不是剛寫入的內容
+    /// （下一次存檔會誤判成檔案被別人改過）。
+    #[test]
+    fn save_writes_and_returns_the_new_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("helper.toml");
+        std::fs::write(&path, MINIMAL).unwrap();
+        let file = JobFile::load(&path, "d").unwrap();
+
+        let first = JobEdit {
+            backup: schedule("daily 03:00"),
+            ..Default::default()
+        };
+        let file = file.save(&first).unwrap();
+        assert_eq!(file.job.backup, Schedule::parse("daily 03:00").unwrap());
+        let second = JobEdit {
+            maintain: schedule("monthly 1 04:00"),
+            ..Default::default()
+        };
+        let file = file.save(&second).unwrap();
+
+        assert_eq!(Job::load(&path, "d").unwrap(), file.job);
+        let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(names.len(), 1, "留下了暫存檔");
     }
 
     /// 失敗代表排程正常時被判為逾期，或真的沒跑時不判為逾期。
