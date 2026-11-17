@@ -1137,6 +1137,7 @@ impl JobView {
                             Button::new("cancel-edit")
                                 .small()
                                 .label("取消")
+                                .disabled(edit.saving)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.edit = None;
                                     cx.notify();
