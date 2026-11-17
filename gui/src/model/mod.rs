@@ -8,3 +8,6 @@ pub mod job;
 pub mod autorun;
 pub mod secret;
 pub mod wizard;
+// 畫面（job 頁、精靈）尚未使用本模組；接上後移除此 allow
+#[allow(dead_code)]
+pub mod helper_form;
