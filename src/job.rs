@@ -447,7 +447,8 @@ impl JobFile {
         }
         let text = Job::apply_edit(&current, &self.job.name, edit)
             .with_context(|| format!("{} 有問題", self.path.display()))?;
-        if text != current {
+        // toml_edit 0.25 輸出一律用 LF（見 edit_works_on_crlf_text），CRLF 的檔案沒改值時也要視為沒變
+        if text != current.replace("\r\n", "\n") {
             // 排程器隨時會重讀這個檔：先寫暫存檔再 rename，讀的一方只會看到完整的舊檔或新檔。
             let tmp = self.path.with_extension("toml.tmp");
             crate::paths::write_text(&tmp, &text)?;
@@ -851,6 +852,22 @@ chunk-size = "2MiB"
         let out = Job::apply_edit(&text, "d", &edit).unwrap();
         let expected = template_helper().replace("max-unused = '20%'", "max-unused = '30%'");
         assert_eq!(out, expected);
+    }
+
+    /// 失敗代表 CRLF 的檔案沒改任何值也被改寫成 LF，修改時間被推後而延後排程。
+    #[test]
+    fn save_leaves_crlf_file_alone_when_nothing_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("helper.toml");
+        let text = template_helper().replace('\n', "\r\n");
+        std::fs::write(&path, &text).unwrap();
+        let file = JobFile::load(&path, "d").unwrap();
+        let edit = JobEdit {
+            max_unused: Some("20%".into()),
+            ..Default::default()
+        };
+        file.save(&edit).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     }
 
     /// 失敗代表 job 被移除後，GUI 存檔會重新建出 helper.toml。
