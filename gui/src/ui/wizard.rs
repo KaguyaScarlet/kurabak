@@ -5,7 +5,6 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::button::*;
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
@@ -26,17 +25,15 @@ use rustic_helper::verbs::rclone_remotes;
 use crate::applog;
 use crate::model::job::recent_when;
 use crate::model::overview::schedule_text;
-use crate::model::wizard::{
-    Basics, Field, Freq, RepoChoice, ScheduleForm, Step, new_job, source_list, validate_basics,
-};
+use crate::model::wizard::{Basics, Field, RepoChoice, Step, new_job, source_list, validate_basics};
 use crate::ui::checks::ChecksView;
 use crate::ui::error_panel::{ErrorPanel, sync_panel};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
+use crate::ui::schedule_editor::{ScheduleChanged, ScheduleEditor};
 use crate::ui::scheduler::{self, SlotView, slot_text};
 use crate::ui::{Back, NavEvent, Screen};
 
 const LABEL_W: f32 = 120.;
-const WEEKDAY_LABELS: [&str; 7] = ["週日", "週一", "週二", "週三", "週四", "週五", "週六"];
 
 impl EventEmitter<NavEvent> for WizardView {}
 
@@ -52,42 +49,6 @@ struct SourceRow {
     /// 最近一次檢查的值與它是否存在
     checked: Option<(String, bool)>,
     _sub: Subscription,
-}
-
-/// 一組排程（備份或維護）的輸入元件。
-struct ScheduleInputs {
-    freq: Freq,
-    weekdays: [bool; 7],
-    n_days: Entity<InputState>,
-    month_day: Entity<InputState>,
-    time: Entity<InputState>,
-}
-
-impl ScheduleInputs {
-    fn new(s: &Schedule, window: &mut Window, cx: &mut App) -> Self {
-        let f = ScheduleForm::from_schedule(s);
-        let input = |v: &str, window: &mut Window, cx: &mut App| {
-            let v = v.to_string();
-            cx.new(|cx| InputState::new(window, cx).default_value(v))
-        };
-        Self {
-            freq: f.freq,
-            weekdays: f.weekdays,
-            n_days: input(&f.n_days, window, cx),
-            month_day: input(&f.month_day, window, cx),
-            time: input(&f.time, window, cx),
-        }
-    }
-
-    fn form(&self, cx: &App) -> ScheduleForm {
-        ScheduleForm {
-            freq: self.freq,
-            n_days: self.n_days.read(cx).value().to_string(),
-            weekdays: self.weekdays,
-            month_day: self.month_day.read(cx).value().to_string(),
-            time: self.time.read(cx).value().to_string(),
-        }
-    }
 }
 
 pub struct WizardView {
@@ -112,8 +73,8 @@ pub struct WizardView {
     repo: RepoChoice,
     /// 在這一步按過「下一步」：所有欄位的錯誤都顯示
     tried_basics: bool,
-    backup: ScheduleInputs,
-    maintain: ScheduleInputs,
+    backup: Entity<ScheduleEditor>,
+    maintain: Entity<ScheduleEditor>,
     /// 到過排程這一步：之後讀到的建議時間不再覆蓋備份時間
     schedule_visited: bool,
     creating: bool,
@@ -151,12 +112,9 @@ impl WizardView {
             InputState::new(window, cx).default_value(default_repo_path(&TEMPLATES[template], ""))
         });
         let remote = cx.new(|cx| SelectState::new(Vec::<String>::new(), None, window, cx));
-        let backup = ScheduleInputs::new(
-            &Schedule { every: Every::Days(1), at: TimeOfDay { hour: 2, minute: 0 } },
-            window,
-            cx,
-        );
-        let maintain = ScheduleInputs::new(&default_maintain(), window, cx);
+        let daily = Schedule { every: Every::Days(1), at: TimeOfDay { hour: 2, minute: 0 } };
+        let backup = cx.new(|cx| ScheduleEditor::new("b", &daily, window, cx));
+        let maintain = cx.new(|cx| ScheduleEditor::new("m", &default_maintain(), window, cx));
         let mut subs = vec![
             cx.subscribe_in(&name, window, |this, _, ev: &InputEvent, window, cx| {
                 if matches!(ev, InputEvent::Change) {
@@ -178,9 +136,7 @@ impl WizardView {
             cx.subscribe(&ops, Self::on_ops_event),
         ];
         for s in [&backup, &maintain] {
-            for input in [&s.n_days, &s.month_day, &s.time] {
-                subs.push(cx.subscribe(input, |_, _, _: &InputEvent, cx| cx.notify()));
-            }
+            subs.push(cx.subscribe(s, |_, _, _: &ScheduleChanged, cx| cx.notify()));
         }
         subs.extend(scheduler::observe(cx));
         let mut this = Self {
@@ -254,8 +210,11 @@ impl WizardView {
                     }
                 };
                 if !this.schedule_visited {
-                    let at = suggested.to_string();
-                    this.backup.time.update(cx, |s, cx| s.set_value(at, window, cx));
+                    this.backup.update(cx, |e, cx| {
+                        if let Ok(s) = e.form(cx).to_schedule() {
+                            e.set(&Schedule { at: suggested, ..s }, window, cx);
+                        }
+                    });
                 }
                 this.loaded = Some(Loaded { existing, skipped });
                 cx.notify();
@@ -402,7 +361,8 @@ impl WizardView {
     }
 
     fn schedules(&self, cx: &App) -> (Result<Schedule, String>, Result<Schedule, String>) {
-        (self.backup.form(cx).to_schedule(), self.maintain.form(cx).to_schedule())
+        let form = |e: &Entity<ScheduleEditor>| e.read(cx).form(cx).to_schedule();
+        (form(&self.backup), form(&self.maintain))
     }
 
     fn go_step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
@@ -886,46 +846,7 @@ impl WizardView {
     }
 
     fn schedule_block(&self, backup: bool, cx: &mut Context<Self>) -> Div {
-        let s = if backup { &self.backup } else { &self.maintain };
-        let key = if backup { "b" } else { "m" };
-        let freq_ix = Freq::ALL.iter().position(|f| *f == s.freq).unwrap_or_default();
-        let freq = RadioGroup::horizontal(SharedString::from(format!("freq-{key}")))
-            .children(
-                Freq::ALL
-                    .iter()
-                    .map(|f| Radio::new(SharedString::from(format!("freq-{key}-{f:?}"))).label(f.label())),
-            )
-            .selected_index(Some(freq_ix))
-            .on_click(cx.listener(move |this, ix: &usize, _, cx| {
-                let s = if backup { &mut this.backup } else { &mut this.maintain };
-                if let Some(f) = Freq::ALL.get(*ix) {
-                    s.freq = *f;
-                }
-                cx.notify();
-            }));
-        let small_input = |state: &Entity<InputState>| div().w(px(80.)).child(Input::new(state).small());
-        let detail: Option<Div> = match s.freq {
-            Freq::Daily => None,
-            Freq::EveryNDays => Some(
-                h_flex().gap_2().child("每幾天（1–365）").child(small_input(&s.n_days)),
-            ),
-            Freq::Weekly => Some(h_flex().gap_3().flex_wrap().children((0..7).map(|d| {
-                Checkbox::new(SharedString::from(format!("wd-{key}-{d}")))
-                    .label(WEEKDAY_LABELS[d])
-                    .checked(s.weekdays[d])
-                    .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                        let s = if backup { &mut this.backup } else { &mut this.maintain };
-                        s.weekdays[d] = *checked;
-                        cx.notify();
-                    }))
-            }))),
-            Freq::Monthly => Some(
-                h_flex().gap_2().child("每月幾號（1–28）").child(small_input(&s.month_day)),
-            ),
-        };
-        let form = s.form(cx);
-        let result = form.to_schedule();
-        let error = result.as_ref().err().cloned();
+        let editor = if backup { &self.backup } else { &self.maintain };
         let muted = cx.theme().muted_foreground;
         let skipped: Vec<Div> = match (&self.loaded, backup) {
             (Some(l), true) => l
@@ -943,14 +864,8 @@ impl WizardView {
         let title = if backup { "備份" } else { "維護（forget + prune + check）" };
         Self::card(cx)
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-            .child(Self::row("頻率", freq))
-            .children(detail.map(|d| Self::row("", d)))
-            .child(Self::row("時間（HH:MM）", small_input(&s.time)))
+            .child(editor.clone())
             .children(skipped)
-            .when_some(result.as_ref().ok(), |el, s| {
-                el.child(div().text_color(muted).child(format!("＝ {}", schedule_text(&s.to_string()))))
-            })
-            .children(Self::error_line(error, cx))
     }
 
     fn confirm_step(&self, cx: &mut Context<Self>) -> Div {
