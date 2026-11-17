@@ -46,6 +46,8 @@ pub struct JobInput {
     pub initialized: bool,
     pub history: Vec<TaskRecord>,
     pub running: Vec<RunningTask>,
+    /// `helper.toml` 的修改時間（本機時間）；讀不到時 None。排程從這之後起算（spec §4.4）。
+    pub edited: Option<DateTime>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -81,7 +83,10 @@ pub fn plan_tick(
         }
         for kind in KINDS {
             let schedule = if kind == TaskKind::Backup { &job.backup } else { &job.maintain };
-            let base = base_time(&j.history, &j.running, kind, since);
+            let mut base = base_time(&j.history, &j.running, kind, since);
+            if let Some(edited) = j.edited {
+                base = base.max(edited.min(now));
+            }
             let mut waiting = pending.get(&(j.name.clone(), kind)).copied();
             if waiting.is_some_and(|p| base >= p) {
                 out.push(Action::ClearPending { job: j.name.clone(), kind });
@@ -121,6 +126,13 @@ fn now() -> DateTime {
     jiff::Zoned::now().datetime()
 }
 
+/// `helper.toml` 的修改時間（本機時間）；任一步讀不到時 None。
+fn helper_mtime(paths: &rustic_helper::paths::JobPaths) -> Option<DateTime> {
+    let modified = std::fs::metadata(paths.helper_file()).ok()?.modified().ok()?;
+    let ts = jiff::Timestamp::try_from(modified).ok()?;
+    Some(ts.to_zoned(jiff::tz::TimeZone::system()).datetime())
+}
+
 /// 一次 tick 在背景讀到的資料。
 struct Inputs {
     /// 目前所有 job 的名稱，包含讀檔失敗而不在 `jobs` 裡的。
@@ -158,6 +170,7 @@ fn read_inputs(layout: &Layout) -> Result<Inputs, String> {
             initialized: paths.password_file().is_file(),
             history,
             running,
+            edited: helper_mtime(&paths),
         });
     }
     Ok(Inputs { names, jobs, errors })
@@ -399,7 +412,21 @@ mod tests {
     }
 
     fn input(name: &str, schedule: Result<Job, String>, history: Vec<TaskRecord>) -> JobInput {
-        JobInput { name: name.into(), schedule, initialized: true, history, running: vec![] }
+        JobInput {
+            name: name.into(),
+            schedule,
+            initialized: true,
+            history,
+            running: vec![],
+            edited: None,
+        }
+    }
+
+    /// 前一天 02:00 開始的成功備份，與 09:00 的每日排程搭配。
+    fn edit_case() -> (DateTime, DateTime, Vec<TaskRecord>) {
+        let since = datetime(2026, 11, 9, 0, 0, 0, 0);
+        let now = datetime(2026, 11, 17, 10, 30, 0, 0);
+        (since, now, vec![rec(TaskKind::Backup, "2026-11-16 02:00:00")])
     }
 
     fn for_job<'a>(actions: &'a [Action], name: &str) -> Vec<&'a Action> {
@@ -451,6 +478,47 @@ mod tests {
             for_job(&actions, "c"),
             [&show("c", TaskKind::Backup, bad.clone()), &show("c", TaskKind::Maintain, bad)]
         );
+    }
+
+    /// 失敗代表改了排程一存檔就立刻補跑剛過去的時刻（spec §4.4）。
+    #[::core::prelude::v1::test]
+    fn edit_does_not_trigger_slot_before_save() {
+        let (since, now, hist) = edit_case();
+        let untouched = input("a", Ok(job("a", "daily 09:00")), hist.clone());
+        let actions = plan_tick(&[untouched], &HashMap::new(), since, now);
+        assert!(actions.iter().any(|x| matches!(x, Action::Start { kind: TaskKind::Backup, .. })));
+
+        let mut a = input("a", Ok(job("a", "daily 09:00")), hist);
+        a.edited = Some(datetime(2026, 11, 17, 10, 0, 0, 0));
+        let actions = plan_tick(&[a], &HashMap::new(), since, now);
+        assert!(!actions.iter().any(|x| matches!(x, Action::Start { .. })), "{actions:?}");
+        let next = SlotView::Next(datetime(2026, 11, 18, 9, 0, 0, 0));
+        assert!(actions.contains(&show("a", TaskKind::Backup, next)), "{actions:?}");
+    }
+
+    /// 失敗代表修改時間在未來的檔案讓排程無限期延後。
+    #[::core::prelude::v1::test]
+    fn future_mtime_is_capped_at_now() {
+        let (since, now, hist) = edit_case();
+        let mut a = input("a", Ok(job("a", "daily 09:00")), hist);
+        a.edited = Some(datetime(2027, 1, 1, 0, 0, 0, 0));
+        let actions = plan_tick(&[a], &HashMap::new(), since, now);
+        let next = SlotView::Next(datetime(2026, 11, 18, 9, 0, 0, 0));
+        assert!(actions.contains(&show("a", TaskKind::Backup, next)), "{actions:?}");
+    }
+
+    /// 失敗代表改檔前被擋下而等待中的時刻，改檔後仍會起跑。
+    #[::core::prelude::v1::test]
+    fn edit_clears_pending_slot_before_it() {
+        let (since, now, hist) = edit_case();
+        let pending =
+            HashMap::from([(("a".to_string(), TaskKind::Backup), datetime(2026, 11, 17, 9, 0, 0, 0))]);
+        let mut a = input("a", Ok(job("a", "daily 09:00")), hist);
+        a.edited = Some(datetime(2026, 11, 17, 10, 0, 0, 0));
+        let actions = plan_tick(&[a], &pending, since, now);
+        assert!(!actions.iter().any(|x| matches!(x, Action::Start { .. })), "{actions:?}");
+        let clear = Action::ClearPending { job: "a".into(), kind: TaskKind::Backup };
+        assert!(actions.contains(&clear), "{actions:?}");
     }
 
     /// 失敗代表程式開著時改了排程或刪了 job，排程器仍照舊執行或 panic。
