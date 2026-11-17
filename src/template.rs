@@ -7,6 +7,7 @@ use std::path::Path;
 
 use anyhow::{Result, anyhow, bail};
 
+use crate::job::{InitParams, Job};
 use crate::paths::{Layout, toml_path, write_text};
 
 pub struct Template {
@@ -64,6 +65,17 @@ impl Template {
     /// rclone 後端的模板要問 remote。
     pub fn needs_remote(&self) -> bool {
         self.rustic.contains("{{remote}}")
+    }
+
+    /// 模板 helper.toml 的 `[init]` 與 `[prune].max-unused`（排程佔位符以固定值代入後解析）。
+    pub fn helper_defaults(&self) -> (InitParams, String) {
+        let text = self
+            .helper
+            .replace("{{profile}}", "x.toml")
+            .replace("{{backup}}", "daily 02:00")
+            .replace("{{maintain}}", "weekly sun 04:00");
+        let job = Job::parse(&text, "x").expect("內建模板的 helper.toml 必須能解析");
+        (job.init, job.prune.max_unused)
     }
 }
 
@@ -161,7 +173,6 @@ pub fn install_excludes(dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::job::Job;
     use crate::profile::{Profile, check_repository, validate_iglobs};
 
     fn vars(t: &Template) -> Vars {
@@ -242,5 +253,19 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// 失敗代表模板改了 [init] 而精靈顯示的預設沒跟上，或某份模板的 helper.toml 解析不了。
+    #[test]
+    fn helper_defaults_match_template_files() {
+        for t in TEMPLATES {
+            let (_init, max_unused) = t.helper_defaults();
+            assert!(!max_unused.is_empty(), "模板 {}", t.name);
+        }
+        let (init, _) = Template::find("local").unwrap().helper_defaults();
+        assert_eq!(init.chunk_size.as_deref(), Some("1MiB"));
+        assert_eq!(init.compression, Some(6));
+        let (init, _) = Template::find("gdrive-media").unwrap().helper_defaults();
+        assert_eq!(init.chunk_size.as_deref(), Some("2MiB"));
     }
 }

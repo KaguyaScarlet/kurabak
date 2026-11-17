@@ -224,6 +224,7 @@ pub fn new_job(
     backup: Schedule,
     maintain: Schedule,
 ) -> NewJob {
+    let (init, max_unused) = template.helper_defaults();
     NewJob {
         template,
         name: b.name.clone(),
@@ -232,6 +233,8 @@ pub fn new_job(
         repo_path: b.repo_path.trim().to_string(),
         backup,
         maintain,
+        init,
+        max_unused,
     }
 }
 

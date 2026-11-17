@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 
 use inquire::validator::Validation;
 
-use crate::job::{Every, Job, Schedule, TimeOfDay};
+use crate::job::{Every, InitParams, Job, JobEdit, Schedule, TimeOfDay};
 use crate::paths::{Layout, write_text};
 use crate::profile::{Profile, check_repository};
 use crate::template::{self, TEMPLATES, Template, Vars};
@@ -39,6 +39,7 @@ pub fn new(layout: &Layout, name_arg: Option<&str>, template_arg: Option<&str>) 
     let backup = pick_backup_schedule(layout)?;
     let maintain = pick_schedule("維護（forget + prune + check）", &default_maintain())?;
 
+    let (init, max_unused) = template.helper_defaults();
     let created = create_job(
         layout,
         &NewJob {
@@ -49,6 +50,8 @@ pub fn new(layout: &Layout, name_arg: Option<&str>, template_arg: Option<&str>) 
             repo_path,
             backup,
             maintain,
+            init,
+            max_unused,
         },
     )?;
     let profile_path = created.profile;
@@ -77,6 +80,8 @@ pub struct NewJob {
     pub repo_path: String,
     pub backup: Schedule,
     pub maintain: Schedule,
+    pub init: InitParams,
+    pub max_unused: String,
 }
 
 pub struct Created {
@@ -105,8 +110,16 @@ pub fn create_job(layout: &Layout, job: &NewJob) -> Result<Created> {
     let profile_text = vars.render(job.template.rustic)?;
     Profile::parse(&profile_path, &profile_text)
         .context("wizard 收到的值組不成一份合法的 rustic profile")?;
-    let helper_text = vars.render(job.template.helper)?;
-    Job::parse(&helper_text, name).context("wizard 收到的值組不成一份合法的 helper.toml")?;
+    let helper_text = Job::apply_edit(
+        &vars.render(job.template.helper)?,
+        name,
+        &JobEdit {
+            init: Some(job.init.clone()),
+            max_unused: Some(job.max_unused.clone()),
+            ..Default::default()
+        },
+    )
+    .context("wizard 收到的值組不成一份合法的 helper.toml")?;
 
     for p in [&profile_path, &helper_path] {
         if p.exists() {
@@ -371,6 +384,7 @@ mod tests {
 
     fn new_job(template: &str, name: &str, sources: Vec<String>) -> NewJob {
         let template = Template::find(template).unwrap();
+        let (init, max_unused) = template.helper_defaults();
         NewJob {
             template,
             name: name.into(),
@@ -379,6 +393,8 @@ mod tests {
             repo_path: default_repo_path(template, name),
             backup: Schedule::parse("daily 02:00").unwrap(),
             maintain: default_maintain(),
+            init,
+            max_unused,
         }
     }
 
@@ -406,6 +422,32 @@ mod tests {
             "# 原本的\n"
         );
         assert!(!layout.job("d-drive").helper_file().exists());
+    }
+
+    /// 失敗代表精靈填的 [init]／max-unused 沒寫進檔案，或寫的時候把模板的說明註解弄丟。
+    #[test]
+    fn create_job_writes_init_and_max_unused() {
+        let (d, layout) = layout();
+        let mut job = new_job("local", "d", vec![d.path().display().to_string()]);
+        job.init = InitParams { chunk_size: Some("4MiB".into()), ..Default::default() };
+        job.max_unused = "10%".into();
+        let created = create_job(&layout, &job).unwrap();
+        let text = std::fs::read_to_string(&created.helper).unwrap();
+        let parsed = Job::parse(&text, "d").unwrap();
+        assert_eq!(parsed.init, job.init);
+        assert_eq!(parsed.prune.max_unused, "10%");
+        assert!(text.contains("# rustic 的預設值。"), "模板註解不見了：{text}");
+    }
+
+    /// 失敗代表不合法的 init 值會留下半套 job。
+    #[test]
+    fn create_job_rejects_bad_init_without_writing() {
+        let (d, layout) = layout();
+        let mut job = new_job("local", "d", vec![d.path().display().to_string()]);
+        job.init.compression = Some(30);
+        assert!(create_job(&layout, &job).is_err());
+        assert!(!layout.rustic_profile("d").exists());
+        assert!(!layout.job("d").helper_file().exists());
     }
 
     /// 失敗代表只有 helper.toml 已存在時被蓋掉，或仍寫出 profile。

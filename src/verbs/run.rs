@@ -1142,6 +1142,7 @@ mod tests {
         use crate::template::Template;
         let layout = Layout::new(dir.join("root"), dir.join("cfg"));
         let template = Template::find("default").unwrap();
+        let (init, max_unused) = template.helper_defaults();
         let job = super::super::new::NewJob {
             template,
             name: "j".into(),
@@ -1150,6 +1151,8 @@ mod tests {
             repo_path: super::super::new::default_repo_path(template, "j"),
             backup: Schedule::parse("daily 02:00").unwrap(),
             maintain: super::super::new::default_maintain(),
+            init,
+            max_unused,
         };
         super::super::new::create_job(&layout, &job).unwrap();
         layout
