@@ -115,9 +115,10 @@
 
 使用者決定：存檔後不補跑「剛過去、還在寬限內」的時刻，新排程只從存檔之後的時刻開始算。
 
-- 做法〔我〕：排程器的 base 改為 `max(base_time(...), helper.toml 的修改時間)`。
-  `first_slot` 從 base 之後找時刻，所以存檔前的時刻不會到期；先前被擋下而等待中的時刻（`pending`）
-  早於修改時間時也一併清掉（現有的 `base >= p` 判斷自然涵蓋）。
+- 做法〔我〕：base 仍是 `base_time(...)`，另取 `not_before = min(helper.toml 的修改時間, now)`
+  傳給 `decide`／`first_slot`，不晚於 `not_before` 的時刻略過。這樣「每 N 天」的週期仍從上次執行算起，
+  不會因為任何存檔（例如只改 max-unused）而重新起算。先前被擋下而等待中的時刻（`pending`）
+  不晚於 `not_before` 時也一併清掉（`p <= not_before || base >= p`）。
 - 用檔案修改時間而不是「GUI 存檔」事件〔我〕：用編輯器改 helper.toml 也適用同一規則，行為一致，
   也不需要另存狀態。`JobFile::save` 在內容沒變時不寫檔，所以「按了儲存但沒改」不會推遲排程。
 - 副作用（可接受〔我〕）：匯入或複製 job 會讓 helper.toml 的修改時間是當下，第一次排程同樣從那之後起算。

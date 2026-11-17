@@ -43,23 +43,35 @@ fn within_grace(slot: DateTime, now: DateTime) -> bool {
     }
 }
 
-/// `base` 之後第一個不早於 `now` 減寬限的排程時刻；錯過超過寬限的略過。
-pub fn first_slot(s: &Schedule, base: DateTime, now: DateTime) -> DateTime {
+/// `base` 之後第一個不早於 `now` 減寬限、且晚於 `not_before` 的排程時刻；錯過超過寬限的略過。
+pub fn first_slot(
+    s: &Schedule,
+    base: DateTime,
+    now: DateTime,
+    not_before: Option<DateTime>,
+) -> DateTime {
     let mut t = s.next_after(base);
-    while !within_grace(t, now) {
+    while !within_grace(t, now) || not_before.is_some_and(|nb| t <= nb) {
         t = s.next_after(t);
     }
     t
 }
 
 /// `pending` 是先前被擋下而等待中的排程時刻，晚於 `base` 時不受寬限限制。
-pub fn decide(s: &Schedule, base: DateTime, now: DateTime, pending: Option<DateTime>) -> Decision {
+/// `not_before` 以前（含）的排程時刻不執行，但週期仍從 `base` 算起。
+pub fn decide(
+    s: &Schedule,
+    base: DateTime,
+    now: DateTime,
+    pending: Option<DateTime>,
+    not_before: Option<DateTime>,
+) -> Decision {
     if let Some(p) = pending
         && base < p
     {
         return Decision::Due { slot: p };
     }
-    let slot = first_slot(s, base, now);
+    let slot = first_slot(s, base, now, not_before);
     if slot <= now { Decision::Due { slot } } else { Decision::Idle { next: slot } }
 }
 
@@ -109,7 +121,7 @@ mod tests {
         let base = datetime(2026, 11, 1, 2, 0, 0, 0);
         let now = datetime(2026, 11, 4, 2, 30, 0, 0);
         assert_eq!(
-            decide(&s, base, now, None),
+            decide(&s, base, now, None, None),
             Decision::Due { slot: datetime(2026, 11, 4, 2, 0, 0, 0) }
         );
     }
@@ -121,7 +133,7 @@ mod tests {
         let base = datetime(2026, 11, 8, 3, 0, 0, 0);
         let now = datetime(2026, 11, 9, 6, 0, 0, 0);
         assert_eq!(
-            decide(&s, base, now, None),
+            decide(&s, base, now, None, None),
             Decision::Idle { next: datetime(2026, 11, 10, 3, 0, 0, 0) }
         );
     }
@@ -133,7 +145,7 @@ mod tests {
         let base = datetime(2026, 11, 8, 3, 0, 0, 0);
         let now = datetime(2026, 11, 9, 4, 30, 0, 0);
         assert_eq!(
-            decide(&s, base, now, None),
+            decide(&s, base, now, None, None),
             Decision::Due { slot: datetime(2026, 11, 9, 3, 0, 0, 0) }
         );
     }
@@ -145,10 +157,10 @@ mod tests {
         let slot = datetime(2026, 11, 9, 3, 0, 0, 0);
         let now = datetime(2026, 11, 9, 7, 0, 0, 0);
         let base = datetime(2026, 11, 8, 3, 0, 0, 0);
-        assert_eq!(decide(&s, base, now, Some(slot)), Decision::Due { slot });
+        assert_eq!(decide(&s, base, now, Some(slot), None), Decision::Due { slot });
         let ran = datetime(2026, 11, 9, 6, 10, 0, 0);
         assert_eq!(
-            decide(&s, ran, now, Some(slot)),
+            decide(&s, ran, now, Some(slot), None),
             Decision::Idle { next: datetime(2026, 11, 10, 3, 0, 0, 0) }
         );
     }

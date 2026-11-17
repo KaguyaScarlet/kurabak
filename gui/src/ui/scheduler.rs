@@ -46,7 +46,8 @@ pub struct JobInput {
     pub initialized: bool,
     pub history: Vec<TaskRecord>,
     pub running: Vec<RunningTask>,
-    /// `helper.toml` 的修改時間（本機時間）；讀不到時 None。排程從這之後起算（spec §4.4）。
+    /// `helper.toml` 的修改時間（本機時間）；讀不到時 None。這之前（含）的排程時刻不執行，
+    /// 週期仍從上次開始的時間算起（spec §4.4）。
     pub edited: Option<DateTime>,
 }
 
@@ -83,16 +84,14 @@ pub fn plan_tick(
         }
         for kind in KINDS {
             let schedule = if kind == TaskKind::Backup { &job.backup } else { &job.maintain };
-            let mut base = base_time(&j.history, &j.running, kind, since);
-            if let Some(edited) = j.edited {
-                base = base.max(edited.min(now));
-            }
+            let base = base_time(&j.history, &j.running, kind, since);
+            let not_before = j.edited.map(|edited| edited.min(now));
             let mut waiting = pending.get(&(j.name.clone(), kind)).copied();
-            if waiting.is_some_and(|p| base >= p) {
+            if waiting.is_some_and(|p| not_before.is_some_and(|nb| p <= nb) || base >= p) {
                 out.push(Action::ClearPending { job: j.name.clone(), kind });
                 waiting = None;
             }
-            out.push(match decide(schedule, base, now, waiting) {
+            out.push(match decide(schedule, base, now, waiting, not_before) {
                 Decision::Due { slot } => Action::Start { job: j.name.clone(), kind, slot },
                 Decision::Idle { next } => show(kind, SlotView::Next(next)),
             });
@@ -335,7 +334,7 @@ impl Scheduler {
         self.pending.remove(&key);
         self.fired.insert(key.clone(), slot);
         // 作業以現在為新基準；不必等下一次 tick 才把等待中或已過的時刻換掉
-        self.views.insert(key, SlotView::Next(first_slot(schedule, now, now)));
+        self.views.insert(key, SlotView::Next(first_slot(schedule, now, now, None)));
         applog::line(&format!("排程：{job} 開始 {at} 的{}", op.label()));
         let res = self.ops.update(cx, |ops, cx| ops.start(job.clone(), op, cli, false, cx));
         if let Err(e) = res {
@@ -496,6 +495,18 @@ mod tests {
         assert!(actions.contains(&show("a", TaskKind::Backup, next)), "{actions:?}");
     }
 
+    /// 失敗代表任何存檔（即使只改 max-unused）都讓 every N days 從存檔時重新起算週期。
+    #[::core::prelude::v1::test]
+    fn edit_keeps_every_n_days_cycle() {
+        let (since, now, _) = edit_case();
+        let hist = vec![rec(TaskKind::Backup, "2026-11-11 02:00:00")];
+        let mut a = input("a", Ok(job("a", "every 7 days 02:00")), hist);
+        a.edited = Some(datetime(2026, 11, 17, 10, 0, 0, 0));
+        let actions = plan_tick(&[a], &HashMap::new(), since, now);
+        let next = SlotView::Next(datetime(2026, 11, 18, 2, 0, 0, 0));
+        assert!(actions.contains(&show("a", TaskKind::Backup, next)), "{actions:?}");
+    }
+
     /// 失敗代表修改時間在未來的檔案讓排程無限期延後。
     #[::core::prelude::v1::test]
     fn future_mtime_is_capped_at_now() {
@@ -511,8 +522,8 @@ mod tests {
     #[::core::prelude::v1::test]
     fn edit_clears_pending_slot_before_it() {
         let (since, now, hist) = edit_case();
-        let pending =
-            HashMap::from([(("a".to_string(), TaskKind::Backup), datetime(2026, 11, 17, 9, 0, 0, 0))]);
+        let key = ("a".to_string(), TaskKind::Backup);
+        let pending = HashMap::from([(key, datetime(2026, 11, 17, 9, 0, 0, 0))]);
         let mut a = input("a", Ok(job("a", "daily 09:00")), hist);
         a.edited = Some(datetime(2026, 11, 17, 10, 0, 0, 0));
         let actions = plan_tick(&[a], &pending, since, now);
