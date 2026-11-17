@@ -286,16 +286,24 @@ impl Job {
                 bail!("[init].compression = {c} 超出 rustic 允許的範圍（-7..=22）");
             }
         }
-        // 大小（例如 '100GiB'）的寫法交給 rustic 解析；百分比寫錯在這裡就擋下，
-        // 免得要等到排程維護的 prune 才失敗。
-        let m = &self.prune.max_unused;
-        if let Some(n) = m.strip_suffix('%') {
-            if n.parse::<u64>().is_err() {
-                bail!("[prune].max-unused = {m:?} 不是合法的百分比，例如 '20%'");
-            }
-        }
+        check_max_unused(&self.prune.max_unused).context("[prune].max-unused 不合法")?;
         Ok(())
     }
+}
+
+/// rustic prune 的 max-unused 寫法：整數百分比、`unlimited` 或大小。
+///
+/// 規則照 rustic_core 0.13.0 `src/commands/prune.rs` 的 `LimitOption::from_str`：
+/// 最後一個字元是 `%` 就去掉後解析成 u64；字面 `unlimited`；其餘交給 `bytesize::ByteSize`。
+pub fn check_max_unused(s: &str) -> Result<()> {
+    let ok = match s.strip_suffix('%') {
+        Some(n) => n.parse::<u64>().is_ok(),
+        None => s == "unlimited" || s.parse::<bytesize::ByteSize>().is_ok(),
+    };
+    if !ok {
+        bail!("max-unused = {s:?} 看不懂，可寫 '20%'、'100GiB' 或 'unlimited'");
+    }
+    Ok(())
 }
 
 /// 要寫回 `helper.toml` 的欄位；`None` 表示不動。
@@ -808,6 +816,57 @@ chunk-size = "2MiB"
         assert_eq!(Job::load(&path, "d").unwrap(), file.job);
         let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
         assert_eq!(names.len(), 1, "留下了暫存檔");
+    }
+
+    /// 失敗代表 helper 接受了 rustic 不接受的寫法（要等排程維護 prune 才失敗），或反過來擋掉合法寫法。
+    #[test]
+    fn max_unused_check_agrees_with_rustic() {
+        use std::str::FromStr;
+        for s in [
+            "20%", "0%", "unlimited", "100GiB", "100GB", "5 MiB", "1024", "20.5%", "abc", "100GX",
+            "", "%", "unlimitedd", "-5%",
+        ] {
+            let ours = check_max_unused(s).is_ok();
+            let rustic = rustic_core::LimitOption::from_str(s).is_ok();
+            assert_eq!(ours, rustic, "{s:?}：helper {ours}、rustic {rustic}");
+        }
+    }
+
+    /// 失敗代表大小寫錯的 max-unused 會被寫進檔案。
+    #[test]
+    fn rejects_bad_max_unused_size() {
+        let text = format!("{MINIMAL}\n[prune]\nmax-unused = 'abc'\n");
+        let err = format!("{:#}", Job::parse(&text, "d").unwrap_err());
+        assert!(err.contains("100GiB"), "錯誤訊息沒給寫法範例：{err}");
+    }
+
+    /// 失敗代表 CRLF 的檔案改不了，或改完註解不見。
+    #[test]
+    fn edit_works_on_crlf_text() {
+        let text = template_helper().replace('\n', "\r\n");
+        let edit = JobEdit {
+            max_unused: Some("30%".into()),
+            ..Default::default()
+        };
+        let out = Job::apply_edit(&text, "d", &edit).unwrap();
+        let expected = template_helper().replace("max-unused = '20%'", "max-unused = '30%'");
+        assert_eq!(out, expected);
+    }
+
+    /// 失敗代表 job 被移除後，GUI 存檔會重新建出 helper.toml。
+    #[test]
+    fn save_fails_when_file_was_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("helper.toml");
+        std::fs::write(&path, MINIMAL).unwrap();
+        let file = JobFile::load(&path, "d").unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let edit = JobEdit {
+            max_unused: Some("30%".into()),
+            ..Default::default()
+        };
+        assert!(file.save(&edit).is_err());
+        assert!(!path.exists());
     }
 
     /// 失敗代表排程正常時被判為逾期，或真的沒跑時不判為逾期。
