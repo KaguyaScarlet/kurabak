@@ -57,6 +57,11 @@ rustic-helper new --job d-drive
 3. **目的地**：rclone remote 名稱與 repo 路徑（`local` 則是 `E:\rustic\d-drive` 這種絕對路徑）
 4. **排程**：增量備份與維護的頻率和時間
 
+   GUI 的排程步驟下方有預設收合的「進階」區，可以改 `[init]` 的 chunk-size、pack-size、
+   pack-growfactor、compression 與 prune 的 max-unused。初值取自所選模板，init 欄位留空代表交給
+   rustic 預設；回頭換模板時，沒改過的欄位會跟著換成新模板的值。init 參數只在建立新 repository
+   時用到，之後不能改；沿用既有 repository 時不會用到。CLI 的 wizard 不問這些，直接用模板的值。
+
 這一步只會產生兩個檔案，不會動到遠端：
 
 | 檔案 | 內容 |

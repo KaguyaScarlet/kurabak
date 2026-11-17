@@ -1,6 +1,6 @@
 //! 新增 job 精靈（phase 2 §4.1）的表單資料與檢查。
 
-use rustic_helper::job::{Every, Schedule, TimeOfDay, validate_name};
+use rustic_helper::job::{Every, InitParams, Schedule, TimeOfDay, validate_name};
 use rustic_helper::profile::check_repository;
 use rustic_helper::template::Template;
 use rustic_helper::verbs::new::NewJob;
@@ -217,14 +217,16 @@ pub fn validate_basics(
     errors
 }
 
-/// 交給 `create_job` 的值。`b` 應已通過 [`validate_basics`]。
+/// 交給 `create_job` 的值。`b` 應已通過 [`validate_basics`]；`init`、`max_unused` 取自
+/// 「進階」區的 `AdvancedForm::to_params`。
 pub fn new_job(
     template: &'static Template,
     b: &Basics,
     backup: Schedule,
     maintain: Schedule,
+    init: InitParams,
+    max_unused: String,
 ) -> NewJob {
-    let (init, max_unused) = template.helper_defaults();
     NewJob {
         template,
         name: b.name.clone(),
@@ -299,7 +301,8 @@ mod tests {
 
     /// 失敗代表合法的輸入被擋下、本機 repo 路徑沒跑 `check_repository`（相對路徑或 init 會拒絕的
     /// POSIX 路徑被接受），
-    /// 不合法的 job 名稱被接受，或交給 `create_job` 的值留著空白列、空白與 remote 結尾的 `:`。
+    /// 不合法的 job 名稱被接受，或交給 `create_job` 的值留著空白列、空白與 remote 結尾的 `:`，
+    /// 或沒帶上進階區給的 init 與 max-unused。
     #[test]
     fn basics_ok_and_repo_path_checks() {
         let mut b = Basics {
@@ -329,11 +332,16 @@ mod tests {
 
         b.name = "d-drive".into();
         let template = Template::find("gdrive-general").unwrap();
-        let job = new_job(template, &b, default_maintain(), default_maintain());
+        let init = InitParams { chunk_size: Some("4MiB".into()), ..Default::default() };
+        let (m, m2) = (default_maintain(), default_maintain());
+        let job = new_job(template, &b, m, m2, init.clone(), "30%".into());
         assert_eq!(job.sources, vec![r"D:\".to_string()]);
         assert_eq!(job.remote, "gdrive");
         assert_eq!(job.repo_path, "rustic/x");
-        let local = new_job(Template::find("local").unwrap(), &b, default_maintain(), default_maintain());
+        assert_eq!((job.init, job.max_unused.as_str()), (init, "30%"));
+        let (m, m2) = (default_maintain(), default_maintain());
+        let local = Template::find("local").unwrap();
+        let local = new_job(local, &b, m, m2, InitParams::default(), "20%".into());
         assert_eq!(local.remote, "");
     }
 

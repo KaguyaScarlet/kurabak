@@ -23,6 +23,7 @@ use rustic_helper::verbs::new::{
 use rustic_helper::verbs::rclone_remotes;
 
 use crate::applog;
+use crate::model::helper_form::{AdvField, AdvancedForm};
 use crate::model::job::recent_when;
 use crate::model::overview::schedule_text;
 use crate::model::wizard::{Basics, Field, RepoChoice, Step, new_job, source_list, validate_basics};
@@ -34,6 +35,30 @@ use crate::ui::scheduler::{self, SlotView, slot_text};
 use crate::ui::{Back, NavEvent, Screen};
 
 const LABEL_W: f32 = 120.;
+
+/// 「進階」區的欄位、標籤與說明；順序同 `WizardView::advanced` 的輸入框。
+const ADV_FIELDS: [(AdvField, &str, &str); 5] = [
+    (AdvField::ChunkSize, "chunk-size", "切塊大小，影響去重效果與索引大小"),
+    (AdvField::PackSize, "pack-size", "pack 檔的目標大小，影響上傳檔案數"),
+    (AdvField::PackGrowfactor, "pack-growfactor", "pack 大小隨 repo 成長的倍數"),
+    (AdvField::Compression, "compression", "zstd 壓縮等級（-7–22，0 為不壓縮）"),
+    (AdvField::MaxUnused, "max-unused", "例如 20%、100GiB 或 unlimited"),
+];
+
+fn adv_text(f: &AdvancedForm, k: AdvField) -> &str {
+    match k {
+        AdvField::ChunkSize => &f.chunk_size,
+        AdvField::PackSize => &f.pack_size,
+        AdvField::PackGrowfactor => &f.pack_growfactor,
+        AdvField::Compression => &f.compression,
+        AdvField::MaxUnused => &f.max_unused,
+    }
+}
+
+fn template_advanced(t: &Template) -> AdvancedForm {
+    let (params, max_unused) = t.helper_defaults();
+    AdvancedForm::from_defaults(&params, &max_unused)
+}
 
 impl EventEmitter<NavEvent> for WizardView {}
 
@@ -77,6 +102,11 @@ pub struct WizardView {
     maintain: Entity<ScheduleEditor>,
     /// 到過排程這一步：之後讀到的建議時間不再覆蓋備份時間
     schedule_visited: bool,
+    /// 「進階」區的輸入框，順序同 [`ADV_FIELDS`]
+    advanced: [Entity<InputState>; 5],
+    advanced_open: bool,
+    /// 目前模板的進階預設；換模板時交給 `AdvancedForm::retemplate` 當舊值
+    advanced_defaults: AdvancedForm,
     creating: bool,
     /// 第 4 步寫出的檔案；從此 job 名稱固定為 `job`
     created: Option<Created>,
@@ -115,6 +145,14 @@ impl WizardView {
         let daily = Schedule { every: Every::Days(1), at: TimeOfDay { hour: 2, minute: 0 } };
         let backup = cx.new(|cx| ScheduleEditor::new("b", &daily, window, cx));
         let maintain = cx.new(|cx| ScheduleEditor::new("m", &default_maintain(), window, cx));
+        let advanced_defaults = template_advanced(&TEMPLATES[template]);
+        let advanced = ADV_FIELDS.map(|(k, _, _)| {
+            let value = adv_text(&advanced_defaults, k).to_string();
+            cx.new(|cx| {
+                let s = InputState::new(window, cx).default_value(value);
+                if k == AdvField::MaxUnused { s } else { s.placeholder("rustic 預設") }
+            })
+        });
         let mut subs = vec![
             cx.subscribe_in(&name, window, |this, _, ev: &InputEvent, window, cx| {
                 if matches!(ev, InputEvent::Change) {
@@ -138,6 +176,9 @@ impl WizardView {
         for s in [&backup, &maintain] {
             subs.push(cx.subscribe(s, |_, _, _: &ScheduleChanged, cx| cx.notify()));
         }
+        for s in &advanced {
+            subs.push(cx.subscribe(s, |_, _, _: &InputEvent, cx| cx.notify()));
+        }
         subs.extend(scheduler::observe(cx));
         let mut this = Self {
             layout,
@@ -159,6 +200,9 @@ impl WizardView {
             backup,
             maintain,
             schedule_visited: false,
+            advanced,
+            advanced_open: false,
+            advanced_defaults,
             creating: false,
             created: None,
             job: String::new(),
@@ -365,6 +409,32 @@ impl WizardView {
         (form(&self.backup), form(&self.maintain))
     }
 
+    fn advanced_form(&self, cx: &App) -> AdvancedForm {
+        let v = |i: usize| self.advanced[i].read(cx).value().to_string();
+        AdvancedForm {
+            chunk_size: v(0),
+            pack_size: v(1),
+            pack_growfactor: v(2),
+            compression: v(3),
+            max_unused: v(4),
+        }
+    }
+
+    /// 換模板：使用者沒改過的進階欄位換成新模板的值。
+    fn set_template(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.template = ix;
+        self.remotes = None;
+        let new = template_advanced(self.template());
+        let mut form = self.advanced_form(cx);
+        form.retemplate(&self.advanced_defaults, &new);
+        for (input, (k, _, _)) in self.advanced.iter().zip(ADV_FIELDS) {
+            let v = adv_text(&form, k).to_string();
+            input.update(cx, |s, cx| s.set_value(v, window, cx));
+        }
+        self.advanced_defaults = new;
+        self.sync_repo_default(window, cx);
+    }
+
     fn go_step(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         self.notice = None;
         if step == Step::Basics && self.template().needs_remote() && self.remotes.is_none() {
@@ -390,7 +460,11 @@ impl WizardView {
             }
             Step::Schedule => {
                 let (b, m) = self.schedules(cx);
-                if b.is_err() || m.is_err() {
+                let adv_ok = self.advanced_form(cx).to_params().is_ok();
+                if !adv_ok {
+                    self.advanced_open = true;
+                }
+                if b.is_err() || m.is_err() || !adv_ok {
                     return cx.notify();
                 }
             }
@@ -425,7 +499,10 @@ impl WizardView {
         let (Ok(backup), Ok(maintain)) = self.schedules(cx) else {
             return self.set_notice("排程有誤，請回上一步修改", cx);
         };
-        let job = new_job(self.template(), &self.basics(cx), backup, maintain);
+        let Ok((params, max_unused)) = self.advanced_form(cx).to_params() else {
+            return self.set_notice("進階參數有誤，請回上一步修改", cx);
+        };
+        let job = new_job(self.template(), &self.basics(cx), backup, maintain, params, max_unused);
         let name = job.name.clone();
         self.creating = true;
         self.create_error = None;
@@ -682,9 +759,7 @@ impl WizardView {
             .selected_index(Some(self.template))
             .on_click(cx.listener(|this, ix: &usize, window, cx| {
                 if *ix != this.template && *ix < TEMPLATES.len() {
-                    this.template = *ix;
-                    this.remotes = None;
-                    this.sync_repo_default(window, cx);
+                    this.set_template(*ix, window, cx);
                 }
             }));
         Self::card(cx)
@@ -868,6 +943,70 @@ impl WizardView {
             .children(skipped)
     }
 
+    /// 排程步驟下方預設收合的「進階」區。欄位錯誤即時顯示。
+    fn advanced_block(&self, cx: &mut Context<Self>) -> Div {
+        let open = self.advanced_open;
+        let header = div()
+            .id("advanced-toggle")
+            .cursor_pointer()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(if open { "▾ 進階" } else { "▸ 進階" })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.advanced_open = !this.advanced_open;
+                cx.notify();
+            }));
+        let mut card = Self::card(cx).child(header);
+        if !open {
+            return card;
+        }
+        let errors = self.advanced_form(cx).to_params().err().unwrap_or_default();
+        let theme = cx.theme();
+        let (muted, warn) = (theme.muted_foreground, theme.warning);
+        card = card.child(div().text_color(warn).child(
+            "這些參數建立 repository 後就不能改。\
+             在後面的步驟選擇沿用既有 repository 時，不會用到這些 init 參數。",
+        ));
+        for (input, (k, label, help)) in self.advanced.iter().zip(ADV_FIELDS) {
+            let err = errors.iter().find(|e| e.0 == k).map(|e| e.1.clone());
+            card = card.child(Self::row(
+                label,
+                v_flex()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(div().w(px(160.)).child(Input::new(input).small()))
+                            .child(div().text_xs().text_color(muted).child(help)),
+                    )
+                    .children(Self::error_line(err, cx)),
+            ));
+        }
+        card
+    }
+
+    /// 確認步驟「進階參數」列：與模板預設不同的欄位逐項列出。
+    fn advanced_summary(&self, cx: &App) -> Div {
+        let cur = self.advanced_form(cx);
+        let shown = |s: &str| {
+            let s = s.trim();
+            if s.is_empty() { "rustic 預設".to_string() } else { s.to_string() }
+        };
+        let lines: Vec<Div> = ADV_FIELDS
+            .iter()
+            .filter_map(|&(k, label, _)| {
+                let (c, d) = (adv_text(&cur, k), adv_text(&self.advanced_defaults, k));
+                (c.trim() != d.trim())
+                    .then(|| div().child(format!("{label}：{}（模板 {}）", shown(c), shown(d))))
+            })
+            .collect();
+        if lines.is_empty() {
+            v_flex().child("沿用模板")
+        } else {
+            v_flex().children(lines)
+        }
+    }
+
     fn confirm_step(&self, cx: &mut Context<Self>) -> Div {
         let t = self.template();
         let b = self.basics(cx);
@@ -901,7 +1040,8 @@ impl WizardView {
                 }),
             ))
             .child(Self::row("備份排程", div().child(sched(backup))))
-            .child(Self::row("維護排程", div().child(sched(maintain))));
+            .child(Self::row("維護排程", div().child(sched(maintain))))
+            .child(Self::row("進階參數", self.advanced_summary(cx)));
 
         let files = v_flex()
             .gap_1()
@@ -1170,7 +1310,8 @@ impl Render for WizardView {
             Step::Schedule => v_flex()
                 .gap_3()
                 .child(self.schedule_block(true, cx))
-                .child(self.schedule_block(false, cx)),
+                .child(self.schedule_block(false, cx))
+                .child(self.advanced_block(cx)),
             Step::Confirm => self.confirm_step(cx),
             Step::Repository => self.repository_step(cx),
             Step::Offline => self.offline_step(cx),
