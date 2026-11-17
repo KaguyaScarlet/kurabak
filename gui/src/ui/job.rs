@@ -14,11 +14,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::civil::DateTime;
 use rustic_helper::history::TaskKind;
+use rustic_helper::job::{ChangedOnDisk, JobFile};
 use rustic_helper::paths::Layout;
 use rustic_helper::task::RunningTask;
 use rustic_helper::verbs::portable::mark_exported;
 
 use crate::applog;
+use crate::model::helper_form::{init_summary, job_edit, max_unused_error};
 use crate::model::job::{
     JobPage, UsageText, export_text, load_page, recent_when, remove_confirmed, usage_text,
 };
@@ -28,6 +30,7 @@ use crate::ui::checks::ChecksView;
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel};
 use crate::ui::grid::{backup_grid, legend, tone_color};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState, SETUP_RUNNING, can_start};
+use crate::ui::schedule_editor::{ScheduleChanged, ScheduleEditor};
 use crate::ui::scheduler::{self, slot_text};
 use crate::ui::overview::{
     BUSY_REFRESH_EVERY, Fingerprint, REFRESH_EVERY, backup_run_label, fingerprint, run_button,
@@ -36,6 +39,7 @@ use crate::ui::overview::{
 use crate::ui::{Back, NavEvent, Screen};
 
 const LABEL_W: f32 = 96.;
+const HELPER_BROKEN: &str = "helper.toml 有問題，請用編輯器修正";
 
 impl EventEmitter<NavEvent> for JobView {}
 
@@ -65,8 +69,62 @@ pub struct JobView {
     action_error_view: Option<(String, Entity<ErrorPanel>)>,
     /// 移除對話框的名稱輸入框變動時重繪對話框
     _remove_input_sub: Option<Subscription>,
+    /// 概況的編輯模式；None = 一般顯示。
+    edit: Option<EditState>,
     _poll: Task<()>,
     _subs: Vec<Subscription>,
+}
+
+/// 概況就地編輯排程與 max-unused 的狀態。
+struct EditState {
+    /// 進入編輯（或重新載入）時讀的版本，存檔時以它比對檔案是否被改過
+    file: JobFile,
+    backup: Entity<ScheduleEditor>,
+    maintain: Entity<ScheduleEditor>,
+    max_unused: Entity<InputState>,
+    saving: bool,
+    /// 儲存失敗的訊息；第二項為 true（檔案被改過）時另顯示「重新載入」
+    error: Option<(String, bool)>,
+    _subs: Vec<Subscription>,
+}
+
+impl EditState {
+    fn new(file: JobFile, window: &mut Window, cx: &mut Context<JobView>) -> Self {
+        let job = &file.job;
+        let backup = cx.new(|cx| ScheduleEditor::new("b", &job.backup, window, cx));
+        let maintain = cx.new(|cx| ScheduleEditor::new("m", &job.maintain, window, cx));
+        let max_unused = job.prune.max_unused.clone();
+        let max_unused = cx.new(|cx| InputState::new(window, cx).default_value(max_unused));
+        let subs = vec![
+            cx.subscribe(&backup, |_, _, _: &ScheduleChanged, cx| cx.notify()),
+            cx.subscribe(&maintain, |_, _, _: &ScheduleChanged, cx| cx.notify()),
+            cx.subscribe(&max_unused, |_, _, _: &InputEvent, cx| cx.notify()),
+        ];
+        Self {
+            file,
+            backup,
+            maintain,
+            max_unused,
+            saving: false,
+            error: None,
+            _subs: subs,
+        }
+    }
+
+    /// 換成重新讀到的檔案，欄位改成檔案裡的值。
+    fn reload(&mut self, file: JobFile, window: &mut Window, cx: &mut Context<JobView>) {
+        let job = &file.job;
+        self.backup.update(cx, |e, cx| e.set(&job.backup, window, cx));
+        self.maintain.update(cx, |e, cx| e.set(&job.maintain, window, cx));
+        let max_unused = job.prune.max_unused.clone();
+        self.max_unused.update(cx, |s, cx| s.set_value(max_unused, window, cx));
+        self.file = file;
+        self.error = None;
+    }
+
+    fn max_unused_text(&self, cx: &App) -> String {
+        self.max_unused.read(cx).value().to_string()
+    }
 }
 
 fn now() -> DateTime {
@@ -149,6 +207,7 @@ impl JobView {
             action_error: None,
             action_error_view: None,
             _remove_input_sub: None,
+            edit: None,
             _poll: poll,
             _subs: subs,
         };
@@ -345,6 +404,84 @@ impl JobView {
 
     fn checks_running(&self, cx: &App) -> bool {
         self.checks.as_ref().is_some_and(|(v, _)| v.read(cx).running())
+    }
+
+    /// 在背景讀 helper.toml。`reload` 為 false 時進入編輯模式，讀不到時錯誤放提示列；
+    /// 為 true 時（「重新載入」）把欄位換成檔案裡的值，讀不到時錯誤顯示在儲存按鈕旁。
+    fn load_edit(&mut self, reload: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(layout) = &self.layout else {
+            return self.set_notice("找不到資料目錄，無法讀取 helper.toml", cx);
+        };
+        let path = layout.job(&self.name).helper_file();
+        let name = self.name.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let res = cx.background_spawn(async move { JobFile::load(&path, &name) }).await;
+            this.update_in(cx, |this, window, cx| {
+                match (res, this.edit.as_mut()) {
+                    (Ok(file), Some(edit)) if reload => edit.reload(file, window, cx),
+                    (Ok(file), None) if !reload => {
+                        this.edit = Some(EditState::new(file, window, cx));
+                    }
+                    (Err(e), Some(edit)) if reload => edit.error = Some((format!("{e:#}"), false)),
+                    (Err(e), None) if !reload => {
+                        this.set_notice(format!("無法編輯排程：{e:#}"), cx)
+                    }
+                    // 讀取期間已取消或已進入編輯模式
+                    _ => {}
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 在背景把編輯結果寫回 helper.toml；成功後離開編輯模式並重讀排程與 job 頁。
+    fn save_edit(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.edit.as_mut() else {
+            return;
+        };
+        let backup = state.backup.read(cx).form(cx);
+        let maintain = state.maintain.read(cx).form(cx);
+        let Some(edit) = job_edit(&backup, &maintain, &state.max_unused_text(cx)) else {
+            return;
+        };
+        if state.saving {
+            return;
+        }
+        state.saving = true;
+        state.error = None;
+        let file = state.file.clone();
+        let job = self.name.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx.background_spawn(async move { file.save(&edit) }).await;
+            match &res {
+                Ok(_) => applog::line(&format!("{job}：已在 GUI 修改 helper.toml")),
+                Err(e) => applog::line(&format!("{job}：修改 helper.toml 失敗：{e:#}")),
+            }
+            this.update(cx, |this, cx| {
+                match res {
+                    Ok(_) => {
+                        this.edit = None;
+                        scheduler::refresh(cx);
+                        this.refresh(cx);
+                    }
+                    Err(e) => {
+                        if let Some(state) = this.edit.as_mut() {
+                            state.saving = false;
+                            state.error = Some(if e.downcast_ref::<ChangedOnDisk>().is_some() {
+                                ("helper.toml 在你編輯時被改過".into(), true)
+                            } else {
+                                (format!("{e:#}"), false)
+                            });
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// 選原本的密碼檔，交給 [`OpsState::start_adopt`]。
@@ -896,15 +1033,53 @@ impl JobView {
             },
         };
 
-        Self::section(Self::heading("概況"), cx)
+        // helper.toml 讀不到或解析失敗時 backup_schedule 為 None
+        let broken = row.backup_schedule.is_none().then_some(HELPER_BROKEN);
+        let edit_button = self.edit.is_none().then(|| {
+            Button::new("edit-schedule")
+                .small()
+                .label("編輯排程")
+                .disabled(broken.is_some())
+                .when_some(broken, |b, why| b.tooltip(why))
+                .on_click(cx.listener(|this, _, window, cx| this.load_edit(false, window, cx)))
+        });
+        let title = h_flex()
+            .justify_between()
+            .child(Self::heading("概況"))
+            .children(edit_button);
+
+        let mut rows = v_flex()
+            .gap_2()
+            .child(Self::kv("上次成功備份", last, cx))
+            .child(Self::kv("維護", maint_el, cx));
+        rows = match &self.edit {
+            None => rows
+                .child(Self::kv("備份排程", schedule(row.backup_schedule.as_deref()), cx))
+                .child(Self::kv("維護排程", schedule(row.maint_schedule.as_deref()), cx)),
+            Some(edit) => {
+                let max_unused = edit.max_unused_text(cx);
+                let max_unused_el = v_flex()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(div().w(px(160.)).child(Input::new(&edit.max_unused).small()))
+                            .child(div().text_color(muted).child("例如 20%、100GiB 或 unlimited")),
+                    )
+                    .children(
+                        max_unused_error(&max_unused).map(|e| div().text_color(danger).child(e)),
+                    );
+                rows.child(Self::kv("備份排程", edit.backup.clone(), cx))
+                    .child(Self::kv("維護排程", edit.maintain.clone(), cx))
+                    .child(Self::kv("max-unused", max_unused_el, cx))
+                    .child(Self::kv("init 參數", init_summary(&edit.file.job.init), cx))
+            }
+        };
+
+        Self::section(title, cx)
             .child(
-                v_flex()
-                    .gap_2()
-                    .child(Self::kv("上次成功備份", last, cx))
-                    .child(Self::kv("維護", maint_el, cx))
-                    .child(Self::kv("備份排程", schedule(row.backup_schedule.as_deref()), cx))
-                    .child(Self::kv("維護排程", schedule(row.maint_schedule.as_deref()), cx))
-                    .child(Self::kv("下次備份", next_backup, cx))
+                rows.child(Self::kv("下次備份", next_backup, cx))
                     .child(Self::kv("下次維護", next_maint, cx))
                     .child(Self::kv("備份來源", setting(|s| &s.sources), cx))
                     .child(Self::kv("Repository", setting(|s| &s.repository), cx))
@@ -912,7 +1087,64 @@ impl JobView {
                     .child(Self::kv("頻寬上限", setting(|s| &s.bwlimit), cx))
                     .child(Self::kv("空間用量", usage, cx)),
             )
+            .children(self.edit_bar(cx))
             .child(self.config_footer(cx))
+    }
+
+    /// 編輯模式的「儲存」「取消」與儲存失敗的訊息。
+    fn edit_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let edit = self.edit.as_ref()?;
+        let backup = edit.backup.read(cx).form(cx);
+        let maintain = edit.maintain.read(cx).form(cx);
+        let valid = job_edit(&backup, &maintain, &edit.max_unused_text(cx)).is_some();
+        let theme = cx.theme();
+        let (danger, border) = (theme.danger, theme.border);
+        let error = edit.error.as_ref().map(|(text, changed)| {
+            h_flex()
+                .gap_2()
+                .flex_wrap()
+                .child(div().text_color(danger).child(text.clone()))
+                .when(*changed, |el| {
+                    el.child(
+                        Button::new("reload-helper")
+                            .small()
+                            .label("重新載入")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.load_edit(true, window, cx)
+                            })),
+                    )
+                })
+        });
+        Some(
+            v_flex()
+                .pt_2()
+                .gap_2()
+                .border_t_1()
+                .border_color(border)
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("save-edit")
+                                .small()
+                                .primary()
+                                .label("儲存")
+                                .loading(edit.saving)
+                                .disabled(!valid || edit.saving)
+                                .on_click(cx.listener(|this, _, _, cx| this.save_edit(cx))),
+                        )
+                        .child(
+                            Button::new("cancel-edit")
+                                .small()
+                                .label("取消")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.edit = None;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .children(error),
+        )
     }
 
     /// 概況區塊底部：用編輯器開啟設定檔、「檢查設定」與檢查清單。
