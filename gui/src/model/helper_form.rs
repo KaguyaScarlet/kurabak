@@ -139,7 +139,8 @@ impl AdvancedForm {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustic_helper::job::Schedule;
+    use rustic_helper::job::{Job, Schedule};
+    use rustic_helper::template::TEMPLATES;
 
     /// 失敗代表空白或錯誤的 max-unused 被當成合法，或前後空白讓合法值被擋。
     #[test]
@@ -208,5 +209,28 @@ mod tests {
         let errs = f.to_params().unwrap_err();
         assert!(errs.iter().any(|(k, _)| *k == AdvField::Compression));
         assert!(errs.iter().any(|(k, _)| *k == AdvField::MaxUnused));
+    }
+
+    /// 失敗代表在 job 頁沒改任何值就按「儲存」，helper.toml 仍會被改寫（spec §5）。
+    #[test]
+    fn unchanged_form_round_trips_to_same_text() {
+        let fill = |helper: &str, backup: &str, maintain: &str| {
+            helper
+                .replace("{{profile}}", "x.toml")
+                .replace("{{backup}}", backup)
+                .replace("{{maintain}}", maintain)
+        };
+        let mut texts: Vec<String> = TEMPLATES
+            .iter()
+            .map(|t| fill(t.helper, "daily 02:00", "weekly sun 04:00"))
+            .collect();
+        texts.push(fill(TEMPLATES[0].helper, "weekly thu,mon 03:00", "every 1 days 04:00"));
+        for text in texts {
+            let job = Job::parse(&text, "x").unwrap();
+            let b = ScheduleForm::from_schedule(&job.backup);
+            let m = ScheduleForm::from_schedule(&job.maintain);
+            let edit = job_edit(&b, &m, &job.prune.max_unused).unwrap();
+            assert_eq!(Job::apply_edit(&text, "x", &edit).unwrap(), text);
+        }
     }
 }
