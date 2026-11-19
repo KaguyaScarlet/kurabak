@@ -102,7 +102,7 @@ impl Render for ChecksView {
             h_flex()
                 .items_start()
                 .gap_2()
-                .child(div().w(px(14.)).flex_shrink_0().text_color(icon_color).child(icon))
+                .child(div().w(rems(0.875)).flex_shrink_0().text_color(icon_color).child(icon))
                 .child(div().flex_1().min_w_0().text_color(text_color).child(text.clone()))
         });
         let text = Self::plain_text(checks);

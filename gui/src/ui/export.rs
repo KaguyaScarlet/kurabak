@@ -261,7 +261,7 @@ impl ExportView {
                 .children(plan.members.iter().map(|(name, path)| {
                     h_flex()
                         .gap_3()
-                        .child(div().w(px(180.)).flex_shrink_0().child(name.clone()))
+                        .child(div().w(rems(11.25)).flex_shrink_0().child(name.clone()))
                         .child(
                             div()
                                 .flex_1()
@@ -344,10 +344,10 @@ impl Render for ExportView {
         let field = |label: &'static str, input: &Entity<InputState>| {
             h_flex()
                 .gap_3()
-                .child(div().w(px(96.)).flex_shrink_0().child(label))
+                .child(div().w(rems(6.)).flex_shrink_0().child(label))
                 .child(
                     div()
-                        .w(px(320.))
+                        .w(rems(20.))
                         .child(Input::new(input).mask_toggle().disabled(exporting)),
                 )
         };
@@ -357,7 +357,7 @@ impl Render for ExportView {
             .child(
                 h_flex()
                     .gap_3()
-                    .child(div().w(px(96.)).flex_shrink_0().child("目的資料夾"))
+                    .child(div().w(rems(6.)).flex_shrink_0().child("目的資料夾"))
                     .child(
                         Button::new("pick-dir")
                             .small()
@@ -396,7 +396,7 @@ impl Render for ExportView {
         let body = v_flex()
             .gap_3()
             .p_3()
-            .max_w(px(760.))
+            .max_w(rems(47.5))
             .child(
                 v_flex()
                     .gap_2()

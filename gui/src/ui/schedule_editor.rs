@@ -11,7 +11,7 @@ use rustic_helper::job::Schedule;
 use crate::model::overview::schedule_text;
 use crate::model::wizard::{Freq, ScheduleForm};
 
-const LABEL_W: f32 = 120.;
+const LABEL_W: f32 = 7.5;
 const WEEKDAY_LABELS: [&str; 7] = ["週日", "週一", "週二", "週三", "週四", "週五", "週六"];
 
 /// 任何輸入變動後 emit；父畫面據此重繪（例如「下一步」「儲存」的可用狀態）。
@@ -94,7 +94,7 @@ impl ScheduleEditor {
         h_flex()
             .items_start()
             .gap_3()
-            .child(div().w(px(LABEL_W)).flex_shrink_0().pt_1().child(label))
+            .child(div().w(rems(LABEL_W)).flex_shrink_0().pt_1().child(label))
             .child(v_flex().flex_1().min_w_0().gap_1().child(value))
     }
 }
@@ -115,7 +115,7 @@ impl Render for ScheduleEditor {
                 Self::changed(cx);
             }));
         let small_input =
-            |state: &Entity<InputState>| div().w(px(80.)).child(Input::new(state).small());
+            |state: &Entity<InputState>| div().w(rems(5.)).child(Input::new(state).small());
         let detail: Option<Div> = match self.freq {
             Freq::Daily => None,
             Freq::EveryNDays => Some(

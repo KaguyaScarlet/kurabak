@@ -26,7 +26,7 @@ use crate::ui::{Back, NavEvent};
 /// 執行中任務的 log 重讀間隔。
 const LOG_EVERY: Duration = Duration::from_secs(1);
 /// 日期標題與任務列同高（`uniform_list` 要求每列等高）。
-const ROW_H: f32 = 30.;
+const ROW_H: f32 = 1.875;
 
 impl EventEmitter<NavEvent> for TasksView {}
 
@@ -618,7 +618,7 @@ impl TasksView {
         h_flex()
             .gap_2()
             .px_3()
-            .py_2()
+            .py_2p5()
             .border_b_1()
             .border_color(cx.theme().border)
             .child(
@@ -658,7 +658,7 @@ impl TasksView {
         match &self.rows[ix] {
             Row::Header(label) => div()
                 .w_full()
-                .h(px(ROW_H))
+                .h(rems(ROW_H))
                 .px_3()
                 .flex()
                 .items_center()
@@ -690,7 +690,7 @@ impl TasksView {
                 h_flex()
                     .id(("task-row", ix))
                     .w_full()
-                    .h(px(ROW_H))
+                    .h(rems(ROW_H))
                     .px_3()
                     .gap_2()
                     .border_b_1()
@@ -698,20 +698,20 @@ impl TasksView {
                     .cursor_pointer()
                     .when(selected, |d| d.bg(list_active))
                     .when(!selected, |d| d.hover(move |s| s.bg(list_hover)))
-                    .child(div().w(px(14.)).flex_shrink_0().text_color(icon_color).child(icon))
+                    .child(div().w(rems(0.875)).flex_shrink_0().text_color(icon_color).child(icon))
                     .child(
                         div()
-                            .w(px(80.))
+                            .w(rems(5.))
                             .flex_shrink_0()
                             .truncate()
                             .font_weight(FontWeight::BOLD)
                             .child(it.job.clone()),
                     )
-                    .child(div().w(px(44.)).flex_shrink_0().child(it.kind.label()))
+                    .child(div().w(rems(2.75)).flex_shrink_0().child(it.kind.label()))
                     .child(div().flex_1().min_w_0().truncate().text_color(result_color).child(when))
                     .child(
                         div()
-                            .w(px(72.))
+                            .w(rems(4.5))
                             .flex_shrink_0()
                             .text_right()
                             .text_color(muted)
@@ -796,7 +796,7 @@ impl TasksView {
                 .min_w_0()
                 .gap_2()
                 .items_start()
-                .child(div().w(px(56.)).flex_shrink_0().text_color(muted).child(label))
+                .child(div().w(rems(3.5)).flex_shrink_0().text_color(muted).child(label))
                 .child(div().flex_1().min_w_0().line_clamp(2).text_color(color).child(value))
         };
         let fg = theme.foreground;
@@ -827,7 +827,7 @@ impl TasksView {
         let abort = gui_run.then(|| OpsState::abort_button(&self.ops, &it.job, cx)).flatten();
         let tools = h_flex()
             .gap_2()
-            .child(div().w(px(220.)).child(Input::new(&self.search).small()))
+            .child(div().w(rems(13.75)).child(Input::new(&self.search).small()))
             .child(
                 Button::new("only-errors")
                     .small()
@@ -895,7 +895,9 @@ impl Render for TasksView {
                 .w(relative(0.45))
                 .flex_shrink_0()
                 .h_full()
-                .border_r_1()
+                .border_1()
+                .rounded_lg()
+                .overflow_hidden()
                 .border_color(cx.theme().border)
                 .when_some(self.error_panel.as_ref(), |col, (_, panel)| {
                     col.child(div().p_2().child(panel.clone()))
@@ -907,8 +909,20 @@ impl Render for TasksView {
             h_flex()
                 .size_full()
                 .items_start()
+                .gap_3()
+                .p_3()
                 .child(left)
-                .child(div().flex_1().min_w_0().h_full().child(self.render_detail(log, cx)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .border_1()
+                        .rounded_lg()
+                        .overflow_hidden()
+                        .border_color(cx.theme().border)
+                        .child(self.render_detail(log, cx)),
+                )
                 .into_any_element()
         };
         v_flex()

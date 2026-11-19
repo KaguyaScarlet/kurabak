@@ -7,13 +7,13 @@ use gpui_kit::*;
 use crate::model::overview::{DayCell, DayInfo, Line, Tone, day_tip, day_tip_title, pick_task};
 use crate::ui::{Back, NavEvent, Screen};
 
-const CELL_W: f32 = 8.;
-const CELL_H: f32 = 18.;
-const CELL_GAP: f32 = 2.;
+const CELL_W: f32 = 0.5;
+const CELL_H: f32 = 1.25;
+const CELL_GAP: f32 = 0.125;
 
 /// 格子列的寬度，供呼叫端對齊表頭。
-pub fn grid_width(days: usize) -> Pixels {
-    px(days as f32 * (CELL_W + CELL_GAP) - CELL_GAP)
+pub fn grid_width(days: usize) -> Rems {
+    rems(days as f32 * (CELL_W + CELL_GAP) - CELL_GAP)
 }
 
 pub fn tone_color(tone: Tone, cx: &App) -> Hsla {
@@ -29,7 +29,7 @@ pub fn tone_color(tone: Tone, cx: &App) -> Hsla {
 /// 一個格子的外觀（不含互動），圖例也用它。
 fn swatch(cell: DayCell, w: f32, h: f32, cx: &App) -> Div {
     let t = cx.theme();
-    let base = div().w(px(w)).h(px(h)).flex_shrink_0().rounded(px(2.));
+    let base = div().w(rems(w)).h(rems(h)).flex_shrink_0().rounded(px(3.));
     match cell {
         DayCell::Success => base.bg(t.success),
         DayCell::Failed => base.bg(t.danger),
@@ -75,7 +75,7 @@ pub fn backup_grid<V: EventEmitter<NavEvent>>(
             None => cell.into_any_element(),
         }
     });
-    h_flex().gap(px(CELL_GAP)).flex_shrink_0().children(cells.collect::<Vec<_>>())
+    h_flex().gap(rems(CELL_GAP)).flex_shrink_0().children(cells.collect::<Vec<_>>())
 }
 
 fn tip_body(title: &str, lines: &[Line], cx: &App) -> Div {
@@ -93,7 +93,7 @@ fn tip_body(title: &str, lines: &[Line], cx: &App) -> Div {
 /// 圖例：成功、失敗、未執行、無排程。
 pub fn legend(cx: &App) -> Div {
     let item = |cell, label: &'static str| {
-        h_flex().gap_1().child(swatch(cell, 10., 13., cx)).child(label)
+        h_flex().gap_1().child(swatch(cell, 0.625, 0.8125, cx)).child(label)
     };
     h_flex()
         .gap_4()

@@ -83,12 +83,13 @@ impl TableDelegate for SnapshotTable {
         self.rows.len()
     }
 
-    fn column(&self, col_ix: usize, _: &App) -> Column {
+    fn column(&self, col_ix: usize, cx: &App) -> Column {
+        let rem = cx.theme().font_size;
         match col_ix {
-            0 => Column::new("time", "時間").width(px(140.)),
-            1 => Column::new("id", "ID").width(px(90.)),
-            2 => Column::new("files", "檔案數").width(px(80.)),
-            _ => Column::new("size", "大小").width(px(90.)),
+            0 => Column::new("time", "時間").width(rems(8.75) * rem),
+            1 => Column::new("id", "ID").width(rems(5.625) * rem),
+            2 => Column::new("files", "檔案數").width(rems(5.) * rem),
+            _ => Column::new("size", "大小").width(rems(5.625) * rem),
         }
     }
 
@@ -619,7 +620,7 @@ impl Render for RestoreView {
             );
 
         let left = div()
-            .w(px(420.))
+            .w(rems(26.25))
             .flex_shrink_0()
             .h_full()
             .border_r_1()
@@ -684,7 +685,7 @@ impl Render for RestoreView {
                 div()
                     .id("restore-status")
                     .flex_shrink_0()
-                    .max_h(px(300.))
+                    .max_h(rems(18.75))
                     .overflow_y_scroll()
                     .px_3()
                     .py_2()

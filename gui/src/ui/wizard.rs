@@ -34,7 +34,7 @@ use crate::ui::schedule_editor::{ScheduleChanged, ScheduleEditor};
 use crate::ui::scheduler::{self, SlotView, slot_text};
 use crate::ui::{Back, NavEvent, Screen};
 
-const LABEL_W: f32 = 120.;
+const LABEL_W: f32 = 7.5;
 
 /// 「進階」區的欄位、標籤與說明；順序同 `WizardView::advanced` 的輸入框。
 const ADV_FIELDS: [(AdvField, &str, &str); 5] = [
@@ -733,7 +733,7 @@ impl WizardView {
         h_flex()
             .items_start()
             .gap_3()
-            .child(div().w(px(LABEL_W)).flex_shrink_0().pt_1().child(label))
+            .child(div().w(rems(LABEL_W)).flex_shrink_0().pt_1().child(label))
             .child(v_flex().flex_1().min_w_0().gap_1().child(value))
     }
 
@@ -778,7 +778,7 @@ impl WizardView {
         let list = match &self.remotes {
             None => v_flex().child(div().text_color(muted).child("查詢 rclone remote 中…")),
             Some(Ok(list)) if !list.is_empty() => v_flex().child(
-                div().w(px(320.)).child(Select::new(&self.remote).small().placeholder("選擇 remote")),
+                div().w(rems(20.)).child(Select::new(&self.remote).small().placeholder("選擇 remote")),
             ),
             Some(res) => {
                 let detail = res.as_ref().err().cloned();
@@ -818,7 +818,7 @@ impl WizardView {
                 .child(
                     h_flex()
                         .gap_2()
-                        .child(div().w(px(360.)).child(Input::new(&row.input).small()))
+                        .child(div().w(rems(22.5)).child(Input::new(&row.input).small()))
                         .child(
                             Button::new(("pick-source", id))
                                 .small()
@@ -896,7 +896,7 @@ impl WizardView {
                 "job 名稱",
                 v_flex()
                     .gap_1()
-                    .child(div().w(px(360.)).child(Input::new(&self.name).small()))
+                    .child(div().w(rems(22.5)).child(Input::new(&self.name).small()))
                     .child(
                         div()
                             .text_xs()
@@ -913,7 +913,7 @@ impl WizardView {
                 "repo 路徑",
                 v_flex()
                     .gap_1()
-                    .child(div().w(px(360.)).child(Input::new(&self.repo_path).small()))
+                    .child(div().w(rems(22.5)).child(Input::new(&self.repo_path).small()))
                     .child(div().text_xs().text_color(muted).child(repo_help))
                     .children(Self::error_line(err(Field::RepoPath, repo_typed), cx)),
             ))
@@ -976,7 +976,7 @@ impl WizardView {
                         h_flex()
                             .gap_2()
                             .flex_wrap()
-                            .child(div().w(px(160.)).child(Input::new(input).small()))
+                            .child(div().w(rems(10.)).child(Input::new(input).small()))
                             .child(div().text_xs().text_color(muted).child(help)),
                     )
                     .children(Self::error_line(err, cx)),
@@ -1319,7 +1319,7 @@ impl Render for WizardView {
         let body = v_flex()
             .gap_3()
             .p_3()
-            .max_w(px(820.))
+            .max_w(rems(51.25))
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)

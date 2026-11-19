@@ -236,7 +236,7 @@ impl ImportView {
             .child(
                 h_flex()
                     .gap_3()
-                    .child(div().w(px(96.)).flex_shrink_0().child("備份包"))
+                    .child(div().w(rems(6.)).flex_shrink_0().child("備份包"))
                     .child(
                         Button::new("pick-file")
                             .small()
@@ -250,10 +250,10 @@ impl ImportView {
             .child(
                 h_flex()
                     .gap_3()
-                    .child(div().w(px(96.)).flex_shrink_0().child("備份包密碼"))
+                    .child(div().w(rems(6.)).flex_shrink_0().child("備份包密碼"))
                     .child(
                         div()
-                            .w(px(320.))
+                            .w(rems(20.))
                             .child(Input::new(&self.pass).mask_toggle().disabled(locked)),
                     ),
             )
@@ -368,7 +368,7 @@ impl Render for ImportView {
         sync_panel(&mut self.error_view, err, window, cx);
 
         let border = cx.theme().border;
-        let mut body = v_flex().gap_3().p_3().max_w(px(760.)).child(
+        let mut body = v_flex().gap_3().p_3().max_w(rems(47.5)).child(
             v_flex().p_3().border_1().rounded_md().border_color(border).child(self.form(cx)),
         );
         match &self.result {

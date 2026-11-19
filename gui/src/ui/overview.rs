@@ -31,10 +31,10 @@ pub(crate) const REFRESH_EVERY: Duration = Duration::from_secs(30);
 /// 讓 CLI 任務的開始與結束及時反映在畫面上。
 pub(crate) const BUSY_REFRESH_EVERY: Duration = Duration::from_secs(2);
 
-const JOB_W: f32 = 150.;
-const COL_MIN_W: f32 = 150.;
-const NEXT_MIN_W: f32 = 100.;
-const RUN_BTN_W: f32 = 112.;
+const JOB_W: f32 = 9.375;
+const COL_MIN_W: f32 = 7.5;
+const NEXT_MIN_W: f32 = 5.5;
+const RUN_BTN_W: f32 = 7.;
 
 impl EventEmitter<NavEvent> for Overview {}
 
@@ -159,8 +159,8 @@ pub(crate) fn run_button<V: EventEmitter<NavEvent>>(
         .id(id)
         .relative()
         .overflow_hidden()
-        .w(px(RUN_BTN_W))
-        .h(px(24.))
+        .w(rems(RUN_BTN_W))
+        .h(rems(1.5))
         .px_2()
         .flex()
         .flex_shrink_0()
@@ -415,19 +415,20 @@ impl Overview {
     fn header(&self, cx: &App) -> Div {
         h_flex()
             .px_3()
-            .py_1p5()
-            .gap_3()
+            .py_2()
+            .gap_2()
             .border_b_1()
             .border_color(cx.theme().border)
+            .bg(cx.theme().muted)
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(cx.theme().muted_foreground)
-            .child(div().w(px(JOB_W)).flex_shrink_0().child("Job"))
+            .child(div().w(rems(JOB_W)).flex_shrink_0().child("Job"))
             .child(div().w(grid_width(crate::model::overview::DAYS)).flex_shrink_0().child("備份紀錄（近 30 天）"))
-            .child(div().flex_1().min_w(px(COL_MIN_W)).child("上次成功備份"))
-            .child(div().flex_1().min_w(px(NEXT_MIN_W)).child("下次備份"))
-            .child(div().flex_1().min_w(px(COL_MIN_W)).child("維護"))
-            .child(div().w(px(RUN_BTN_W + 60.)).flex_shrink_0())
+            .child(div().flex_1().min_w(rems(COL_MIN_W)).child("上次成功備份"))
+            .child(div().flex_1().min_w(rems(NEXT_MIN_W)).child("下次備份"))
+            .child(div().flex_1().min_w(rems(COL_MIN_W)).child("維護"))
+            .child(div().w(rems(RUN_BTN_W + 3.25)).flex_shrink_0())
     }
 
     fn render_row(&self, ix: usize, row: &JobRow, cx: &mut Context<Self>) -> Div {
@@ -461,7 +462,7 @@ impl Overview {
                 .on_click(cx.listener(Self::go(Screen::Job(name.clone()))))
         });
         let job_cell = h_flex()
-            .w(px(JOB_W))
+            .w(rems(JOB_W))
             .flex_shrink_0()
             .min_w_0()
             .gap_1()
@@ -490,7 +491,7 @@ impl Overview {
         };
         let last_cell = h_flex()
             .flex_1()
-            .min_w(px(COL_MIN_W))
+            .min_w(rems(COL_MIN_W))
             .flex_wrap()
             .gap_x_1()
             .child(last);
@@ -500,7 +501,7 @@ impl Overview {
         let next_cell = div()
             .id(("next-backup", ix))
             .flex_1()
-            .min_w(px(NEXT_MIN_W))
+            .min_w(rems(NEXT_MIN_W))
             .line_clamp(2)
             .text_color(tone.map_or(cx.theme().foreground, |t| tone_color(t, cx)))
             .child(text)
@@ -534,7 +535,7 @@ impl Overview {
         };
         let maint_cell = h_flex()
             .flex_1()
-            .min_w(px(COL_MIN_W))
+            .min_w(rems(COL_MIN_W))
             .flex_wrap()
             .gap_x_1()
             .child(maint_el);
@@ -543,7 +544,7 @@ impl Overview {
             .flex_shrink_0()
             .gap_1()
             .justify_end()
-            .w(px(RUN_BTN_W + 60.))
+            .w(rems(RUN_BTN_W + 3.25))
             .child(
                 Button::new(("restore", ix))
                     .small()
@@ -554,9 +555,10 @@ impl Overview {
 
         let line = h_flex()
             .px_3()
-            .py_2()
-            .gap_3()
+            .py_2p5()
+            .gap_2()
             .items_center()
+            .hover(|s| s.bg(cx.theme().muted.opacity(0.5)))
             .child(job_cell)
             .child(grid)
             .child(last_cell)
@@ -564,7 +566,7 @@ impl Overview {
             .child(maint_cell)
             .child(buttons);
 
-        line.border_b_1().border_color(cx.theme().border)
+        line.when(ix + 1 < self.rows.len(), |l| l.border_b_1().border_color(cx.theme().border))
     }
 
     /// 「立即備份」（排程等待中時改為 `排程等待中`）；備份執行中時改為進度按鈕，
@@ -596,9 +598,11 @@ impl Overview {
         let color = if ok { cx.theme().success } else { cx.theme().danger };
         div()
             .m_3()
-            .px_3()
-            .py_2()
+            .px_4()
+            .py_2p5()
             .rounded_lg()
+            .border_1()
+            .border_color(color.opacity(0.35))
             .font_weight(FontWeight::SEMIBOLD)
             .bg(color.opacity(0.13))
             .text_color(color)
@@ -617,12 +621,13 @@ impl Render for Overview {
         let bar = h_flex()
             .gap_2()
             .px_3()
-            .py_2()
+            .py_2p5()
             .border_b_1()
             .border_color(cx.theme().border)
             .child(
                 div()
                     .flex_shrink_0()
+                    .text_lg()
                     .font_weight(FontWeight::BOLD)
                     .child("rustic-helper"),
             )
@@ -709,8 +714,16 @@ impl Render for Overview {
                 .collect();
             v_flex()
                 .child(self.summary(cx))
-                .child(self.header(cx))
-                .children(rows)
+                .child(
+                    v_flex()
+                        .mx_3()
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .rounded_lg()
+                        .overflow_hidden()
+                        .child(self.header(cx))
+                        .children(rows),
+                )
                 .child(div().px_3().py_3().child(legend(cx)))
                 .into_any_element()
         };

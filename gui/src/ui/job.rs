@@ -38,7 +38,7 @@ use crate::ui::overview::{
 };
 use crate::ui::{Back, NavEvent, Screen};
 
-const LABEL_W: f32 = 96.;
+const LABEL_W: f32 = 6.;
 const HELPER_BROKEN: &str = "helper.toml 有問題，請用編輯器修正";
 
 impl EventEmitter<NavEvent> for JobView {}
@@ -669,7 +669,7 @@ impl JobView {
             let this = this.clone();
             dialog
                 .title(format!("移除 job：{name}"))
-                .w(px(600.))
+                .w(rems(37.5).to_pixels(window.rem_size()))
                 .child(body)
                 .footer(
                     DialogFooter::new()
@@ -783,7 +783,7 @@ impl JobView {
         h_flex()
             .gap_2()
             .px_3()
-            .py_2()
+            .py_2p5()
             .border_b_1()
             .border_color(cx.theme().border)
             .child(
@@ -796,6 +796,7 @@ impl JobView {
             .child(
                 div()
                     .flex_shrink_0()
+                    .text_lg()
                     .font_weight(FontWeight::BOLD)
                     .child(self.name.clone()),
             )
@@ -950,13 +951,25 @@ impl JobView {
     }
 
     fn section(title: impl IntoElement, cx: &App) -> Div {
+        let theme = cx.theme();
         v_flex()
             .gap_2()
-            .p_3()
+            .px_3()
+            .pb_3()
             .border_1()
-            .rounded_md()
-            .border_color(cx.theme().border)
-            .child(title)
+            .rounded_lg()
+            .overflow_hidden()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .mx_neg_3()
+                    .px_3()
+                    .py_2()
+                    .bg(theme.muted)
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(title),
+            )
     }
 
     fn heading(text: &'static str) -> Div {
@@ -969,7 +982,7 @@ impl JobView {
             .gap_4()
             .child(
                 div()
-                    .w(px(LABEL_W))
+                    .w(rems(LABEL_W))
                     .flex_shrink_0()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(cx.theme().muted_foreground)
@@ -1064,7 +1077,7 @@ impl JobView {
                         h_flex()
                             .gap_2()
                             .flex_wrap()
-                            .child(div().w(px(160.)).child(Input::new(&edit.max_unused).small()))
+                            .child(div().w(rems(10.)).child(Input::new(&edit.max_unused).small()))
                             .child(div().text_color(muted).child("例如 20%、100GiB 或 unlimited")),
                     )
                     .children(
@@ -1306,9 +1319,9 @@ impl JobView {
                     .rounded_sm()
                     .cursor_pointer()
                     .hover(move |s| s.bg(list_hover))
-                    .child(div().w(px(14.)).flex_shrink_0().text_color(icon_color).child(icon))
-                    .child(div().w(px(86.)).flex_shrink_0().child(recent_when(it.started, self.loaded_at)))
-                    .child(div().w(px(44.)).flex_shrink_0().child(it.kind.label()))
+                    .child(div().w(rems(0.875)).flex_shrink_0().text_color(icon_color).child(icon))
+                    .child(div().w(rems(5.375)).flex_shrink_0().child(recent_when(it.started, self.loaded_at)))
+                    .child(div().w(rems(2.75)).flex_shrink_0().child(it.kind.label()))
                     .child(
                         div()
                             .flex_1()
@@ -1319,7 +1332,7 @@ impl JobView {
                     )
                     .child(
                         div()
-                            .w(px(72.))
+                            .w(rems(4.5))
                             .flex_shrink_0()
                             .text_right()
                             .text_color(muted)

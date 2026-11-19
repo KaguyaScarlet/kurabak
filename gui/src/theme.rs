@@ -24,7 +24,16 @@ pub fn init(dark: bool, cx: &mut App) {
 pub fn apply(dark: bool, cx: &mut App) {
     let mode = if dark { ThemeMode::Dark } else { ThemeMode::Light };
     Theme::change(mode, None, cx);
+    // 視窗的 rem 取自 font_size，所以 text_sm、p_2 等以 rem 計的尺寸都跟著放大。
+    // 必須在 change 之後設：主題檔若有 font.size，change 會套用它。
+    Theme::update(cx, |t| {
+        t.font_size = px(FONT_SIZE);
+        t.mono_font_size = px(MONO_FONT_SIZE);
+    });
 }
+
+const FONT_SIZE: f32 = 20.;
+const MONO_FONT_SIZE: f32 = 16.;
 
 #[cfg(test)]
 mod tests {
