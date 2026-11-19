@@ -8927,6 +8927,7 @@ name = "rustic-helper-gui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "embed-resource",
  "gpui-kit",
  "jiff",
  "png 0.18.1",

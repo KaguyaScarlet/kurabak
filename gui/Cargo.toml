@@ -24,6 +24,9 @@ winreg = "0.56"
 # 0.8 的 rust-version 為 1.82
 tauri-winrt-notification = "0.8"
 
+[build-dependencies]
+embed-resource = "3"
+
 [dev-dependencies]
 tempfile = "3"
 

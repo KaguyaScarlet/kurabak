@@ -1,0 +1,2 @@
+// gpui 在 Windows 上以資源 ID 1 載入視窗與工作列圖示（gpui-pre-windows-0.3.11/src/platform.rs 的 load_icon）
+1 ICON "app.ico"
