@@ -903,6 +903,7 @@ impl Render for TasksView {
                     col.child(div().p_2().child(panel.clone()))
                 })
                 .child(div().flex_1().min_h_0().child(self.render_list(cx)));
+            let detail_id = ElementId::Name(format!("task-detail-{:?}", self.selected).into());
             let log = AnyView::from(self.log.clone())
                 .cached(StyleRefinement::default().flex_1().min_h_0().w_full())
                 .into_any_element();
@@ -921,7 +922,7 @@ impl Render for TasksView {
                         .rounded_lg()
                         .overflow_hidden()
                         .border_color(cx.theme().border)
-                        .child(self.render_detail(log, cx)),
+                        .child(crate::ui::fade_in(detail_id, self.render_detail(log, cx))),
                 )
                 .into_any_element()
         };

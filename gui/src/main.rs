@@ -313,29 +313,20 @@ fn close_needs_confirm(_ops_running: bool, restoring: bool) -> bool {
 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        if let (Screen::Settings, Some((v, _))) = (&self.screen, &self.settings) {
-            return div().size_full().child(AnyView::from(v.clone()));
-        }
-        if let (Screen::Export(_), Some((v, _))) = (&self.screen, &self.export) {
-            return div().size_full().child(AnyView::from(v.clone()));
-        }
-        if let (Screen::NewJob, Some((v, _))) = (&self.screen, &self.wizard) {
-            return div().size_full().child(AnyView::from(v.clone()));
-        }
-        if let (Screen::Import, Some((v, _))) = (&self.screen, &self.import) {
-            return div().size_full().child(AnyView::from(v.clone()));
-        }
-        let view: AnyElement = match (&self.screen, &self.restore, &self.tasks, &self.job) {
-            (Screen::Restore(_), Some((v, _, _)), _, _) => {
-                AnyView::from(v.clone()).into_any_element()
-            }
-            (Screen::Tasks { .. }, _, Some((v, _)), _) => {
-                AnyView::from(v.clone()).into_any_element()
-            }
-            (Screen::Job(_), _, _, Some((v, _))) => AnyView::from(v.clone()).into_any_element(),
-            _ => AnyView::from(self.overview.clone()).into_any_element(),
+        let view = match (&self.screen, &self.settings, &self.export, &self.wizard, &self.import) {
+            (Screen::Settings, Some((v, _)), ..) => AnyView::from(v.clone()),
+            (Screen::Export(_), _, Some((v, _)), ..) => AnyView::from(v.clone()),
+            (Screen::NewJob, _, _, Some((v, _)), _) => AnyView::from(v.clone()),
+            (Screen::Import, .., Some((v, _))) => AnyView::from(v.clone()),
+            _ => match (&self.screen, &self.restore, &self.tasks, &self.job) {
+                (Screen::Restore(_), Some((v, _, _)), _, _) => AnyView::from(v.clone()),
+                (Screen::Tasks { .. }, _, Some((v, _)), _) => AnyView::from(v.clone()),
+                (Screen::Job(_), _, _, Some((v, _))) => AnyView::from(v.clone()),
+                _ => AnyView::from(self.overview.clone()),
+            },
         };
-        div().size_full().child(view)
+        let id = ElementId::Name(format!("screen-{:?}", self.screen).into());
+        div().size_full().child(ui::fade_in(id, view))
     }
 }
 

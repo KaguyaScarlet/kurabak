@@ -16,6 +16,26 @@ pub mod tasks;
 pub mod wizard;
 
 use std::path::Path;
+use std::time::Duration;
+
+use gpui_kit::*;
+
+/// 淡入並由下往上微移。動畫以 `id` 記錄：同一個 `id` 只播一次，換了 `id` 才重播。
+pub fn fade_in(id: impl Into<ElementId>, child: impl IntoElement) -> impl IntoElement {
+    div()
+        .size_full()
+        .relative()
+        .child(child)
+        .with_animation(
+            id,
+            Animation::new(FADE_IN).with_easing(|t| 1. - (1. - t) * (1. - t)),
+            |el, t| el.opacity(t).top(rems(FADE_RISE * (1. - t))),
+        )
+}
+
+const FADE_IN: Duration = Duration::from_millis(300);
+/// 起始位置往下偏移的距離（rem）
+const FADE_RISE: f32 = 1.5;
 
 /// Shell 目前顯示的畫面。
 #[derive(Debug, Clone, PartialEq, Eq)]
