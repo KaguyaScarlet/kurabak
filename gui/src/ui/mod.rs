@@ -33,6 +33,38 @@ pub fn fade_in(id: impl Into<ElementId>, child: impl IntoElement) -> impl IntoEl
         )
 }
 
+/// 滑鼠移入時底色淡入成 `color`，移出時淡出。`key` 在同一個 view 內不得重複。
+/// 必須在 render 期間呼叫（用到 `use_keyed_state`）。
+pub fn hover_fade(
+    el: Stateful<Div>,
+    key: impl Into<SharedString>,
+    color: Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let key: SharedString = key.into();
+    let hovered = window.use_keyed_state(
+        ElementId::Name(format!("{key}-hovered").into()),
+        cx,
+        |_, _| false,
+    );
+    let target = if *hovered.read(cx) { color } else { color.opacity(0.) };
+    let bg = gpui_kit::base::transition(
+        ElementId::Name(format!("{key}-bg").into()),
+        target,
+        gpui_kit::base::Transition::new(HOVER_FADE),
+        window,
+        cx,
+    );
+    el.bg(bg).on_hover(move |h, _, cx| {
+        hovered.update(cx, |v, cx| {
+            *v = *h;
+            cx.notify();
+        })
+    })
+}
+
+const HOVER_FADE: Duration = Duration::from_millis(150);
 const FADE_IN: Duration = Duration::from_millis(300);
 /// 起始位置往下偏移的距離（rem）
 const FADE_RISE: f32 = 1.5;

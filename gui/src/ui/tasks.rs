@@ -21,7 +21,7 @@ use crate::ui::error_panel::{ErrorPanel, compact_error_panel};
 use crate::ui::log_view::{Jump, LogView};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
 use crate::ui::overview::{BUSY_REFRESH_EVERY, Fingerprint, REFRESH_EVERY, fingerprint};
-use crate::ui::{Back, NavEvent};
+use crate::ui::{Back, NavEvent, hover_fade};
 
 /// 執行中任務的 log 重讀間隔。
 const LOG_EVERY: Duration = Duration::from_secs(1);
@@ -653,7 +653,7 @@ impl TasksView {
             )
     }
 
-    fn render_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_row(&self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         match &self.rows[ix] {
             Row::Header(label) => div()
@@ -687,7 +687,7 @@ impl TasksView {
                 let result_color = if is_failure(it.state) { theme.danger } else { theme.foreground };
                 let (list_active, list_hover, border, muted) =
                     (theme.list_active, theme.list_hover, theme.border, theme.muted_foreground);
-                h_flex()
+                let row = h_flex()
                     .id(("task-row", ix))
                     .w_full()
                     .h(rems(ROW_H))
@@ -695,9 +695,13 @@ impl TasksView {
                     .gap_2()
                     .border_b_1()
                     .border_color(border)
-                    .cursor_pointer()
-                    .when(selected, |d| d.bg(list_active))
-                    .when(!selected, |d| d.hover(move |s| s.bg(list_hover)))
+                    .cursor_pointer();
+                let row = if selected {
+                    row.bg(list_active)
+                } else {
+                    hover_fade(row, format!("task-row-{}-{}", it.job, it.id), list_hover, window, cx)
+                };
+                row
                     .child(div().w(rems(0.875)).flex_shrink_0().text_color(icon_color).child(icon))
                     .child(
                         div()
@@ -741,8 +745,8 @@ impl TasksView {
         uniform_list(
             "task-list",
             self.rows.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                range.map(|ix| this.render_row(ix, cx)).collect::<Vec<_>>()
+            cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
+                range.map(|ix| this.render_row(ix, window, cx)).collect::<Vec<_>>()
             }),
         )
         .track_scroll(&self.list_scroll)

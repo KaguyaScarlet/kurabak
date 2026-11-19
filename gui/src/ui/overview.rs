@@ -24,7 +24,7 @@ use crate::ui::error_panel::{ErrorPanel, compact_error_panel, error_panel};
 use crate::ui::grid::{backup_grid, grid_width, legend, tone_color};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
 use crate::ui::scheduler::{self, SlotView, slot_text};
-use crate::ui::{Back, NavEvent, Screen};
+use crate::ui::{Back, NavEvent, Screen, hover_fade};
 
 pub(crate) const REFRESH_EVERY: Duration = Duration::from_secs(30);
 /// 輪詢間隔：有任務執行中時每次都重讀，閒置時只比對 [`fingerprint`]，
@@ -431,7 +431,13 @@ impl Overview {
             .child(div().w(rems(RUN_BTN_W + 3.25)).flex_shrink_0())
     }
 
-    fn render_row(&self, ix: usize, row: &JobRow, cx: &mut Context<Self>) -> Div {
+    fn render_row(
+        &self,
+        ix: usize,
+        row: &JobRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let now = self.loaded_at;
         let name = row.name.clone();
         let (warn, muted) = (cx.theme().warning, cx.theme().muted_foreground);
@@ -553,20 +559,21 @@ impl Overview {
             )
             .child(self.backup_button(ix, row, cx));
 
+        let (hover, border) = (cx.theme().muted.opacity(0.5), cx.theme().border);
         let line = h_flex()
+            .id(("job-row", ix))
             .px_3()
             .py_2p5()
             .gap_2()
             .items_center()
-            .hover(|s| s.bg(cx.theme().muted.opacity(0.5)))
             .child(job_cell)
             .child(grid)
             .child(last_cell)
             .child(next_cell)
             .child(maint_cell)
-            .child(buttons);
-
-        line.when(ix + 1 < self.rows.len(), |l| l.border_b_1().border_color(cx.theme().border))
+            .child(buttons)
+            .when(ix + 1 < self.rows.len(), |l| l.border_b_1().border_color(border));
+        hover_fade(line, format!("job-row-{name}"), hover, window, cx)
     }
 
     /// 「立即備份」（排程等待中時改為 `排程等待中`）；備份執行中時改為進度按鈕，
@@ -706,11 +713,11 @@ impl Render for Overview {
                 .child(text)
                 .into_any_element()
         } else {
-            let rows: Vec<Div> = self
+            let rows: Vec<Stateful<Div>> = self
                 .rows
                 .iter()
                 .enumerate()
-                .map(|(ix, r)| self.render_row(ix, r, cx))
+                .map(|(ix, r)| self.render_row(ix, r, window, cx))
                 .collect();
             v_flex()
                 .child(self.summary(cx))
