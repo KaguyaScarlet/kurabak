@@ -16,7 +16,6 @@ use jiff::civil::DateTime;
 use rustic_helper::history::TaskKind;
 use rustic_helper::job::{ChangedOnDisk, JobFile};
 use rustic_helper::paths::Layout;
-use rustic_helper::task::RunningTask;
 use rustic_helper::verbs::portable::mark_exported;
 
 use crate::applog;
@@ -34,7 +33,6 @@ use crate::ui::schedule_editor::{ScheduleChanged, ScheduleEditor};
 use crate::ui::scheduler::{self, slot_text};
 use crate::ui::overview::{
     BUSY_REFRESH_EVERY, Fingerprint, REFRESH_EVERY, backup_run_label, fingerprint, run_button,
-    running_backup,
 };
 use crate::ui::{Back, NavEvent, Screen};
 
@@ -295,31 +293,18 @@ impl JobView {
 
     /// 被擋下或無法啟動時，原因顯示在上方的提示列。
     fn start_op(&mut self, kind: OpKind, cx: &mut Context<Self>) {
-        self.start_with(kind, cx, move |ops, job, cli, cx| ops.start(job, kind, cli, true, cx));
+        self.start_with(kind, cx, move |ops, job, cx| ops.start(job, kind, true, cx));
     }
 
-    /// 讀這個 job 由 CLI 執行中的任務，交給 `start` 向 [`OpsState`] 登記並啟動 `kind`。
-    /// 被擋下或無法啟動時，原因顯示在上方的提示列。
+    /// 交給 `start` 向 [`OpsState`] 登記並啟動 `kind`。被擋下或無法啟動時，原因顯示在上方的提示列。
     fn start_with(
         &mut self,
         kind: OpKind,
         cx: &mut Context<Self>,
-        start: impl FnOnce(&mut OpsState, String, &[RunningTask], &mut Context<OpsState>) -> Result<(), String>,
+        start: impl FnOnce(&mut OpsState, String, &mut Context<OpsState>) -> Result<(), String>,
     ) {
         let job = self.name.clone();
-        let cli = match &self.layout {
-            Some(layout) => match rustic_helper::task::running(&layout.job(&job)) {
-                Ok(cli) => cli,
-                Err(e) => {
-                    let msg = format!("{job}：無法讀取執行中的任務：{e:#}");
-                    applog::line(&msg);
-                    return self.set_notice(msg, cx);
-                }
-            },
-            // 交給 OpsState 回報找不到資料目錄
-            None => vec![],
-        };
-        let res = self.ops.update(cx, |ops, cx| start(ops, job.clone(), &cli, cx));
+        let res = self.ops.update(cx, |ops, cx| start(ops, job.clone(), cx));
         match res {
             Ok(()) => {
                 self.notice = None;
@@ -511,9 +496,7 @@ impl JobView {
             };
             // 選檔期間離開了 job 頁就不啟動：使用者已看不到這個動作
             this.update(cx, |this, cx| {
-                this.start_with(OpKind::Adopt, cx, |ops, job, cli, cx| {
-                    ops.start_adopt(job, src, cli, cx)
-                })
+                this.start_with(OpKind::Adopt, cx, |ops, job, cx| ops.start_adopt(job, src, cx))
             })
             .ok();
         })
@@ -530,7 +513,7 @@ impl JobView {
             PromptLevel::Warning,
             &format!("確認 {job} 的 repo 密碼已離線保存？"),
             Some(
-                "僅在已透過其他方式（例如 CLI 的 export）將密碼檔存放至離線位置時使用。\
+                "僅在已透過其他方式將密碼檔存放至離線位置時使用。\
                  標記後，job 頁與總覽將不再提醒。",
             ),
             &["已保存", "取消"],
@@ -574,10 +557,9 @@ impl JobView {
         .detach();
     }
 
-    /// 依 [`can_start`] 判斷 `kind` 不能開始的原因；CLI 任務用頁面上最近一次讀到的。
-    fn blocked(&self, kind: OpKind, cx: &App) -> Option<&'static str> {
-        let cli = self.page.as_ref().map(|p| p.row.running.as_slice()).unwrap_or_default();
-        can_start(&self.name, kind, self.gui_kind(cx), cli).err()
+    /// 依 [`can_start`] 判斷不能開始作業的原因。
+    fn blocked(&self, cx: &App) -> Option<&'static str> {
+        can_start(self.gui_kind(cx)).err()
     }
 
     /// 不能移除的原因。
@@ -589,7 +571,7 @@ impl JobView {
         } else if self.ops.read(cx).exporting(&self.name) {
             Some("此 job 正在建立備份包")
         } else {
-            self.blocked(OpKind::Remove, cx)
+            self.blocked(cx)
         }
     }
 
@@ -692,14 +674,13 @@ impl JobView {
         });
     }
 
-    /// 交給 [`OpsState::start_remove`]（移除前重新讀一次 CLI 執行中的任務）。成功後由
-    /// `ops_finished` 回到總覽，失敗時顯示在錯誤框並重讀頁面。
+    /// 交給 [`OpsState::start_remove`]。成功後由 `ops_finished` 回到總覽，失敗時顯示在錯誤框並重讀頁面。
     fn remove(&mut self, cx: &mut Context<Self>) {
         self._remove_input_sub = None;
         if let Some(why) = self.remove_blocked(cx) {
             return self.set_notice(why, cx);
         }
-        self.start_with(OpKind::Remove, cx, |ops, job, cli, cx| ops.start_remove(job, cli, cx));
+        self.start_with(OpKind::Remove, cx, |ops, job, cx| ops.start_remove(job, cx));
     }
 
     fn go(screen: Screen) -> impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) {
@@ -821,7 +802,7 @@ impl JobView {
     /// 可啟動時為一般按鈕；被 [`can_start`] 擋下時停用，滑過顯示原因。
     /// 備份、維護的排程等待中時文字改為 `排程等待中`。
     fn op_button(&self, kind: OpKind, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
-        let blocked = self.blocked(kind, cx);
+        let blocked = self.blocked(cx);
         let text = match kind {
             OpKind::Backup => scheduler::run_now_label(cx, &self.name, TaskKind::Backup, label),
             OpKind::Maintain => scheduler::run_now_label(cx, &self.name, TaskKind::Maintain, label),
@@ -843,28 +824,28 @@ impl JobView {
 
     fn ops_bar(&self, cx: &mut Context<Self>) -> Div {
         let gui = self.ops.read(cx).running(&self.name).map(|r| (r.kind, r.progress));
-        let cli = self.page.as_ref().map(|p| p.row.running.clone()).unwrap_or_default();
-        let cli_of = |kind: TaskKind| cli.iter().find(|t| t.kind == kind).map(|t| t.id.clone());
+        // 執行中標記在作業執行緒建立任務後才出現；頁面還沒重讀到時進任務頁不選取
+        let running = self.page.as_ref().map(|p| p.row.running.clone()).unwrap_or_default();
+        let task_of = |kind: TaskKind| running.iter().find(|t| t.kind == kind).map(|t| t.id.clone());
 
-        let gui_backup = gui.filter(|(k, _)| *k == OpKind::Backup).map(|(_, p)| p);
-        let cli_backup = running_backup(&cli).map(|t| t.id.clone());
-        let backup = if gui_backup.is_some() || cli_backup.is_some() {
-            let (label, pct) = backup_run_label(gui_backup);
-            run_button("backup-run", label, pct, self.tasks_screen(cli_backup), cx)
-        } else {
-            self.op_button(OpKind::Backup, "立即備份", cx)
+        let backup = match gui.filter(|(k, _)| *k == OpKind::Backup) {
+            Some((_, progress)) => {
+                let (label, pct) = backup_run_label(progress);
+                run_button("backup-run", label, pct, self.tasks_screen(task_of(TaskKind::Backup)), cx)
+            }
+            None => self.op_button(OpKind::Backup, "立即備份", cx),
         };
 
-        let cli_maint = cli_of(TaskKind::Maintain);
-        let maint = if gui.is_some_and(|(k, _)| k == OpKind::Maintain) || cli_maint.is_some() {
-            run_button("maint-run", "⟳ 維護中".into(), 0., self.tasks_screen(cli_maint), cx)
+        let maint = if gui.is_some_and(|(k, _)| k == OpKind::Maintain) {
+            let screen = self.tasks_screen(task_of(TaskKind::Maintain));
+            run_button("maint-run", "⟳ 維護中".into(), 0., screen, cx)
         } else {
             self.op_button(OpKind::Maintain, "立即維護", cx)
         };
 
-        let cli_verify = cli_of(TaskKind::Verify);
-        let verify = if gui.is_some_and(|(k, _)| k == OpKind::Verify) || cli_verify.is_some() {
-            run_button("verify-run", "⟳ verify 中".into(), 0., self.tasks_screen(cli_verify), cx)
+        let verify = if gui.is_some_and(|(k, _)| k == OpKind::Verify) {
+            let screen = self.tasks_screen(task_of(TaskKind::Verify));
+            run_button("verify-run", "⟳ verify 中".into(), 0., screen, cx)
         } else {
             self.op_button(OpKind::Verify, "verify", cx)
         };
@@ -903,7 +884,7 @@ impl JobView {
                 // adopt_repo 不覆寫既有的密碼檔
                 Some("已有 init 產生的密碼檔；如需沿用其他 repository，請先移除此 job 再重新建立")
             } else {
-                self.blocked(OpKind::Adopt, cx)
+                self.blocked(cx)
             };
             let adopt = Button::new("adopt")
                 .small()

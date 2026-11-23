@@ -1,16 +1,16 @@
-//! `doctor`：檢查所有 job，不寫入任何東西（DESIGN.md §8）。
+//! `doctor`：檢查 job，不寫入任何東西（DESIGN.md §8）。
 //!
 //! 每一項檢查都對應一種「rustic 不會報錯、但備份悄悄失效」的狀況。
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 
 use crate::paths::Layout;
 use crate::profile::check_repository;
 use crate::rustic::{Rustic, Status};
 
-use super::{each, load_job, load_profile};
+use super::{load_job, load_profile};
 
-/// 一項檢查的結果。`doctor` 以 ✔／✘／· 印出；GUI 以同樣三種狀態顯示。
+/// 一項檢查的結果。GUI 以 ✔／✘／· 三種狀態顯示。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Check {
     /// 通過；內容是檢查項目的名稱。
@@ -167,35 +167,6 @@ fn run_checks(layout: &Layout, name: &str) -> JobChecks {
     JobChecks { checks: checks.take(), rustic_ran }
 }
 
-pub fn doctor(layout: &Layout, only: Option<&str>) -> Result<()> {
-    let mut problems = 0usize;
-
-    for name in each(layout, only)? {
-        println!("── {name} ──");
-        let r = run_checks(layout, &name);
-        for c in &r.checks {
-            match c {
-                Check::Ok(label) => println!("  ✔ {label}"),
-                Check::Problem(text) => {
-                    problems += 1;
-                    println!("  ✘ {text}");
-                }
-                Check::Note(text) => println!("  · {text}"),
-            }
-        }
-        if r.rustic_ran {
-            Rustic::new(layout, &name).warn_if_too_old()?;
-        }
-        println!();
-    }
-
-    if problems > 0 {
-        bail!("發現 {problems} 個問題");
-    }
-    println!("一切正常。");
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,7 +176,7 @@ mod tests {
         checks.iter().any(|c| matches!(c, Check::Problem(t) if t.contains(needle)))
     }
 
-    /// 失敗代表 GUI 看到的檢查結果跟 CLI 印的不一樣（少了問題或把問題當成正常）。
+    /// 失敗代表檢查結果少了問題或把問題當成正常。
     #[test]
     fn check_job_reports_problems_doctor_prints() {
         let _rustic = FakeRustic::new(&["rustic 0.9.0"], &[], 0);

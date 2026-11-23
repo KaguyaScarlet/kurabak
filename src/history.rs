@@ -21,7 +21,6 @@ pub(crate) const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 #[serde(rename_all = "lowercase")]
 pub enum TaskKind {
     Init,
-    Seed,
     Backup,
     Maintain,
     Verify,
@@ -31,7 +30,6 @@ impl TaskKind {
     pub fn as_str(self) -> &'static str {
         match self {
             TaskKind::Init => "init",
-            TaskKind::Seed => "seed",
             TaskKind::Backup => "backup",
             TaskKind::Maintain => "maintain",
             TaskKind::Verify => "verify",
@@ -41,7 +39,6 @@ impl TaskKind {
     pub fn label(self) -> &'static str {
         match self {
             TaskKind::Init => "init",
-            TaskKind::Seed => "seed",
             TaskKind::Backup => "備份",
             TaskKind::Maintain => "維護",
             TaskKind::Verify => "verify",

@@ -12,7 +12,6 @@ use gpui_kit::*;
 use jiff::civil::DateTime;
 use rustic_helper::history::TaskKind;
 use rustic_helper::paths::Layout;
-use rustic_helper::task::RunningTask;
 
 use crate::app::AppState;
 use crate::applog;
@@ -27,8 +26,7 @@ use crate::ui::scheduler::{self, SlotView, slot_text};
 use crate::ui::{Back, NavEvent, Screen, hover_fade};
 
 pub(crate) const REFRESH_EVERY: Duration = Duration::from_secs(30);
-/// 輪詢間隔：有任務執行中時每次都重讀，閒置時只比對 [`fingerprint`]，
-/// 讓 CLI 任務的開始與結束及時反映在畫面上。
+/// 輪詢間隔：有任務執行中時每次都重讀，閒置時只比對 [`fingerprint`]。
 pub(crate) const BUSY_REFRESH_EVERY: Duration = Duration::from_secs(2);
 
 const JOB_W: f32 = 9.375;
@@ -87,27 +85,9 @@ fn next_backup_text(
     (tone, short.to_string(), Some(full))
 }
 
-/// 任務按鈕上的 ⟳N：所有 job 執行中的任務數。GUI 啟動的備份、維護、verify 也會留下執行中
-/// 標記（`rows[].running`），只在標記還沒出現時另外計入；空間用量、沿用、移除不是任務，不計。
-fn running_count(rows: &[JobRow], gui: impl Fn(&str) -> Option<OpKind>) -> usize {
-    rows.iter()
-        .map(|r| {
-            let gui_extra = gui(&r.name).is_some_and(|k| {
-                k.is_task() && !r.running.iter().any(|t| same_kind(k, t.kind))
-            });
-            r.running.len() + usize::from(gui_extra)
-        })
-        .sum()
-}
-
-fn same_kind(op: OpKind, t: TaskKind) -> bool {
-    match op {
-        OpKind::Backup => matches!(t, TaskKind::Backup | TaskKind::Seed),
-        OpKind::Maintain => t == TaskKind::Maintain,
-        OpKind::Verify => t == TaskKind::Verify,
-        OpKind::Init => t == TaskKind::Init,
-        OpKind::Usage | OpKind::Adopt | OpKind::Remove | OpKind::Export => false,
-    }
+/// 任務按鈕上的 ⟳N：所有 job 執行中的任務數；空間用量、沿用、移除不是任務，不計。
+fn running_count(rows: &[JobRow], running: impl Fn(&str) -> Option<OpKind>) -> usize {
+    rows.iter().filter(|r| running(&r.name).is_some_and(OpKind::is_task)).count()
 }
 
 pub(crate) type Stamp = Option<(SystemTime, u64)>;
@@ -136,13 +116,11 @@ pub(crate) fn fingerprint(layout: &Layout) -> Fingerprint {
         .collect()
 }
 
-/// 備份執行中時按鈕的文字與填滿的百分比。`gui`：GUI 啟動的備份目前的進度；
-/// 備份由 CLI 啟動時為 `None`。
-pub(crate) fn backup_run_label(gui: Option<Option<BackupProgress>>) -> (String, f32) {
-    match gui {
-        Some(Some(p)) => (format!("⟳ 備份中 {:.0}%", p.percent), p.percent as f32),
-        Some(None) => ("⟳ 備份準備中…".to_string(), 0.),
-        None => ("⟳ 備份中".to_string(), 0.),
+/// 備份執行中時按鈕的文字與填滿的百分比。`progress`：rustic 尚未回報進度時為 `None`。
+pub(crate) fn backup_run_label(progress: Option<BackupProgress>) -> (String, f32) {
+    match progress {
+        Some(p) => (format!("⟳ 備份中 {:.0}%", p.percent), p.percent as f32),
+        None => ("⟳ 備份準備中…".to_string(), 0.),
     }
 }
 
@@ -183,12 +161,6 @@ pub(crate) fn run_button<V: EventEmitter<NavEvent>>(
         .child(div().relative().truncate().child(label))
         .on_click(cx.listener(move |_, _, _, cx| cx.emit(NavEvent::Go(screen.clone()))))
         .into_any_element()
-}
-
-pub(crate) fn running_backup(running: &[RunningTask]) -> Option<&RunningTask> {
-    running
-        .iter()
-        .find(|t| matches!(t.kind, TaskKind::Backup | TaskKind::Seed))
 }
 
 /// 列上錯誤圖示的提示（一句話）與完整內容；沒有錯誤時為 `None`。
@@ -272,8 +244,8 @@ impl Overview {
         self.ops.read(cx).any_running() || self.rows.iter().any(|r| !r.running.is_empty())
     }
 
-    /// 每 [`BUSY_REFRESH_EVERY`] 一次。閒置時只比對 [`fingerprint`]，CLI 的任務
-    /// 開始或結束時檔案會變，下一次 tick 就重讀，不必等滿 [`REFRESH_EVERY`]。
+    /// 每 [`BUSY_REFRESH_EVERY`] 一次。閒置時只比對 [`fingerprint`]，任務開始或結束時檔案會變，
+    /// 下一次 tick 就重讀，不必等滿 [`REFRESH_EVERY`]。
     fn tick(&mut self, cx: &mut Context<Self>) {
         if self.busy(cx) || self.last_refresh.elapsed() >= REFRESH_EVERY {
             return self.refresh(cx);
@@ -350,19 +322,7 @@ impl Overview {
 
     /// 被擋下或無法啟動時，原因顯示在上方的提示列。
     fn start_op(&mut self, job: String, kind: OpKind, cx: &mut Context<Self>) {
-        let cli = match &self.layout {
-            Some(layout) => match rustic_helper::task::running(&layout.job(&job)) {
-                Ok(cli) => cli,
-                Err(e) => {
-                    let msg = format!("{job}：無法讀取執行中的任務：{e:#}");
-                    applog::line(&msg);
-                    return self.set_notice(msg, cx);
-                }
-            },
-            // 交給 OpsState::start 回報找不到資料目錄
-            None => vec![],
-        };
-        let res = self.ops.update(cx, |ops, cx| ops.start(job.clone(), kind, &cli, true, cx));
+        let res = self.ops.update(cx, |ops, cx| ops.start(job.clone(), kind, true, cx));
         match res {
             Ok(()) => self.refresh(cx),
             Err(e) => self.set_notice(format!("{job}：{}未啟動：{e}", kind.label()), cx),
@@ -581,8 +541,7 @@ impl Overview {
     fn backup_button(&self, ix: usize, row: &JobRow, cx: &mut Context<Self>) -> AnyElement {
         let name = row.name.clone();
         let gui = self.ops.read(cx).running(&name).filter(|r| r.kind == OpKind::Backup);
-        let cli = running_backup(&row.running);
-        if gui.is_none() && cli.is_none() {
+        let Some(gui) = gui else {
             return Button::new(("backup", ix))
                 .small()
                 .label(scheduler::run_now_label(cx, &name, TaskKind::Backup, "立即備份"))
@@ -590,11 +549,13 @@ impl Overview {
                     this.start_op(name.clone(), OpKind::Backup, cx)
                 }))
                 .into_any_element();
-        }
-        let (label, pct) = backup_run_label(gui.map(|r| r.progress));
+        };
+        let (label, pct) = backup_run_label(gui.progress);
+        // 執行中標記在作業執行緒建立任務後才出現；還沒重讀到時進任務頁不選取
+        let task = row.running.iter().find(|t| t.kind == TaskKind::Backup);
         let screen = Screen::Tasks {
             job: Some(name),
-            select: cli.map(|t| t.id.clone()),
+            select: task.map(|t| t.id.clone()),
             back: Back::Overview,
         };
         run_button(("backup-run", ix), label, pct, screen, cx)
@@ -767,17 +728,7 @@ mod tests {
     use super::*;
     use crate::model::overview::MaintState;
 
-    fn task(kind: TaskKind) -> RunningTask {
-        RunningTask {
-            id: format!("{}-1", kind.as_str()),
-            kind,
-            started: "2026-11-09 03:00:00".into(),
-            log: "logs/x.log".into(),
-            manual: false,
-        }
-    }
-
-    fn row(name: &str, running: Vec<RunningTask>) -> JobRow {
+    fn row(name: &str) -> JobRow {
         JobRow {
             name: name.into(),
             errors: vec![],
@@ -785,7 +736,7 @@ mod tests {
             last_success: None,
             stale: false,
             maint: MaintState::Never,
-            running,
+            running: vec![],
             latest_failed: false,
             bad_lines: 0,
             backup_schedule: None,
@@ -796,27 +747,21 @@ mod tests {
         }
     }
 
-    /// 失敗代表任務按鈕的 ⟳N 把 GUI 啟動、已留下執行中標記的任務算了兩次，
-    /// 漏算標記還沒出現的 GUI 操作，或把空間用量算成任務。
+    /// 失敗代表任務按鈕的 ⟳N 漏算執行中的作業，或把空間用量算成任務。
     #[::core::prelude::v1::test]
-    fn running_count_merges_gui_and_markers() {
-        let rows = [
-            row("a", vec![task(TaskKind::Backup)]),
-            row("b", vec![task(TaskKind::Maintain)]),
-            row("c", vec![]),
-            row("d", vec![]),
-        ];
-        let gui = |job: &str| match job {
+    fn running_count_skips_non_tasks() {
+        let rows = [row("a"), row("b"), row("c"), row("d")];
+        let running = |job: &str| match job {
             "a" => Some(OpKind::Backup),
             "c" => Some(OpKind::Verify),
             "d" => Some(OpKind::Usage),
             _ => None,
         };
-        assert_eq!(running_count(&rows, gui), 3);
-        assert_eq!(running_count(&rows, |_| None), 2);
+        assert_eq!(running_count(&rows, running), 2);
+        assert_eq!(running_count(&rows, |_| None), 0);
     }
 
-    /// 失敗代表 CLI 的任務開始或結束時，閒置中的總覽要等滿 30 秒才更新。
+    /// 失敗代表任務開始或結束時，閒置中的總覽要等滿 30 秒才更新。
     #[::core::prelude::v1::test]
     fn fingerprint_changes_on_task_start_and_finish() {
         let dir = tempfile::tempdir().unwrap();
@@ -838,7 +783,7 @@ mod tests {
     /// 或多行的錯誤整段塞進提示的那一句話。
     #[::core::prelude::v1::test]
     fn row_errors_include_bad_lines() {
-        let mut r = row("j", vec![]);
+        let mut r = row("j");
         assert_eq!(row_error_text(&r, None), None);
         r.bad_lines = 2;
         let (summary, detail) = row_error_text(&r, Some(PathBuf::from("h.jsonl"))).unwrap();

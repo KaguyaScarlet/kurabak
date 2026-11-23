@@ -13,16 +13,10 @@ license = "MIT"
 name = "rustic_helper"
 path = "src/lib.rs"
 
-[[bin]]
-name = "rustic-helper"
-path = "src/main.rs"
-
 [dependencies]
 anyhow = "1"
-clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
-inquire = "0.7"
 directories = "6"
 age = "0.11"
 tar = "0.4"

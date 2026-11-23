@@ -81,15 +81,14 @@ fn errors_text(errors: &[String]) -> Option<String> {
     }
 }
 
-/// 能從任務頁重試的種類（GUI 能啟動的任務）。
-fn retry_kind(kind: TaskKind) -> Option<OpKind> {
+/// 從任務頁重試時啟動的作業。
+fn retry_kind(kind: TaskKind) -> OpKind {
     match kind {
-        TaskKind::Backup => Some(OpKind::Backup),
-        TaskKind::Maintain => Some(OpKind::Maintain),
-        TaskKind::Verify => Some(OpKind::Verify),
+        TaskKind::Backup => OpKind::Backup,
+        TaskKind::Maintain => OpKind::Maintain,
+        TaskKind::Verify => OpKind::Verify,
         // init 沿用已存在的密碼檔，重試不會換掉密碼
-        TaskKind::Init => Some(OpKind::Init),
-        TaskKind::Seed => None,
+        TaskKind::Init => OpKind::Init,
     }
 }
 
@@ -507,22 +506,8 @@ impl TasksView {
             return;
         };
         let (job, task_kind) = (item.job.clone(), item.kind);
-        let Some(kind) = retry_kind(task_kind) else {
-            return;
-        };
-        let cli = match &self.layout {
-            Some(layout) => match rustic_helper::task::running(&layout.job(&job)) {
-                Ok(cli) => cli,
-                Err(e) => {
-                    let msg = format!("{job}：無法讀取執行中的任務：{e:#}");
-                    applog::line(&msg);
-                    return self.set_notice(msg, cx);
-                }
-            },
-            // 交給 OpsState::start 回報找不到資料目錄
-            None => vec![],
-        };
-        let res = self.ops.update(cx, |ops, cx| ops.start(job.clone(), kind, &cli, true, cx));
+        let kind = retry_kind(task_kind);
+        let res = self.ops.update(cx, |ops, cx| ops.start(job.clone(), kind, true, cx));
         match res {
             Ok(()) => {
                 self.notice = None;
@@ -579,7 +564,7 @@ impl TasksView {
 
     /// GUI 啟動的備份的進度（百分比）；其他任務為 `None`。
     fn gui_progress(&self, it: &TaskItem, cx: &App) -> Option<f64> {
-        if it.state != TaskState::Running || !matches!(it.kind, TaskKind::Backup | TaskKind::Seed) {
+        if it.state != TaskState::Running || it.kind != TaskKind::Backup {
             return None;
         }
         let run = self.ops.read(cx).running(&it.job)?;
@@ -820,14 +805,14 @@ impl TasksView {
                     .child(pair("來源", source, source_color))
                     .child(pair(result_label, result.unwrap_or_else(|| "—".into()), fg)),
             );
-        let can_retry = is_failure(it.state) && retry_kind(it.kind).is_some();
+        let can_retry = is_failure(it.state);
         // 任務紀錄不知道是哪個程式啟動的；同一個 job 正在跑同種的 GUI 作業，就當成是它。
         let gui_run = it.state == TaskState::Running
             && self
                 .ops
                 .read(cx)
                 .running(&it.job)
-                .is_some_and(|r| retry_kind(it.kind) == Some(r.kind));
+                .is_some_and(|r| retry_kind(it.kind) == r.kind);
         let abort = gui_run.then(|| OpsState::abort_button(&self.ops, &it.job, cx)).flatten();
         let tools = h_flex()
             .gap_2()
@@ -1018,15 +1003,14 @@ mod tests {
         assert_eq!(scroll_target(&rows, 9), 8);
     }
 
-    /// 失敗代表重試出現在 GUI 無法啟動的任務上、失敗的 init 不能從任務頁重試，
+    /// 失敗代表重試啟動的作業與任務種類不符、失敗的 init 不能從任務頁重試，
     /// 或打開失敗的任務時 log 沒有捲到第一個錯誤行。
     #[::core::prelude::v1::test]
     fn retry_kinds_and_jumps() {
-        assert_eq!(retry_kind(TaskKind::Backup), Some(OpKind::Backup));
-        assert_eq!(retry_kind(TaskKind::Maintain), Some(OpKind::Maintain));
-        assert_eq!(retry_kind(TaskKind::Verify), Some(OpKind::Verify));
-        assert_eq!(retry_kind(TaskKind::Seed), None);
-        assert_eq!(retry_kind(TaskKind::Init), Some(OpKind::Init));
+        assert_eq!(retry_kind(TaskKind::Backup), OpKind::Backup);
+        assert_eq!(retry_kind(TaskKind::Maintain), OpKind::Maintain);
+        assert_eq!(retry_kind(TaskKind::Verify), OpKind::Verify);
+        assert_eq!(retry_kind(TaskKind::Init), OpKind::Init);
         assert_eq!(jump_for(TaskState::Failed), Jump::FirstError);
         assert_eq!(jump_for(TaskState::Crashed), Jump::FirstError);
         assert_eq!(jump_for(TaskState::Running), Jump::Bottom);

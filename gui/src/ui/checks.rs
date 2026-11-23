@@ -65,7 +65,7 @@ impl ChecksView {
         .detach();
     }
 
-    /// 清單的純文字（與 CLI `doctor` 相同的 ✔／✘／· 前綴），給「複製」用。
+    /// 清單的純文字（✔／✘／· 前綴），給「複製」用。
     fn plain_text(checks: &[Check]) -> String {
         checks
             .iter()

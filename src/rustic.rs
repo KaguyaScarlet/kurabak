@@ -110,7 +110,7 @@ impl Rustic {
             exe: exe_path(),
             profile: layout.rustic_profile(name),
             paths: layout.job(name),
-            reporter: report::terminal(),
+            reporter: report::discard(),
             task: None,
             cancel: None,
         }
@@ -170,7 +170,7 @@ impl Rustic {
             bail!(
                 "rustic 設定檔 {} 不存在。\n\
                  rustic 不會因此報錯，它會帶著預設值繼續跑，備份到完全不同的地方。\n\
-                 它是 `rustic-helper new` 建立的；被移走或改名了嗎？",
+                 該檔案於新增 job 時建立，可能已被移動或改名。",
                 self.profile.display()
             );
         }
@@ -340,17 +340,10 @@ impl Rustic {
             .ok_or_else(|| anyhow!("看不懂 rustic --version 的輸出：{text:?}"))
     }
 
-    /// 版本低於 [`MIN_RUSTIC_VERSION`] 就警告（DESIGN.md §13 防護 3）。
+    /// 版本低於 [`MIN_RUSTIC_VERSION`] 或查不到版本時的警告文字；版本正常則為 `None`
+    /// （DESIGN.md §13 防護 3）。
     ///
     /// 只警告不中止：版本字串的形式由 rustic 決定，比對失敗不該讓備份停擺。
-    pub fn warn_if_too_old(&self) -> Result<()> {
-        if let Some(w) = self.version_warning() {
-            eprintln!("{w}");
-        }
-        Ok(())
-    }
-
-    /// 版本過舊或查不到版本時的警告文字；版本正常則為 `None`。
     pub fn version_warning(&self) -> Option<String> {
         let min = MIN_RUSTIC_VERSION;
         let found = match self.version() {
@@ -401,42 +394,7 @@ pub fn exe_path() -> PathBuf {
     PathBuf::from("rustic")
 }
 
-/// 該不該重試，以及等多久。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Retry {
-    /// 撞到每日上傳配額。等待數小時後重試，重試間隔見 `verbs::seed`。
-    AfterQuotaReset,
-    /// 暫時性故障（網路、5xx、逾時），短暫等待後重試。
-    Soon,
-    /// 重試不會有幫助（密碼錯、remote 不存在、來源路徑不對）。
-    Never,
-}
-
-/// 從 rustic／rclone 的輸出判斷失敗性質（供 `seed` 的重試迴圈用）。
-///
-/// 判斷依據是 rclone 印出的 Google API 錯誤原因字串。認錯了的後果是多等幾小時
-/// 或多試一次，所以這裡寧可保守：認不出來的一律當成可短暫重試。
-pub fn classify_failure(stderr: &str) -> Retry {
-    let lower = stderr.to_lowercase();
-    if contains_any(&lower, FATAL)
-        || contains_any(&lower, REMOTE_MISSING)
-        || contains_any(&lower, AUTH)
-    {
-        return Retry::Never;
-    }
-    if contains_any(&lower, QUOTA) {
-        return Retry::AfterQuotaReset;
-    }
-    Retry::Soon
-}
-
-/// 以下各組字串全部是小寫，比對前 stderr 要先轉小寫。
-const FATAL: &[&str] = &[
-    "wrong password",
-    "no repository config file found",
-    "password is required",
-    "is not a directory",
-];
+// 以下各組字串全部是小寫，比對前 stderr 要先轉小寫。
 /// repo 密碼錯誤。rustic 0.11.4 印的是錯誤碼 C002 的說明，不含 `wrong password`。
 const WRONG_PASSWORD: &[&str] = &[
     "wrong password",
@@ -813,26 +771,6 @@ mod tests {
         assert!(!version_lt("1.0.0", "0.11.4"));
         // 看不懂的版本字串不該觸發警告。
         assert!(!version_lt("nightly", "0.11.4"));
-    }
-
-    /// 認錯 quota 會讓 seed 在密碼錯誤時每天重試一次，認錯 fatal 會讓它放棄一個
-    /// 只要等待就能完成的備份。
-    #[test]
-    fn failure_classification() {
-        assert_eq!(
-            classify_failure("Failed to copy: googleapi: Error 403: quotaExceeded"),
-            Retry::AfterQuotaReset
-        );
-        assert_eq!(
-            classify_failure("error: wrong password given"),
-            Retry::Never
-        );
-        assert_eq!(
-            classify_failure("connection reset by peer"),
-            Retry::Soon
-        );
-        // 進度輸出不該被當成失敗訊息的一部分而誤判。
-        assert_eq!(classify_failure(""), Retry::Soon);
     }
 
     /// 失敗代表使用者看到的是 rustic 的原文而不是一句話。

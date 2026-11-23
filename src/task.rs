@@ -440,7 +440,6 @@ fn parse_log_name(name: &str) -> Option<(String, u32, String)> {
     let kind = parts.next()?;
     if ![
         TaskKind::Init,
-        TaskKind::Seed,
         TaskKind::Backup,
         TaskKind::Maintain,
         TaskKind::Verify,

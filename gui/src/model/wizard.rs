@@ -79,7 +79,7 @@ impl Freq {
     }
 }
 
-/// 一組排程的表單值。沒選到的頻率的欄位保留 CLI wizard 的預設值，切換頻率時直接沿用。
+/// 一組排程的表單值。沒選到的頻率的欄位保留預設值，切換頻率時直接沿用。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScheduleForm {
     pub freq: Freq,
@@ -91,7 +91,7 @@ pub struct ScheduleForm {
 }
 
 impl ScheduleForm {
-    /// 各欄的預設值與 CLI wizard（`pick_schedule`）相同：每 N 天預設 3、每週預設週日、每月預設 1 號。
+    /// 各欄的預設值：每 N 天預設 3、每週預設週日、每月預設 1 號。
     pub fn from_schedule(s: &Schedule) -> Self {
         let mut form = Self {
             freq: Freq::Daily,
@@ -171,7 +171,7 @@ pub enum Field {
     RepoPath,
 }
 
-/// remote 欄位的值，去掉前後空白與結尾的 `:`（同 CLI 的 `pick_remote`）。
+/// remote 欄位的值，去掉前後空白與結尾的 `:`。
 fn remote_name(raw: &str) -> &str {
     raw.trim().trim_end_matches(':')
 }
@@ -246,7 +246,7 @@ mod tests {
     use rustic_helper::job::Schedule;
     use rustic_helper::verbs::new::default_maintain;
 
-    /// 失敗代表精靈產出的排程跟 CLI wizard 的預設不同，或錯誤輸入被接受。
+    /// 失敗代表精靈產出的排程跟原排程不同，或錯誤輸入被接受。
     #[test]
     fn schedule_form_round_trip_and_errors() {
         let s = Schedule::parse("weekly sun 04:00").unwrap();
@@ -271,7 +271,7 @@ mod tests {
     }
 
     /// 失敗代表各頻率的表單值轉不回同一個排程、錯誤訊息不是函式庫的字句，
-    /// 或表單的預設值跟 CLI wizard 不同（每 N 天 3、每週週日、每月 1 號）。
+    /// 或表單的預設值不是每 N 天 3、每週週日、每月 1 號。
     #[test]
     fn schedule_form_every_frequency() {
         for raw in ["daily 02:00", "every 3 days 02:00", "weekly mon,thu 23:30", "monthly 28 00:05"] {

@@ -1,7 +1,6 @@
 //! 各動詞的實作（DESIGN.md §8）。
 
 pub mod doctor;
-pub mod manage;
 pub mod new;
 pub mod portable;
 pub mod run;
@@ -22,10 +21,7 @@ pub fn load_job(layout: &Layout, name: &str) -> Result<Job> {
 pub fn require_job_dir(layout: &Layout, name: &str) -> Result<()> {
     let path = layout.job(name).helper_file();
     if !path.is_file() {
-        bail!(
-            "找不到 job {name:?}（{} 不存在）。\n用 `rustic-helper list` 看現有的 job。",
-            path.display()
-        );
+        bail!("找不到 job {name:?}（{} 不存在）。", path.display());
     }
     Ok(())
 }
@@ -41,43 +37,6 @@ pub fn load_profile(layout: &Layout, name: &str) -> Result<Profile> {
         );
     }
     Profile::load(&path).with_context(|| format!("job {name}"))
-}
-
-/// 解析 `--job`。只有一個 job 時可以省略。
-pub fn resolve_name(layout: &Layout, arg: Option<&str>) -> Result<String> {
-    if let Some(name) = arg {
-        crate::job::validate_name(name)?;
-        return Ok(name.to_string());
-    }
-    let names = layout.job_names()?;
-    match names.len() {
-        0 => bail!(
-            "還沒有任何 job。用 `rustic-helper new` 建立一個。\n（jobs 目錄：{}）",
-            layout.jobs_dir().display()
-        ),
-        1 => Ok(names.into_iter().next().expect("剛檢查過長度")),
-        _ => bail!(
-            "有多個 job，請用 --job 指定其中一個：{}",
-            names.join("、")
-        ),
-    }
-}
-
-/// 對所有 job 或指定的單一 job 執行。
-pub fn each(layout: &Layout, only: Option<&str>) -> Result<Vec<String>> {
-    match only {
-        Some(name) => {
-            crate::job::validate_name(name)?;
-            Ok(vec![name.to_string()])
-        }
-        None => {
-            let names = layout.job_names()?;
-            if names.is_empty() {
-                bail!("還沒有任何 job。用 `rustic-helper new` 建立一個。");
-            }
-            Ok(names)
-        }
-    }
 }
 
 /// rclone 現在認得哪些 remote。
@@ -104,14 +63,4 @@ pub fn rclone_remotes(rclone_config: Option<&str>) -> Result<Vec<String>> {
         .map(|l| l.trim().trim_end_matches(':').to_string())
         .filter(|l| !l.is_empty())
         .collect())
-}
-
-/// 問一個 yes/no。非互動環境（排程）一律當成否。
-pub fn confirm(prompt: &str, default_yes: bool) -> Result<bool> {
-    if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-        return Ok(false);
-    }
-    Ok(inquire::Confirm::new(prompt)
-        .with_default(default_yes)
-        .prompt()?)
 }

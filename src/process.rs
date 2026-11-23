@@ -7,17 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
 
-static HIDE_CONSOLES: AtomicBool = AtomicBool::new(false);
-
-/// GUI 啟動時呼叫一次。之後 Windows 上的子行程帶 CREATE_NO_WINDOW（0x08000000）。
-///
-/// 只能是 opt-in，不得改成預設開啟：子行程不掛主控台時，CLI 按 Ctrl+C 不會傳到 rustic
-/// （Rust std `CommandExt::creation_flags` 文件、Win32 Process Creation Flags）。
-pub fn hide_child_consoles() {
-    HIDE_CONSOLES.store(true, Ordering::SeqCst);
-}
-
-/// 所有呼叫外部程式的地方都改用它建立 Command。
+/// 所有呼叫外部程式的地方都改用它建立 Command。Windows 上的子行程帶 CREATE_NO_WINDOW，
+/// GUI 執行 rustic、rclone 時不會跳出主控台視窗。
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     #[allow(unused_mut)]
     let mut cmd = Command::new(program);
@@ -25,9 +16,7 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        if HIDE_CONSOLES.load(Ordering::SeqCst) {
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
+        cmd.creation_flags(CREATE_NO_WINDOW);
     }
     cmd
 }

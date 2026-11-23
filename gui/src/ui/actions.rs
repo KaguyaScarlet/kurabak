@@ -11,7 +11,7 @@ use rustic_helper::process::Cancel;
 use rustic_helper::report::{Reporter, Stream};
 use rustic_helper::verbs::portable::export_to;
 use rustic_helper::verbs::run::{
-    BackupOpts, adopt_repo, backup_with, init_with, maintain_with, remove_job, verify_with,
+    adopt_repo, backup_with, init_with, maintain_with, remove_job, verify_with,
 };
 use smol::channel::{Receiver, Sender, unbounded};
 
@@ -20,7 +20,7 @@ use crate::model::progress::{BackupProgress, parse_progress_line};
 use crate::model::query::{RepoUsage, repo_usage};
 use crate::ui::ops::OpKind;
 
-/// 與 CLI `verify` 的預設值相同（設計 §5.4）
+/// verify 每次比對的檔案數（設計 §5.4）
 pub const VERIFY_COUNT: usize = 5;
 
 pub enum OpEvent {
@@ -62,12 +62,7 @@ pub fn spawn(
         OpKind::Usage => repo_usage(&layout, &job).map(|u| {
             let _ = tx.try_send(OpEvent::Usage(u));
         }),
-        OpKind::Backup => backup_with(
-            &layout,
-            &job,
-            BackupOpts { dry_run: false, json_progress: true, manual, cancel },
-            reporter,
-        ),
+        OpKind::Backup => backup_with(&layout, &job, manual, cancel, reporter),
         OpKind::Maintain => maintain_with(&layout, &job, manual, cancel, reporter),
         OpKind::Init => init_with(&layout, &job, manual, cancel, reporter),
         OpKind::Verify => verify_with(&layout, &job, VERIFY_COUNT, manual, cancel, reporter),

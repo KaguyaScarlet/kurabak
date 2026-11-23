@@ -316,15 +316,14 @@ impl Scheduler {
             return;
         };
         let schedule = if kind == TaskKind::Backup { &j.backup } else { &j.maintain };
-        let (job, cli) = (input.name.clone(), input.running.as_slice());
+        let job = input.name.clone();
         let key = (job.clone(), kind);
         if self.fired.get(&key) == Some(&slot) {
             return;
         }
         let op = op_kind(kind);
         let at = slot.strftime("%Y-%m-%d %H:%M");
-        let gui = self.ops.read(cx).running(&job).map(|r| r.kind);
-        if let Err(reason) = can_start(&job, op, gui, cli) {
+        if let Err(reason) = can_start(self.ops.read(cx).running(&job).map(|r| r.kind)) {
             if self.pending.insert(key.clone(), slot) != Some(slot) {
                 applog::line(&format!("排程：{job} {at} 的{}等待中：{reason}", op.label()));
             }
@@ -336,7 +335,7 @@ impl Scheduler {
         // 作業以現在為新基準；不必等下一次 tick 才把等待中或已過的時刻換掉
         self.views.insert(key, SlotView::Next(first_slot(schedule, now, now, None)));
         applog::line(&format!("排程：{job} 開始 {at} 的{}", op.label()));
-        let res = self.ops.update(cx, |ops, cx| ops.start(job.clone(), op, cli, false, cx));
+        let res = self.ops.update(cx, |ops, cx| ops.start(job.clone(), op, false, cx));
         if let Err(e) = res {
             applog::line(&format!("排程：{job} {at} 的{}無法啟動：{e}", op.label()));
         }
@@ -568,7 +567,7 @@ mod tests {
         assert_eq!(text(None, Err("排程器沒有回應".into())), (Some(Tone::Bad), "✘ 排程器異常：排程器沒有回應".into()));
     }
 
-    /// 失敗代表被 CLI 任務擋下的排程被丟掉或執行兩次。
+    /// 失敗代表被執行中的作業擋下的排程被丟掉或執行兩次。
     #[::core::prelude::v1::test]
     fn blocked_slot_waits_then_runs_once() {
         let since = datetime(2026, 11, 9, 0, 0, 0, 0);

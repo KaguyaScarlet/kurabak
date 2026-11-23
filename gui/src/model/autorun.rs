@@ -16,14 +16,7 @@ pub enum Decision {
     Due { slot: DateTime },
 }
 
-fn same_group(want: TaskKind, got: TaskKind) -> bool {
-    match want {
-        TaskKind::Backup => matches!(got, TaskKind::Backup | TaskKind::Seed),
-        _ => want == got,
-    }
-}
-
-/// `kind` 最近一次開始的時間，手動、排程、執行中的都算；`Backup` 連 `Seed` 一併計入。
+/// `kind` 最近一次開始的時間，手動、排程、執行中的都算。
 /// 都沒有時回 `fallback`。
 pub fn base_time(
     history: &[TaskRecord],
@@ -31,8 +24,8 @@ pub fn base_time(
     kind: TaskKind,
     fallback: DateTime,
 ) -> DateTime {
-    let done = history.iter().filter(|r| same_group(kind, r.kind)).map(|r| &r.started);
-    let live = running.iter().filter(|r| same_group(kind, r.kind)).map(|r| &r.started);
+    let done = history.iter().filter(|r| r.kind == kind).map(|r| &r.started);
+    let live = running.iter().filter(|r| r.kind == kind).map(|r| &r.started);
     done.chain(live).filter_map(|s| parse(s)).max().unwrap_or(fallback)
 }
 
@@ -165,11 +158,11 @@ mod tests {
         );
     }
 
-    /// 失敗代表手動執行或 CLI 正在跑的任務沒有被當成「已開始」，排程會重複執行。
+    /// 失敗代表手動執行或執行中的任務沒有被當成「已開始」，排程會重複執行。
     #[::core::prelude::v1::test]
     fn running_task_counts_as_started() {
         let history = [rec(TaskKind::Backup, "2026-11-08 03:00:00")];
-        let run = [running(TaskKind::Seed, "2026-11-09 02:50:00")];
+        let run = [running(TaskKind::Backup, "2026-11-09 02:50:00")];
         let fallback = datetime(2026, 1, 1, 0, 0, 0, 0);
         assert_eq!(
             base_time(&history, &run, TaskKind::Backup, fallback),

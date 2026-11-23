@@ -1,13 +1,14 @@
 # rustic-helper
 
-Windows 上的 [rustic](https://rustic.cli.rs/) 備份工作管理工具。rustic 負責備份本身，這個工具補上它沒有的部分：
+Windows 上的 [rustic](https://rustic.cli.rs/) 備份工作管理工具，是單一的圖形介面程式（`rustic-helper-gui.exe`）。
+rustic 負責備份本身，這個工具補上它沒有的部分：
 
-- 建立 job 的互動 wizard，附帶調校過的模板（Google Drive、本機磁碟、其他 rclone remote）
-- 首次全量上傳的重試迴圈（撞到 Drive 750 GB/日配額會自動等到隔天再繼續）
+- 建立 job 的精靈，附帶調校過的模板（Google Drive、本機磁碟、其他 rclone remote）
+- 常駐工作列，依各 job 的排程自動執行增量備份與定期維護
 - 還原演練：取回幾個檔案逐檔比對 SHA256
 - 把 repo 密碼與設定加密匯出，離線保存
-- `doctor`：抓出「rustic 不會報錯、但備份悄悄失效」的設定錯誤
-- 圖形介面（`rustic-helper-gui.exe`）：常駐工作列並依各 job 的排程自動執行增量備份與定期維護，也能看備份狀態、不用打指令就能還原檔案
+- 檢查設定：抓出「rustic 不會報錯、但備份悄悄失效」的設定錯誤
+- 看備份狀態、瀏覽快照並還原檔案
 
 設計決策與理由記在 [DESIGN.md](DESIGN.md)。
 
@@ -19,7 +20,7 @@ Windows 上的 [rustic](https://rustic.cli.rs/) 備份工作管理工具。rusti
 
 | 需要 | 說明 |
 |---|---|
-| `rustic-helper.exe` | 到 [Releases](../../releases) 下載，放到固定位置（例如 `C:\Tools\`）。也可以[自己編譯](#建置) |
+| `rustic-helper-gui.exe` | 到 [Releases](../../releases) 下載，放到固定位置（例如 `C:\Tools\`）。也可以[自己編譯](#建置) |
 | [rustic](https://github.com/rustic-rs/rustic/releases) 0.11.4 以上 | 放進 `PATH`，或用環境變數 `RUSTIC_HELPER_RUSTIC_EXE` 指定位置 |
 | [rclone](https://rclone.org/downloads/) | 備份到 Google Drive 或其他雲端時需要，放進 `PATH`。備份到本機磁碟／NAS 不需要 |
 
@@ -36,13 +37,7 @@ rclone lsd gdrive:     # 列得出目錄就代表授權成功
 repository、離線保存）。精靈到「確認並建立檔案」才會寫入檔案。已經有別台機器 export 出來的備份包時，
 改按總覽頁的「匯入」（見[換新機器](#還原)）。
 
-用命令列的做法（與精靈等價）：
-
-```
-rustic-helper new --job d-drive
-```
-
-精靈與 wizard 都會依序問：
+精靈會依序問：
 
 1. **模板**
 
@@ -60,9 +55,9 @@ rustic-helper new --job d-drive
    GUI 的排程步驟下方有預設收合的「進階」區，可以改 `[init]` 的 chunk-size、pack-size、
    pack-growfactor、compression 與 prune 的 max-unused。初值取自所選模板，init 欄位留空代表交給
    rustic 預設；回頭換模板時，沒改過的欄位會跟著換成新模板的值。init 參數只在建立新 repository
-   時用到，之後不能改；沿用既有 repository 時不會用到。CLI 的 wizard 不問這些，直接用模板的值。
+   時用到，之後不能改；沿用既有 repository 時不會用到。
 
-這一步只會產生兩個檔案，不會動到遠端：
+「確認並建立檔案」只會產生兩個檔案，不會動到遠端：
 
 | 檔案 | 內容 |
 |---|---|
@@ -73,82 +68,52 @@ rustic-helper new --job d-drive
 
 ### 3. 檢查
 
-GUI：job 頁按「檢查設定」。要改設定時，按「用編輯器開啟 rustic profile」或「用編輯器開啟 helper.toml」，存檔後再按「檢查設定」。
-CLI：
-
-```
-rustic-helper doctor --job d-drive
-```
+job 頁按「檢查設定」。要改設定時，按「用編輯器開啟 rustic profile」或「用編輯器開啟 helper.toml」，存檔後再按「檢查設定」。
 
 會檢查 label、密碼檔、repository 路徑、排除清單、來源路徑、rclone remote，並讓 rustic 驗證一次 profile。每次手改設定後都建議跑一次。
 
 ### 4. 建立 repository
 
-GUI：精靈的 repository 步驟選「建立新的 repository」後按「建立 repository」。精靈中途離開的話，到 job 頁按「建立 repository」。
+精靈的 repository 步驟選「建立新的 repository」後按「建立 repository」。精靈中途離開的話，到 job 頁按「建立 repository」。
+會產生隨機的 repo 密碼（存在 job 目錄的 `secrets\`），並在目的地建立 repository。
+
 repo 已經存在（例如重灌後）則在精靈選「沿用既有的 repository」再按「選擇原本的密碼檔…」，或在 job 頁按「沿用既有 repository…」，
 選原本的密碼檔。
-CLI：
 
-```
-rustic-helper init --job d-drive
-```
+### 5. 離線保存密碼
 
-產生隨機的 repo 密碼（存在 job 目錄的 `secrets\`），並在目的地建立 repository。
+精靈在 repository 步驟之後接著做（按「離線保存…」，或「稍後再做」）；也可以隨時到 job 頁按「離線保存…」。
+已經用別的方式保存過的話，在 job 頁按「我已經離線保存過」。沒做過的 job，總覽頁和 job 頁會一直顯示提醒。
 
-### 5. 首次全量上傳
+**這一步不能省。** repo 密碼遺失，資料就永遠無法還原。離線保存會把密碼、profile、`helper.toml`、排除清單與 rclone.conf 打包，
+用你設定的密碼加密成一個 `.tar.age` 檔案。換機器時在總覽頁按「匯入」還原（見[換新機器](#還原)）。
 
-```
-rustic-helper seed --job d-drive
-```
+### 6. 首次備份
 
-資料量大時會跑很久（Google Drive 每天約 750 GB 上傳上限）。遇到暫時性錯誤會自動重試；撞到每日配額時會等 6 小時再試。中斷後重跑，已上傳的資料不會重傳。
+建立 repository 後，排程時間到了就會開始備份；也可以在精靈最後一步或 job 頁按「立即備份」。
 
-### 6. 離線保存密碼
-
-GUI：精靈在 repository 步驟之後接著做（按「離線保存…」，或「稍後再做」）；也可以隨時到 job 頁按「離線保存…」。
-已經用別的方式保存過的話，在 job 頁按「我已經離線保存過」。
-沒做過的 job，總覽頁和 job 頁會一直顯示提醒。CLI：
-
-```
-rustic-helper export --job d-drive --to <離線位置，例如 USB 隨身碟>
-```
-
-**這一步不能省。** repo 密碼遺失，資料就永遠無法還原。`export` 會把密碼、profile、`helper.toml`、排除清單與 rclone.conf 打包，用你設定的密碼加密成一個 `.tar.age` 檔案。換機器時用 `rustic-helper import --from <檔案>` 還原。
+資料量大時首次備份會跑很久（Google Drive 每天約 750 GB 上傳上限）。失敗或中止後再備份一次即可（下一次排程或手動按「立即備份」），
+已上傳的資料不會重傳。
 
 ### 7. 確認還原得回來
 
-```
-rustic-helper verify --job d-drive
-```
-
-從來源路徑挑幾個 8 MB 以下的檔案，從最新快照取回，與磁碟上的原檔逐一比對 SHA256。備份後才改過的檔案會比對不符，屬正常現象。
-
-### 8. 啟動排程
-
-排程由 GUI 執行：開啟 `rustic-helper-gui.exe`，程式會依各 job 的 `helper.toml` 在排程時間自動備份與維護（見 [GUI](#gui)）。
-CLI 不負責排程；`backup`、`maintain` 仍可手動執行，常駐的 GUI 會等它們結束後再執行同一 job 的排程作業。
+首次備份完成後，在 job 頁按「verify」：從來源路徑挑 5 個 8 MB 以下的檔案，從最新快照取回，與磁碟上的原檔逐一比對 SHA256。
+備份後才改過的檔案會比對不符，屬正常現象。
 
 ---
 
 ## 日常使用
 
-| 指令 | 用途 |
-|---|---|
-| `list` | 列出所有 job、最近一次執行狀態，以及兩個設定檔的路徑 |
-| `backup --job X [--dry-run]` | 增量備份 |
-| `maintain --job X` | forget + prune + check；prune 帶 `helper.toml` 的 `[prune].max-unused`（預設 20%） |
-| `verify --job X [--files 5]` | 還原演練 |
-| `doctor [--job X]` | 檢查設定，省略 `--job` 則檢查全部 |
-| `remove --job X` | 移除 job 的設定檔，不動遠端資料（GUI：job 頁的「移除 job…」） |
-| `rustic -P X ...` | 其餘操作（`snapshots`、`restore`、`ls`…）直接用 rustic |
+GUI 開著（或登入時自動啟動）就會依排程備份與維護，見 [GUI](#gui)。維護是 forget + prune + check；
+prune 帶 `helper.toml` 的 `[prune].max-unused`（預設 20%）。
 
-只有一個 job 時可以省略 `--job`。`rustic-helper --help` 有完整的指令說明。
+查詢快照等其餘操作直接用 rustic：`rustic -P <job> snapshots`、`ls`、`restore`…，`-P <job>` 會帶上 repo 位置、密碼與 rclone 設定。
 
-要做第二個相似的 job，可以再按一次「新增 job」（或跑 `new`），也可以複製一份既有的 profile 來改。
+要做第二個相似的 job，可以再按一次「新增 job」，也可以複製一份既有的 profile 來改。
 
 ### 還原
 
-還原直接用 rustic。`-P <job>` 會帶上 repo 位置、密碼與 rclone 設定。
+GUI 的還原畫面見 [GUI 的還原](#還原-1)。以下是直接用 rustic 的做法，`-P <job>` 會帶上 repo 位置、密碼與 rclone 設定。
 
 **1. 找出要還原的快照與路徑**
 
@@ -177,46 +142,45 @@ rustic -P d-drive restore <快照ID>:D:\docs\a.xlsx E:\restore\               # 
 
 **3. 換新機器或重灌後**
 
-GUI：總覽頁按「匯入」，按「選擇檔案…」選 `.tar.age` 檔，輸入備份包密碼後按「匯入」。密碼錯誤時留在同一畫面重輸；
-成功後列出還原的檔案並自動檢查設定，按「前往 job 頁」。同名 job 的檔案已存在時不會覆寫，匯入失敗。CLI：
+總覽頁按「匯入」，按「選擇檔案…」選 `.tar.age` 檔，輸入備份包密碼後按「匯入」。密碼錯誤時留在同一畫面重輸；
+成功後列出還原的檔案（密碼、profile、rclone.conf 等）並自動檢查設定，按「前往 job 頁」。同名 job 的檔案已存在時不會覆寫，匯入失敗。
+之後就能用 GUI 或 rustic 還原：
 
 ```
-rustic-helper import --from <export 產生的 .tar.age>   # 放回密碼、profile、rclone.conf
 rustic -P d-drive snapshots                             # 確認連得上
 rustic -P d-drive restore latest:D:\ D:\
 ```
 
-沒有 `export` 的離線檔，新機器上就沒有 repo 密碼，資料無法還原。其他選項見 `rustic restore --help`。
+沒有離線保存的備份包，新機器上就沒有 repo 密碼，資料無法還原。其他選項見 `rustic restore --help`。
 
 ### 查看 log
 
 | 位置 | 內容 |
 |---|---|
-| 終端機 | rustic 的 info 以上訊息，包括 rclone 的輸出（前綴 `rclone output:`） |
-| `jobs\<job>\logs\<種類>-<YYYYMMDD-HHMMSS>.log` | 每個任務（備份、維護、verify）的 log，執行時即時寫入，只保留最新 50 個 |
+| `jobs\<job>\logs\<種類>-<YYYYMMDD-HHMMSS>.log` | 每個任務（init、備份、維護、verify）的 log，含 rustic 的 info 以上訊息與 rclone 的輸出（前綴 `rclone output:`），執行時即時寫入，只保留最新 50 個 |
 | `jobs\<job>\state\history.jsonl` | 任務歷程，每個任務一行，保留一年；GUI 的格子與任務頁讀這個檔 |
-| `jobs\<job>\state\<動詞>-<時間>.log` | 不屬於任務的 rustic 執行（GUI 的查詢、doctor）失敗時的完整輸出；任務的完整輸出在上面的任務 log |
+| `jobs\<job>\state\<動詞>-<時間>.log` | 不屬於任務的 rustic 執行（查詢、檢查設定）失敗時的完整輸出；任務的完整輸出在上面的任務 log |
 
 調整等級改 rustic profile：
 
 ```toml
 [global]
-log-level = "info"            # 終端機與任務 log
+log-level = "info"            # 任務 log
 
 [global.env]
 RCLONE_LOG_LEVEL = 'INFO'     # rclone 的等級；查問題時改 'DEBUG'，log 量很大
 ```
 
 rclone 的輸出會轉發到 rustic 的 log 裡，所以 rustic 的等級要是 `info` 以上才看得到。
-**不要設定 `RCLONE_LOG_FILE`**：rustic 靠 rclone 的 stderr 取得連線網址，設了會讓 rustic 卡住（`doctor` 會擋）。
+**不要設定 `RCLONE_LOG_FILE`**：rustic 靠 rclone 的 stderr 取得連線網址，設了會讓 rustic 卡住（檢查設定會擋）。
 
 ---
 
 ## GUI
 
 GUI 是常駐工作列的程式：負責依排程自動備份與維護，也可以看狀態與還原檔案。到 GitHub Releases 下載
-`rustic-helper-gui.exe`（與 `rustic-helper.exe` 並列），放在任意位置雙擊即可。job 在 GUI 建立與管理
-（總覽頁「新增 job」、「匯入」，job 頁的檢查、改設定、離線保存、移除）；用 `rustic-helper new` 建立的 job 也讀得到。
+`rustic-helper-gui.exe`，放在任意位置雙擊即可。job 在 GUI 建立與管理
+（總覽頁「新增 job」、「匯入」，job 頁的檢查、改設定、離線保存、移除）。
 
 ### 常駐與排程
 
@@ -235,12 +199,12 @@ GUI 是常駐工作列的程式：負責依排程自動備份與維護，也可�
     2 小時內仍會執行。
   - 「每 N 天」以該 job 最近一次執行的開始時間（手動或排程皆算）為基準，不會因為每天重開機而一直往後推。
   - **還沒 `init` 的 job 不排程**（沒有 repo 密碼檔），job 頁寫「尚未 init，不排程」，總覽不算它異常。
-  - 同一個 job 同時只有一個作業。排程時間到了但被擋下（同一 job 在備份、維護、verify、空間用量，或 CLI 正在跑它的任務）時會等待並顯示
+  - 同一個 job 同時只有一個作業。排程時間到了但被擋下（同一 job 在備份、維護、verify、空間用量等）時會等待並顯示
     `排程等待中`，擋住它的作業結束後，在下一次檢查時執行一次（約 30 秒內）；等待中若手動按了「立即備份」，那次手動執行取代等待中的排程。
   - verify 不排程。
   - 修改 `helper.toml` 的排程、新增或刪除 job，下一次檢查就會依新設定重算；不補跑存檔前剛過的時刻，「每 N 天」的週期也不會因為存檔而重新起算。
-- **失敗通知**：GUI 執行的備份或維護失敗時（排程或手動皆然）跳出 Windows 通知，標題 `<job> 備份失敗`／`<job> 維護失敗`，內文為原因。
-  程式執行中點通知會打開任務頁並選取該次任務；成功不通知。CLI 手動執行的任務不通知。
+- **失敗通知**：備份或維護失敗時（排程或手動皆然）跳出 Windows 通知，標題 `<job> 備份失敗`／`<job> 維護失敗`，內文為原因。
+  程式執行中點通知會打開任務頁並選取該次任務；成功不通知。
 
 ### 總覽
 
@@ -274,7 +238,6 @@ GUI 是常駐工作列的程式：負責依排程自動備份與維護，也可�
 
 要停掉單一作業，在 job 頁或任務頁（選取執行中的任務）按「中止」，確認後立刻結束該作業的 rustic 與 rclone；
 維護剩下的步驟不再執行。任務記為「已中止」，不算失敗、不發通知；排程啟動的作業被中止後，等下一個排程時間才會再執行。
-只有 GUI 啟動的備份、維護、verify 能中止，CLI 啟動的任務請在它的終端機按 Ctrl+C。
 
 ### job 頁
 
@@ -330,32 +293,31 @@ GUI 自己的錯誤與操作記錄在 `<root>\gui.log`（root 預設 `%LOCALAPPD
 
 ## 手改 profile 時會被擋下的錯誤
 
-以下幾種錯誤 rustic 都不會報錯。`doctor` 全部會檢查，其中幾項在執行對應的指令前也會檢查，不符就拒絕執行：
+以下幾種錯誤 rustic 都不會報錯。「檢查設定」全部會檢查，其中幾項在執行對應的作業前也會檢查，不符就拒絕執行：
 
-- `[backup].label` 或 `[forget].filter-labels` 不是 job 名稱：forget 會把保留策略套到別人的快照上，或永遠找不到自己的快照。`maintain` 會拒絕執行。
-- 排除清單裡有一行不以 `!` 開頭：整份清單會翻轉成白名單，整顆碟只剩那一行匹配到的檔案會被備份。`backup`、`seed` 會拒絕執行。
-- 來源路徑不存在：rustic 只記一行 warning，快照照樣建立，但少了整顆碟。`backup`、`seed` 會拒絕執行。
-- 本機 repo 路徑用了正斜線，或是相對路徑。`init` 會拒絕執行。
-- `password-file` 指到 job 目錄以外。`init`、`export` 會拒絕執行。
+- `[backup].label` 或 `[forget].filter-labels` 不是 job 名稱：forget 會把保留策略套到別人的快照上，或永遠找不到自己的快照。維護會拒絕執行。
+- 排除清單裡有一行不以 `!` 開頭：整份清單會翻轉成白名單，整顆碟只剩那一行匹配到的檔案會被備份。備份會拒絕執行。
+- 來源路徑不存在：rustic 只記一行 warning，快照照樣建立，但少了整顆碟。備份會拒絕執行。
+- 本機 repo 路徑用了正斜線，或是相對路徑。建立 repository 會拒絕執行。
+- `password-file` 指到 job 目錄以外。建立 repository、離線保存會拒絕執行。
 - `[global.env]` 設了 `RCLONE_LOG_FILE`：rustic 會無限期卡住。
 
-欄位名打錯由 rustic 自己擋（它的設定是 `deny_unknown_fields`），`doctor` 會跑 `rustic show-config` 來抓。
+欄位名打錯由 rustic 自己擋（它的設定是 `deny_unknown_fields`），「檢查設定」會跑 `rustic show-config` 來抓。
 
 ---
 
 ## 建置
 
-不想自己編譯的話，可以到 GitHub Releases 下載 `rustic-helper.exe`（推 `v*` tag 時由 CI 產生），
+不想自己編譯的話，可以到 GitHub Releases 下載 `rustic-helper-gui.exe`（推 `v*` tag 時由 CI 產生），
 或到 Actions 頁面下載任一次 main 建置的 artifact。
 
 ```
 cargo build --release --workspace
 ```
 
-會同時產生 `rustic-helper.exe` 與 `rustic-helper-gui.exe`。
+產生 `target/release/rustic-helper-gui.exe`。
 
-交付形式是單一執行檔：模板與排除清單庫都以 `include_str!` 編進 exe，把
-`target/release/rustic-helper.exe` 複製到任意固定位置就是全部的安裝步驟。
+交付形式是單一執行檔：模板與排除清單庫都以 `include_str!` 編進 exe，把它複製到任意固定位置就是全部的安裝步驟。
 
 ## 測試
 
@@ -379,15 +341,15 @@ cargo test
 | `RUSTIC_HELPER_RUSTIC_CONFIG_DIR` | rustic 設定檔目錄（預設與 rustic 自己的第一順位搜尋目錄相同） |
 | `RUSTIC_HELPER_RUSTIC_EXE` | rustic 執行檔位置（預設走 PATH） |
 
-Windows 專屬的部分（GUI 的登入時啟動寫登錄、Windows 通知）要靠交叉編譯檢查：
+library 的 Windows 專屬部分（子行程的 Job Object、隱藏主控台）要靠交叉編譯檢查：
 
 ```
 rustup target add x86_64-pc-windows-msvc
-cargo check --target x86_64-pc-windows-msvc --lib --bins
+cargo check --target x86_64-pc-windows-msvc --lib
 ```
 
 `--all-targets` 在非 Windows 主機上會失敗，因為 dev-dependency 傳遞依賴的 `ring`
-需要 C 工具鏈才能為 Windows 目標建置。出貨的 exe 不含它，`--lib --bins` 通過就夠。
+需要 C 工具鏈才能為 Windows 目標建置。出貨的 exe 不含它，`--lib` 通過就夠。
 
 GUI crate（`rustic-helper-gui`）的建置腳本會編譯 GPUI，在 macOS 上無法交叉編譯到 Windows，只有 CI 會建置 Windows 版。
 GUI 在 macOS 上開發時用 `cargo run -p rustic-helper-gui`：工作列圖示（選單列）與內建排程照常運作；

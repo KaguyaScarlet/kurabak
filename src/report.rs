@@ -1,4 +1,4 @@
-//! 動詞與 rustic 子行程的輸出去向。CLI 印到終端機，GUI 換成自己的實作。
+//! 動詞與 rustic 子行程的輸出去向，由 GUI 實作。
 
 use std::sync::Arc;
 
@@ -9,34 +9,25 @@ pub enum Stream {
     Stderr,
 }
 
+/// 實作不得 panic：`rustic_line` 在 `Rustic::spawn` 的轉發執行緒裡執行，執行緒 panic 時
+/// `join` 回傳 Err，收集到的輸出會整段遺失，status.toml 與 log 就沒有錯誤原文。
 pub trait Reporter: Send + Sync {
-    /// 本工具自己的訊息，CLI 版等同現在的 println!
+    /// 本工具自己的訊息
     fn info(&self, text: &str);
     /// rustic 子行程即時轉發的一行
     fn rustic_line(&self, stream: Stream, line: &str);
 }
 
-/// 印到終端機：info 與 rustic 的 stdout 走 stdout，rustic 的 stderr 走 stderr。
-pub struct Terminal;
+/// 丟棄所有輸出。給只需要 rustic 回傳值、不需要即時輸出的查詢。
+pub struct Discard;
 
-impl Reporter for Terminal {
-    fn info(&self, text: &str) {
-        println!("{text}");
-    }
-
-    /// 寫入失敗不得 panic：這裡在 `Rustic::spawn` 的轉發執行緒裡執行，執行緒 panic 時
-    /// `join` 回傳 Err，收集到的輸出會整段遺失，status.toml 與 log 就沒有錯誤原文。
-    fn rustic_line(&self, stream: Stream, line: &str) {
-        use std::io::Write;
-        let _ = match stream {
-            Stream::Stdout => writeln!(std::io::stdout(), "{line}"),
-            Stream::Stderr => writeln!(std::io::stderr(), "{line}"),
-        };
-    }
+impl Reporter for Discard {
+    fn info(&self, _text: &str) {}
+    fn rustic_line(&self, _stream: Stream, _line: &str) {}
 }
 
-pub fn terminal() -> Arc<dyn Reporter> {
-    Arc::new(Terminal)
+pub fn discard() -> Arc<dyn Reporter> {
+    Arc::new(Discard)
 }
 
 #[cfg(test)]

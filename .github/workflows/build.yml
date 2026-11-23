@@ -20,12 +20,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: rustic-helper
-          path: |
-            target/release/rustic-helper.exe
-            target/release/rustic-helper-gui.exe
+          path: target/release/rustic-helper-gui.exe
       - if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            target/release/rustic-helper.exe
-            target/release/rustic-helper-gui.exe
+          files: target/release/rustic-helper-gui.exe

@@ -187,30 +187,6 @@ pub fn last_exported(status: &Status) -> Option<(String, ExportSource)> {
     .max_by(|a, b| a.0.cmp(&b.0))
 }
 
-pub fn export(layout: &Layout, name: &str, to: &Path) -> Result<()> {
-    let plan = export_plan(layout, name)?;
-    println!("將打包：");
-    for (label, path) in &plan.members {
-        println!("  · {label:<28} ← {}", path.display());
-    }
-    println!(
-        "\n⚠ 這包東西裡有 repo 密碼{}，等於整個目的地的鑰匙。",
-        if plan.has_rclone {
-            "與 rclone 的 OAuth token"
-        } else {
-            ""
-        }
-    );
-    println!("  存放位置不可以是這個 job 備份的目的地本身。");
-
-    let passphrase = ask_new_passphrase()?;
-    let dest = export_to(layout, name, to, &passphrase)?;
-
-    println!("\n✔ 已寫出 {}", dest.display());
-    println!("  用 `rustic-helper import --from {}` 還原。", dest.display());
-    Ok(())
-}
-
 /// [`import_from`] 的結果。
 #[derive(Debug)]
 pub struct Imported {
@@ -244,39 +220,6 @@ impl std::error::Error for WrongPassphrase {
 /// 密碼錯誤（age 解不開）時為 true。
 pub fn is_wrong_passphrase(e: &anyhow::Error) -> bool {
     e.chain().any(|c| c.is::<WrongPassphrase>())
-}
-
-pub fn import(layout: &Layout, from: &Path) -> Result<()> {
-    std::fs::metadata(from).with_context(|| format!("讀取 {} 失敗", from.display()))?;
-    let passphrase = inquire::Password::new("備份包的密碼：")
-        .without_confirmation()
-        .prompt()?;
-    let imp = import_from(layout, from, &passphrase)?;
-
-    for f in &imp.missing {
-        println!("· 備份包裡沒有 {f}，請自行補上");
-    }
-    for f in &imp.kept {
-        println!("· 沿用既有的 {f}");
-    }
-    for p in &imp.restored {
-        println!("· 已還原 {}", p.display());
-    }
-
-    println!("\n✔ job {} 已還原。", imp.name);
-    if let Some(temp) = &imp.rclone_temp {
-        // 不蓋掉使用者現有的 rclone.conf（那會毀掉其他 remote），但也不能讓這份副本
-        // 長期留著：rclone.conf 是手改的檔案，留兩份就會漂移（DESIGN.md §17）。
-        println!(
-            "\n⚠ 匯入的 rclone 設定暫放在 {}。\n\
-             \x20 請把需要的那一節合併進 {}，**合併完就刪掉這個暫存檔**。\n\
-             \x20 不要讓它留著當第二份設定，它是手改的檔案，兩份一定會漂移。",
-            temp.display(),
-            imp.rclone_target
-        );
-    }
-    println!("\n接下來：rustic-helper doctor --job {}", imp.name);
-    Ok(())
 }
 
 /// 解開備份包並還原成 job。`passphrase` 原樣使用，不 trim；既有的 profile、helper.toml、
@@ -400,19 +343,6 @@ fn build_tar(members: &[(String, PathBuf)]) -> Result<Vec<u8>> {
             .with_context(|| format!("打包 {} 失敗", path.display()))?;
     }
     builder.into_inner().context("產生 tar 失敗")
-}
-
-/// export 一律加密，不提供明文選項（DESIGN.md §4）。
-fn ask_new_passphrase() -> Result<String> {
-    let pass = inquire::Password::new("設定備份包的密碼：")
-        .with_custom_confirmation_message("再輸入一次：")
-        .with_custom_confirmation_error_message("兩次輸入不一致")
-        .with_help_message("這個密碼不會存在任何地方。忘了就解不開這個檔案。")
-        .prompt()?;
-    if pass.trim().is_empty() {
-        bail!("密碼不可為空");
-    }
-    Ok(pass)
 }
 
 fn encrypt(plaintext: &[u8], passphrase: &str) -> Result<Vec<u8>> {

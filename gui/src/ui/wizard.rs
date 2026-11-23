@@ -15,7 +15,6 @@ use jiff::civil::DateTime;
 use rustic_helper::history::TaskKind;
 use rustic_helper::job::{Every, Schedule, TimeOfDay};
 use rustic_helper::paths::Layout;
-use rustic_helper::task::RunningTask;
 use rustic_helper::template::{TEMPLATES, Template};
 use rustic_helper::verbs::new::{
     Created, create_job, default_maintain, default_repo_path, suggest_backup_time,
@@ -231,7 +230,7 @@ impl WizardView {
         cx.notify();
     }
 
-    /// 讀現有 job 名稱與建議的備份時間（同 CLI 的 `new`：撞到既有 job 的時間就往後錯開）。
+    /// 讀現有 job 名稱與建議的備份時間（撞到既有 job 的時間就往後錯開，見 `suggest_backup_time`）。
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(layout) = self.layout.clone() else {
             self.loaded = Some(Loaded { existing: vec![], skipped: vec![] });
@@ -565,29 +564,15 @@ impl WizardView {
         }
     }
 
-    /// 讀這個 job 由 CLI 執行中的任務，交給 `start` 向 [`OpsState`] 登記並啟動。
-    /// 回傳是否已啟動；沒有時原因顯示在提示列。
+    /// 交給 `start` 向 [`OpsState`] 登記並啟動。回傳是否已啟動；沒有時原因顯示在提示列。
     fn start_with(
         &mut self,
         kind: OpKind,
         cx: &mut Context<Self>,
-        start: impl FnOnce(&mut OpsState, String, &[RunningTask], &mut Context<OpsState>) -> Result<(), String>,
+        start: impl FnOnce(&mut OpsState, String, &mut Context<OpsState>) -> Result<(), String>,
     ) -> bool {
         let job = self.job.clone();
-        let cli = match &self.layout {
-            Some(layout) => match rustic_helper::task::running(&layout.job(&job)) {
-                Ok(cli) => cli,
-                Err(e) => {
-                    let msg = format!("{job}：無法讀取執行中的任務：{e:#}");
-                    applog::line(&msg);
-                    self.set_notice(msg, cx);
-                    return false;
-                }
-            },
-            // 交給 OpsState 回報找不到資料目錄
-            None => vec![],
-        };
-        match self.ops.update(cx, |ops, cx| start(ops, job.clone(), &cli, cx)) {
+        match self.ops.update(cx, |ops, cx| start(ops, job.clone(), cx)) {
             Ok(()) => {
                 self.notice = None;
                 cx.notify();
@@ -602,9 +587,7 @@ impl WizardView {
 
     fn start_init(&mut self, cx: &mut Context<Self>) {
         self.repo_error = None;
-        self.start_with(OpKind::Init, cx, |ops, job, cli, cx| {
-            ops.start(job, OpKind::Init, cli, true, cx)
-        });
+        self.start_with(OpKind::Init, cx, |ops, job, cx| ops.start(job, OpKind::Init, true, cx));
     }
 
     /// 選原本的密碼檔，交給 [`OpsState::start_adopt`]。
@@ -631,9 +614,7 @@ impl WizardView {
             };
             this.update(cx, |this, cx| {
                 this.repo_error = None;
-                this.start_with(OpKind::Adopt, cx, |ops, job, cli, cx| {
-                    ops.start_adopt(job, src, cli, cx)
-                });
+                this.start_with(OpKind::Adopt, cx, |ops, job, cx| ops.start_adopt(job, src, cx));
             })
             .ok();
         })
@@ -641,9 +622,8 @@ impl WizardView {
     }
 
     fn backup_now(&mut self, cx: &mut Context<Self>) {
-        let started = self.start_with(OpKind::Backup, cx, |ops, job, cli, cx| {
-            ops.start(job, OpKind::Backup, cli, true, cx)
-        });
+        let started =
+            self.start_with(OpKind::Backup, cx, |ops, job, cx| ops.start(job, OpKind::Backup, true, cx));
         if started {
             cx.emit(NavEvent::Go(Screen::Job(self.job.clone())));
         }

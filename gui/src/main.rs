@@ -334,7 +334,6 @@ impl Render for Shell {
 const BACKGROUND_ARG: &str = "--background";
 
 fn main() {
-    rustic_helper::process::hide_child_consoles();
     let background = std::env::args().skip(1).any(|a| a == BACKGROUND_ARG);
     let layout = Layout::discover();
     // 找不到資料目錄時總覽已顯示該錯誤，這句不會出現在畫面上。

@@ -26,7 +26,7 @@
 
 最後兩列說明了問題的本質：上一個 commit 把腳本的工作根目錄參數化成 `-Root`，但 toml 裡的 `C:/rustic` 沒跟著動。**同一個值散落在 toml 與 ps1 兩邊，改一邊就漂移。** `03-backup.ps1:56` 那份 `$baseTags` 是同一個病灶的第二個病例。
 
-目標：把這個 repo 變成一個 CLI 工具，`new` 一個 job 就能開始備份，工具處理細節。**job 的設定與資料不放在這個 repo 裡。**
+目標：把這個 repo 變成一個工具，建立一個 job 就能開始備份，工具處理細節。**job 的設定與資料不放在這個 repo 裡。**
 
 ---
 
@@ -40,17 +40,17 @@
 | 4 | 設定來源 | **rustic 自己的 profile 就是設定**，直接編輯；rustic 不管的排程時間、init 與 prune 參數放 `helper.toml` | 每個值只存在一處，而且那一處就是 rustic 讀的檔案。見 §6 |
 | 5 | 命名 | 一個 job 名稱推導 profile 名、label 與 job 目錄 | 見 §5 |
 | 6 | 排除清單 | 共用清單庫 `<root>\excludes\`，profile 以 `iglob-files` 直接引用多份 | 系統層級的排除規則沒理由存在三份；rustic 本來就接受多份清單，不必合併 |
-| 7 | 交付形式 | **Rust 單一執行檔 CLI** | serde 的 `deny_unknown_fields` 驗證 `helper.toml`，且能直接重用 rustic 自己的設定型別在測試裡驗證模板（§3.6）。不支援 VSS 之後，CLI 沒有 Windows 專屬的平台工作；排程改由 GUI 常駐執行（決策 15、18） |
+| 7 | 交付形式 | **Rust 單一執行檔，只有 GUI** | serde 的 `deny_unknown_fields` 驗證 `helper.toml`，且能直接重用 rustic 自己的設定型別在測試裡驗證模板（§3.6）。所有操作（建立 job、init、備份、維護、verify、檢查、離線保存、匯入、移除）都在 GUI 裡，排程由 GUI 常駐執行（決策 15、18）。不另出命令列版：Windows 的 exe 只能二選一 subsystem，GUI 版無法正常輸出到終端機，主控台版每次啟動都會跳出主控台視窗 |
 | 8 | `helper.toml` 格式 | **TOML** | 與 rustic profile 同格式，少一套語法要記；`deny_unknown_fields` 讓打錯 key 直接報錯而非靜默忽略；可寫註解 |
-| 9 | 模板 | **帶註解的 rustic profile 原文，`new` 只做佔位符代換** | profile 的註解（「為什麼是這個參數」）是這個工具一半的價值，而使用者之後直接編輯的就是那份檔案。模板在測試裡用 `RusticConfig` 反序列化驗證，見 §14 |
+| 9 | 模板 | **帶註解的 rustic profile 原文，新增 job 時只做佔位符代換** | profile 的註解（「為什麼是這個參數」）是這個工具一半的價值，而使用者之後直接編輯的就是那份檔案。模板在測試裡用 `RusticConfig` 反序列化驗證，見 §14 |
 | 10 | rustic 呼叫方式 | **呼叫 `rustic.exe` 子行程**，不直接用 `rustic_core` | 保留 `rustic -P d-drive snapshots` 這條手動逃生口；`rustic_core` 的 API 自述 early stage 會變。見 §17 |
 | 11 | VSS | **不支援** | 使用場景不需要。連帶讓排程不需要管理員權限，整個 SYSTEM／ACL 安全模型消失（§10）。代價見 §11 |
 | 12 | 設定檔落地 | **各留原生位置 + 絕對路徑**，零副本 | 見 §4 |
 | 13 | 後端抽象 | 每種後端一份模板 | Drive 專屬的 `RCLONE_DRIVE_*` 換後端就無意義甚至有害 |
 | 14 | init 參數 | 由模板給預設，寫在 `helper.toml` 的 `[init]`，init 前可改 | 見 §7 |
-| 15 | 併發控制 | **CLI 不上鎖**，改為 wizard 自動錯開排程時間；同一 job 的備份與維護由 GUI 排程器互斥 | 見 §12 |
-| 16 | 手改的保護 | **`doctor` 與執行前檢查**，抓 rustic 不會報錯的手改錯誤 | 見 §9 |
-| 17 | perfolder 模式 | **刪除** | 不在使用場景；`layout` 這個維度會乘進 wizard、模板與測試 |
+| 15 | 併發控制 | **不跨 job 上鎖**，改為新增 job 時自動錯開排程時間；同一 job 同時只有一個作業 | 見 §12 |
+| 16 | 手改的保護 | **「檢查設定」（`verbs::doctor`）與執行前檢查**，抓 rustic 不會報錯的手改錯誤 | 見 §9 |
+| 17 | perfolder 模式 | **刪除** | 不在使用場景；`layout` 這個維度會乘進精靈、模板與測試 |
 | 18 | 排程方式與執行身分 | **GUI 常駐工作列、自帶排程器，以登入使用者身分執行，不用 SYSTEM、不用 Windows 工作排程器**；只在登入且程式開著時備份，錯過的排程不補跑 | 不用 VSS 就不需要管理員權限；使用者只需要登入時備份，不需要服務。取代原先的工作排程器方案（logon type 的取捨見 §3.7）。設計見 `docs/superpowers/specs/2026-11-10-gui-resident-scheduler-design.md` |
 | 19 | 工具安裝方式 | **單一 exe，放哪都可以**；登入時啟動的登錄值在 GUI 每次啟動時改寫為目前 exe 的路徑 | 見 §10 |
 | 20 | 工作根目錄 `<root>` | **`%LOCALAPPDATA%\rustic-helper\data\`** | 使用者設定檔目錄預設只有本人讀得到，密碼檔不必另鎖 ACL；不用 Roaming 是因為 `cache\` 可達數 GB。見 §4、§10 |
@@ -83,7 +83,7 @@
 
 rclone 的環境變數通則（`--config` → `RCLONE_CONFIG`）成立，且是**取代**預設搜尋而非追加。rustic 的 `[global.env]` 走 `std::env::set_var()` 設進自己的行程環境，而 `rclone serve restic` 子行程沒有 `env_clear()`，完整繼承。
 
-備份改以登入使用者身分執行後（決策 18），`%APPDATA%` 本來就解析得到 rclone.conf，這一招不再是必要手段。rclone 模板仍然寫入絕對路徑，理由有二：profile 自我描述，換使用者或改以其他身分執行時不會靜默失敗；`doctor` 可以直接驗證這個路徑存在。
+備份改以登入使用者身分執行後（決策 18），`%APPDATA%` 本來就解析得到 rclone.conf，這一招不再是必要手段。rclone 模板仍然寫入絕對路徑，理由有二：profile 自我描述，換使用者或改以其他身分執行時不會靜默失敗；檢查設定可以直接驗證這個路徑存在。
 
 （rustic 會用 `.env()` 顯式注入隨機的 `RCLONE_USER` / `RCLONE_PASS`，這兩個會蓋掉 `[global.env]` 的同名設定。我們不使用它們。）
 
@@ -104,7 +104,7 @@ rclone 的環境變數通則（`--config` → `RCLONE_CONFIG`）成立，且是*
 
 **⚠ 陷阱：Windows 本機路徑不能用正斜線。** 解析規則是「取第一個 `:` 前的當 scheme」，`C:/rustic/repo` 會被判成 scheme `C` 而失敗（rustic_core 的測試裡這個 case 標了 `#[should_panic]`）。要用 `C:\rustic\repo` 或 `local:C:/rustic/repo`。
 
-toml 的其他路徑（`log-file`／`cache-dir`）用正斜線沒問題，但 `repository` 是地雷。`new` 與 `doctor` 都會檢查它（`profile::check_repository`）。
+toml 的其他路徑（`log-file`／`cache-dir`）用正斜線沒問題，但 `repository` 是地雷。新增 job 與檢查設定都會檢查它（`profile::check_repository`）。
 
 rustic 另有原生的 `opendal:gdrive`（不經 rclone），但那套 Drive 調校（`RCLONE_DRIVE_*` 與 `RCLONE_TPSLIMIT`）全是 rclone 的旋鈕，換 opendal 等於整組重做，沒有理由換。
 
@@ -137,11 +137,11 @@ GUI 常駐排程的效果等同 `INTERACTIVE_TOKEN`：使用者未登入時不�
 原則：**每個檔案只有一份**，位置各有理由。`%PROGRAMDATA%\rustic\config\` 與 `C:\Windows\System32\config\systemprofile\AppData\Roaming\rclone\` 兩個位置**完全不再使用**。
 
 ```
-<任意位置>\rustic-helper.exe        ← 工具本身，單一檔案
+<任意位置>\rustic-helper-gui.exe    ← 工具本身，單一檔案
 rustic.exe                          ← PATH 上任何位置
 
 %LOCALAPPDATA%\rustic-helper\data\  ← 即 <root>，可用 RUSTIC_HELPER_ROOT 覆寫
-  excludes\                         ← 排除清單庫，new 時寫入內建清單（已存在不覆寫）
+  excludes\                         ← 排除清單庫，新增 job 時寫入內建清單（已存在不覆寫）
     common.iglobs                     各 job 的 profile 以絕對路徑引用，改一份影響所有引用者
     dev-artifacts.iglobs
     ...
@@ -172,15 +172,15 @@ rustic.exe                          ← PATH 上任何位置
 
 | 檔案 | 遺失的後果 |
 |---|---|
-| `%APPDATA%\rustic\config\<job>.toml` | 重跑 wizard 再把手改的部分補回去；`repository` 與 `label` 必須填回原值 |
-| `jobs\<job>\helper.toml` | 重跑 wizard |
+| `%APPDATA%\rustic\config\<job>.toml` | 重新新增 job 再把手改的部分補回去；`repository` 與 `label` 必須填回原值 |
+| `jobs\<job>\helper.toml` | 重新新增 job |
 | `jobs\<job>\secrets\repo-password.txt` | **資料永久無法還原**，rustic 無救援機制 |
 | `%APPDATA%\rclone\rclone.conf` | 重新 OAuth 授權即可，不會失去資料 |
 | profile 引用的 `*.iglobs` | 只影響排除規則，不影響還原 |
 
-`export` 動詞負責把它們打包並**驗證完整性**（密碼檔在不在、`rclone.conf` 裡真的有 profile 指名的那個 remote）。手動複製的風險不是「檔案在兩個目錄」，是「以為備份了但少一個，要到還原那天才發現」。
+離線保存（`verbs::portable`）負責把它們打包並**驗證完整性**（密碼檔在不在、`rclone.conf` 裡真的有 profile 指名的那個 remote）。手動複製的風險不是「檔案在兩個目錄」，是「以為備份了但少一個，要到還原那天才發現」。
 
-**export 產物的安全要求**：裡面同時有 repo 密碼與 Drive 的 OAuth refresh token，等於整個 Drive 的鑰匙。必須加密（`export` 強制要求密碼，不提供明文選項），而且**不能存進同一個 Drive**。
+**export 產物的安全要求**：裡面同時有 repo 密碼與 Drive 的 OAuth refresh token，等於整個 Drive 的鑰匙。必須加密（離線保存強制要求密碼，不提供明文選項），而且**不能存進同一個 Drive**。
 
 ---
 
@@ -191,8 +191,8 @@ job 名稱 `d-drive`（即 job 目錄名）推導出：
 | 用途 | 值 | 可改 |
 |---|---|---|
 | rustic profile 名／設定檔名 | `%APPDATA%\rustic\config\d-drive.toml` | 否 |
-| 快照 `label` 與 `[forget].filter-labels` | `d-drive` | 否，`doctor` 檢查，`maintain` 不符就拒絕執行 |
-| repo 路徑尾段 | `rustic/d-drive` | 是，wizard 問的預設值；之後直接改 profile |
+| 快照 `label` 與 `[forget].filter-labels` | `d-drive` | 否，檢查設定會檢查，維護不符就拒絕執行 |
+| repo 路徑尾段 | `rustic/d-drive` | 是，精靈問的預設值；之後直接改 profile |
 | job 目錄 | `<root>\jobs\d-drive\` | 否 |
 
 label 寫在使用者手改的 profile 裡，所以「不可改」只能靠檢查擋。改錯的後果是 forget 把保留策略套到別人的快照上，或永遠找不到自己的快照。
@@ -230,7 +230,7 @@ maintain = 'weekly sun 04:00'
 # ⚠ 以下都是 TOML table。table 標頭之後的裸 key 都屬於那個 table，
 #   所以新增頂層設定要加在這一行之上。
 
-# 只在 `rustic-helper init` 時生效
+# 只在建立 repository 時生效
 [init]
 chunk-size = '2MiB'
 pack-size = '128MiB'
@@ -252,7 +252,7 @@ max-unused = '20%'
 
 ## 7. 模板
 
-每份模板是 `templates/<name>/` 下的兩個檔案：帶註解的 `rustic.toml` 與 `helper.toml`。`new` 只做 `{{…}}` 佔位符代換（名稱、來源、remote、repo 路徑、備份時間、幾個絕對路徑）後原樣寫出。模板決定的是預設值：後端專屬環境變數、init 參數、引用哪幾份排除清單、保留策略。這些 wizard 都不問，寫在檔案裡讓使用者直接改。
+每份模板是 `templates/<name>/` 下的兩個檔案：帶註解的 `rustic.toml` 與 `helper.toml`。新增 job 時只做 `{{…}}` 佔位符代換（名稱、來源、remote、repo 路徑、備份時間、幾個絕對路徑）後原樣寫出。模板決定的是預設值：後端專屬環境變數、init 參數、引用哪幾份排除清單、保留策略。這些精靈預設不問（收在「進階」區），寫在檔案裡讓使用者直接改。
 
 | 模板 | 後端 env | init 參數 | 預設排除 | 適用 |
 |---|---|---|---|---|
@@ -263,34 +263,31 @@ max-unused = '20%'
 
 模板以 `include_str!` 編進 exe。要做出第二個相似的 job，直接複製一份既有的 profile 改就好，不需要自訂模板的機制。
 
-`local` 模板的 `repository` 必須是反斜線的絕對路徑（見 §3.5），wizard 在寫檔前檢查。
+`local` 模板的 `repository` 必須是反斜線的絕對路徑（見 §3.5），精靈在寫檔前檢查。
 
-排除清單庫（`common`、`dev-artifacts`、`games`、`vm-images`）同樣編進 exe，`new` 時寫進 `<root>\excludes\`（已存在的不覆寫，那可能是改過的版本）。profile 以 `iglob-files` 直接引用多份，模板裡沒啟用的寫成註解行，取消註解即可。
+排除清單庫（`common`、`dev-artifacts`、`games`、`vm-images`）同樣編進 exe，新增 job 時寫進 `<root>\excludes\`（已存在的不覆寫，那可能是改過的版本）。profile 以 `iglob-files` 直接引用多份，模板裡沒啟用的寫成註解行，取消註解即可。
 
 ---
 
-## 8. CLI 動詞
+## 8. 作業
 
-```
-rustic-helper <verb> [--job <name>] [...]
-```
+所有作業都從 GUI 啟動，實作在 `src/verbs/`：
 
-| verb | 作用 |
-|---|---|
-| `new` | 互動 wizard：選模板 → 問名稱、來源、目的地、備份時間 → 寫出 profile 與 `helper.toml`（不動遠端） |
-| `init` | 建立 repository（chunk／pack／compression 只能在這一步決定，取自 `helper.toml` 的 `[init]`） |
-| `seed` | 首次全量上傳，帶重試迴圈 |
-| `backup` | 增量備份（手動執行；排程由 GUI 負責） |
-| `maintain` | forget + prune + check |
-| `verify` | 還原演練：還原一小塊並逐檔比對 SHA256 |
-| `list` | 列出所有 job 及其最近狀態 |
-| `doctor` | 檢查所有 job，見 §9 |
-| `export` / `import` | 加密打包／還原備份設定 |
-| `remove` | 移除 job（含 `%APPDATA%` 那份 profile） |
+| 作業 | 實作 | 作用 |
+|---|---|---|
+| 新增 job | `new::create_job` | 精靈：選模板 → 問名稱、來源、目的地、排程 → 寫出 profile 與 `helper.toml`（不動遠端） |
+| 建立 repository | `run::init_with` | chunk／pack／compression 只能在這一步決定，取自 `helper.toml` 的 `[init]` |
+| 沿用既有 repository | `run::adopt_repo` | 放入原本的密碼檔，確認打得開 |
+| 備份 | `run::backup_with` | 增量備份；首次備份失敗或中止後再備份一次即可，已上傳的資料會沿用 |
+| 維護 | `run::maintain_with` | forget + prune + check |
+| verify | `run::verify_with` | 還原演練：還原一小塊並逐檔比對 SHA256 |
+| 檢查設定 | `doctor::check_job` | 見 §9 |
+| 離線保存／匯入 | `portable::export_to`／`import_from` | 加密打包／還原備份設定 |
+| 移除 job | `run::remove_job` | 含 `%APPDATA%` 那份 profile，不動遠端資料 |
 
 其餘 rustic 操作（`snapshots`、`ls`、`restore`…）直接用 `rustic -P <job>`，不經本工具轉發。
 
-有幾個決定**只能在 init 時做且事後不可改**（chunk size、compression、pack size —— 改了只影響新資料，舊 pack 要全量 repack 等於重傳整個 repo）。它們的選值理由寫在 `helper.toml` 的註解裡，`new` 完成時提醒使用者 init 之前先看過。
+有幾個決定**只能在 init 時做且事後不可改**（chunk size、compression、pack size —— 改了只影響新資料，舊 pack 要全量 repack 等於重傳整個 repo）。它們的選值理由寫在 `helper.toml` 的註解裡，精靈的「進階」區可以在建立 job 前修改。
 
 ---
 
@@ -300,14 +297,14 @@ profile 是使用者直接編輯的檔案。rustic 自己會擋掉打錯的欄�
 
 | 檢查 | rustic 不擋的後果 | 誰在檢查 |
 |---|---|---|
-| `[backup].label` 與 `[forget].filter-labels` 都是 job 名稱 | forget 把保留策略套到別人的快照上，或永遠找不到自己的快照 | `doctor`；`maintain` 不符就拒絕執行 |
-| `password-file` 指向 job 目錄那一份 | init 在別處產生密碼、export 打包錯的檔案 | `doctor`、`init`、`export` |
-| 本機 `repository` 是反斜線的絕對路徑 | 被判成 scheme、或 repo 建在啟動行程的當前目錄 | `doctor`、`init`、`new` |
-| 每份 `iglob-files` 存在，每一行都以 `!` 開頭 | 一行不帶 `!` 就讓整顆碟只剩那一行匹配到的檔案（§13 防護 7） | `doctor`；`backup`、`seed` 不符就拒絕執行 |
-| 來源路徑存在 | rustic 只記 warning，快照照樣建立但少了整顆碟 | `doctor`；`backup`、`seed` 不符就拒絕執行 |
-| rustic 接受這份 profile | 啟動失敗（`deny_unknown_fields`） | `doctor` 跑 `rustic -P <profile> show-config` |
+| `[backup].label` 與 `[forget].filter-labels` 都是 job 名稱 | forget 把保留策略套到別人的快照上，或永遠找不到自己的快照 | 檢查設定；維護不符就拒絕執行 |
+| `password-file` 指向 job 目錄那一份 | init 在別處產生密碼、離線保存打包錯的檔案 | 檢查設定、init、離線保存 |
+| 本機 `repository` 是反斜線的絕對路徑 | 被判成 scheme、或 repo 建在啟動行程的當前目錄 | 檢查設定、init、新增 job |
+| 每份 `iglob-files` 存在，每一行都以 `!` 開頭 | 一行不帶 `!` 就讓整顆碟只剩那一行匹配到的檔案（§13 防護 7） | 檢查設定；備份不符就拒絕執行 |
+| 來源路徑存在 | rustic 只記 warning，快照照樣建立但少了整顆碟 | 檢查設定；備份不符就拒絕執行 |
+| rustic 接受這份 profile | 啟動失敗（`deny_unknown_fields`） | 檢查設定跑 `rustic -P <profile> show-config` |
 
-另外 `doctor` 也檢查密碼檔、`RCLONE_CONFIG` 指向的檔案與 rclone remote。
+另外檢查設定也檢查密碼檔、`RCLONE_CONFIG` 指向的檔案與 rclone remote。
 
 ---
 
@@ -336,13 +333,13 @@ GUI 的登入時啟動登錄值形如 `"C:\Tools\rustic-helper-gui.exe" --backgr
 
 **這是使用場景的判斷，不是技術限制。** 如果日後 D: 上出現「必須一致快照」的資料（例如常駐的資料庫），就得回頭加 VSS，而那會把決策 11、18 與 §10 整節推翻（需要管理員權限 → 需要 SYSTEM 或提權 → 需要鎖工具的 ACL）。屆時請把這段連帶關係一起重新評估，不要只加一個 `use-vss` 欄位。
 
-`seed` 與 `backup` 完成後應報告被跳過的檔案數；數字異常增長是「有東西常駐鎖檔」的訊號。
+備份完成後報告被跳過的檔案數；數字異常增長是「有東西常駐鎖檔」的訊號。
 
 ---
 
 ## 12. 併發
 
-**CLI 不上鎖。**同一 job 的備份與維護由 GUI 排程器互斥（排程時間到了但同一 job 有作業在跑時，等它結束後執行，見設計文件 §3.2）；不同 job 之間不互斥。
+**不跨 job 上鎖。**同一 job 同時只有一個作業（排程時間到了但同一 job 有作業在跑時，等它結束後執行，見設計文件 §3.2）；不同 job 之間不互斥。
 
 原先考慮全機一把 mutex，理由是三個 job 同時跑會互搶記憶體、日誌交錯、cache I/O 疊加。但在新佈局下這些理由大多不成立：
 
@@ -350,7 +347,7 @@ GUI 的登入時啟動登錄值形如 `"C:\Tools\rustic-helper-gui.exe" --backgr
 - 記憶體：每個進行中的分塊上傳緩衝一塊 `RCLONE_DRIVE_CHUNK_SIZE`（64M），同時幾個由 rustic 的並行請求數決定，實務上不是問題
 - 上行頻寬：確實會互相擠壓，但已歸到「使用者自行管理」
 
-真正會發生的狀況是：連建三個 job、每次都接受預設的 `02:00`，三個排程同時啟動。對策是 **wizard 建立新 job 時讀一遍既有 job 的 `backup` 時刻（不論頻率），撞時間就自動往後推一小時並告知**：
+真正會發生的狀況是：連建三個 job、每次都接受預設的 `02:00`，三個排程同時啟動。對策是 **精靈建立新 job 時讀一遍既有 job 的 `backup` 時刻（不論頻率），撞時間就自動往後推一小時並告知**：
 
 ```
   偵測到 d-drive 已排在 02:00，本 job 改排 03:00（可自行修改）
@@ -362,14 +359,14 @@ GUI 的登入時啟動登錄值形如 `"C:\Tools\rustic-helper-gui.exe" --backgr
 
 | # | 風險 | 對策 |
 |---|---|---|
-| 1 | `-P` 指到不存在的檔案時 rustic 靜默使用預設值（§3.1） | 每個 verb 呼叫 rustic 前先驗證解析出的 toml 存在，不存在就中止 |
-| 2 | Windows 本機 repo 路徑用正斜線會被判成 scheme（§3.5） | `new`、`init`、`doctor` 檢查 `repository`：本機路徑必須是反斜線的絕對路徑 |
+| 1 | `-P` 指到不存在的檔案時 rustic 靜默使用預設值（§3.1） | 每個作業呼叫 rustic 前先驗證解析出的 toml 存在，不存在就中止 |
+| 2 | Windows 本機 repo 路徑用正斜線會被判成 scheme（§3.5） | 新增 job、init、檢查設定都檢查 `repository`：本機路徑必須是反斜線的絕對路徑 |
 | 3 | rustic 設定檔 `deny_unknown_fields`，舊版不認得新選項會直接報錯 | 版本檢查（`rustic --version` 低於 `MIN_RUSTIC_VERSION` 就警告） |
-| 4 | 模板或手改寫錯欄位名，要到執行才發現 | 測試對每份模板都用 `RusticConfig` 反序列化驗證（§14）；手改由 `doctor` 跑 `rustic show-config` 抓（§9） |
+| 4 | 模板或手改寫錯欄位名，要到執行才發現 | 測試對每份模板都用 `RusticConfig` 反序列化驗證（§14）；手改由檢查設定跑 `rustic show-config` 抓（§9） |
 | 5 | 密碼檔被覆蓋 = 既有 repo 永久打不開 | `init` 偵測到既有密碼檔一律保留不動，提示改用 `rustic key add` |
 | 6 | `.toml` 不可含 BOM、`.iglobs` 行尾不可變動 | Rust 寫檔預設無 BOM；寫檔時明確寫 `\n` 而非依賴平台預設，並在 `.gitattributes` 對 `templates/` 標 `-text` |
-| 7 | iglobs 每一行都必須以 `!` 開頭，否則變成白名單、其餘檔案全被排除 | `backup`／`seed` 前與 `doctor` 驗證 profile 引用的每份清單，違反就中止 |
-| 8 | `sources` 用雙引號寫 `"D:\"` 會是 TOML 語法錯誤，寫 `"D:\temp"` 則 `\t` 被轉義成 tab | wizard 寫出時一律用 literal string（單引號）；備份前驗證每個 source 路徑存在 |
+| 7 | iglobs 每一行都必須以 `!` 開頭，否則變成白名單、其餘檔案全被排除 | 備份前與檢查設定驗證 profile 引用的每份清單，違反就中止 |
+| 8 | `sources` 用雙引號寫 `"D:\"` 會是 TOML 語法錯誤，寫 `"D:\temp"` 則 `\t` 被轉義成 tab | 精靈寫出時一律用 literal string（單引號）；備份前驗證每個 source 路徑存在 |
 | 9 | 手改 `helper.toml` 時把新的頂層 key 加在 `[init]` 之後，該 key 會被解成 `init` 的欄位並報錯（§6） | 錯誤訊息要指出「這個 key 目前屬於哪個 table」，而不是只說 unknown field |
 | 10 | 子行程的 stderr 含進度輸出，不等於失敗 | 以 exit code 判定成敗；stderr 原文寫進 `state\` 供事後追查 |
 
@@ -378,13 +375,13 @@ GUI 的登入時啟動登錄值形如 `"C:\Tools\rustic-helper-gui.exe" --backgr
 ## 14. 專案結構與依賴
 
 ```
-src/
-  main.rs             ← clap 的動詞分派
+gui/                  ← GUI（rustic-helper-gui），出貨的 exe
+src/                  ← library：GUI 呼叫的備份邏輯
   job.rs              ← helper.toml 的結構、驗證、識別字推導
   profile.rs          ← 讀取 rustic profile，以及 §9 的檢查
   template.rs         ← 內建模板與佔位符代換
   rustic.rs           ← 呼叫 rustic.exe 的封裝
-  verbs/              ← 各動詞
+  verbs/              ← 各作業（新增 job、init、備份、維護、verify、檢查、離線保存、移除）
 templates/
   <name>/rustic.toml  ← 以 include_str! 編進 exe
   <name>/helper.toml
@@ -397,15 +394,13 @@ tests/
 
 | crate | 用途 |
 |---|---|
-| `clap`（derive） | 動詞與參數 |
 | `serde` + `toml` | `helper.toml` 與讀取 rustic profile |
-| `inquire` | wizard |
 | `anyhow` | 錯誤 |
 | `rustic-rs`（**dev-dependency**） | 只為 `config::RusticConfig` 型別，用於測試驗證 |
 
 `rustic-rs` 放 dev-dependency 而非正式依賴的理由：「模板欄位寫錯」是開發期的錯誤類別，抓在測試裡就夠，不需要讓出貨的 exe 背上整套 CLI 的依賴樹（clap、abscissa_core…）；而它不是公開 API，跨版本可能改（§3.6），放在測試裡壞掉是 CI 紅燈，放在正式依賴裡壞掉是使用者的事。
 
-執行期的驗證因此不靠 `RusticConfig`，改為 `doctor` 以 `rustic -P <profile> show-config` 探測，讓 rustic 自己報 unknown field。這對「使用者手改 profile 改錯」有效，而那是測試管不到的情況。
+執行期的驗證因此不靠 `RusticConfig`，改為檢查設定以 `rustic -P <profile> show-config` 探測，讓 rustic 自己報 unknown field。這對「使用者手改 profile 改錯」有效，而那是測試管不到的情況。
 
 ---
 
@@ -441,11 +436,9 @@ rustic -P gdrive snapshots --json | ConvertFrom-Json |
 
 ### 階段 2 — 建立新 job（尚未影響任何東西）
 
-```
-rustic-helper new --job d-drive --template gdrive-media
-```
+在 GUI 按「新增 job」：模板 `gdrive-media`、名稱 `d-drive`。
 
-目的地填**既有值**：remote `gdrive`、repo 路徑 `rustic/d-drive`。repo 已 init 過，**不要跑 `init`**，`helper.toml` 的 `[init]` 對它沒有作用。
+目的地填**既有值**：remote `gdrive`、repo 路徑 `rustic/d-drive`。repo 已 init 過，精靈做到「確認並建立檔案」就關閉，**不要建立 repository**，`helper.toml` 的 `[init]` 對它沒有作用。
 
 ### 階段 3 — 搬移狀態（搬移，不是重建）
 
@@ -463,8 +456,9 @@ Move-Item C:\rustic\secrets\repo-config.json  "$job\secrets\"
 ```powershell
 Compare-Object (Get-Content "$env:APPDATA\rustic\config\gdrive.toml") `
                (Get-Content "$env:APPDATA\rustic\config\d-drive.toml")
-rustic-helper doctor --job d-drive
 ```
+
+之後在 job 頁按「檢查設定」。
 
 新 profile 是手改的檔案，舊 `gdrive.toml` 裡要保留的調校（例如 `RCLONE_BWLIMIT`）直接搬進來。
 
@@ -489,11 +483,9 @@ rustic -P d-drive backup --dry-run  # 排除規則沒變樣
 
 ### 階段 6 — 真實增量，唯一的成敗判準
 
-```
-rustic-helper backup --job d-drive
-```
+在 job 頁按「立即備份」。
 
-盯 `Files: x new, y changed, z unmodified` 的 `unmodified` 是否為絕大多數，耗時應該是分鐘到小時級。如果開始重讀整碟（進度條從 0 爬 10 TB、預估十幾小時），立刻 Ctrl+C，回階段 4 比對那四個欄位與階段 1 的三個值。
+在任務頁的 log 盯 `Files: x new, y changed, z unmodified` 的 `unmodified` 是否為絕大多數，耗時應該是分鐘到小時級。如果開始重讀整碟（進度從 0 爬 10 TB、預估十幾小時），立刻按「中止」，回階段 4 比對那四個欄位與階段 1 的三個值。
 
 **此時舊的 `gdrive.toml` 還在，`rustic -P gdrive` 隨時可用 —— 階段 6 成功之前都可以完整回滾。**
 
@@ -508,11 +500,9 @@ Remove-Item "$env:APPDATA\rustic\config\gdrive.toml"
 Remove-Item C:\rustic -Recurse
 ```
 
-```
-rustic-helper export   --job d-drive --to <離線位置>
-```
+在 job 頁按「離線保存…」，存到離線位置。
 
-之後開啟 `rustic-helper-gui.exe`，由它依 `helper.toml` 排程。**不移除舊的排程，舊排程與 GUI 就會同時對同一個 repo 備份。**
+之後 GUI 依 `helper.toml` 排程。**不移除舊的排程，舊排程與 GUI 就會同時對同一個 repo 備份。**
 
 ---
 
@@ -533,7 +523,7 @@ rustic-helper export   --job d-drive --to <離線位置>
 
 - `config/gdrive.toml` 裡 rclone 調校的選值與理由 → `templates/gdrive-*/rustic.toml` 的註解（在 `rclone serve restic` 下無效的已刪除，模板 `[global.env]` 開頭有說明）
 - `excludes/d-drive.iglobs` → 拆成 `common` / `dev-artifacts` / `games` / `vm-images`
-- `02-seed-backup.ps1` 的重試迴圈條件（哪些錯誤該重試、間隔多久）→ `verbs/seed.rs`
+- `02-seed-backup.ps1` 認出配額錯誤與無法重試錯誤的字串 → `src/rustic.rs` 的 `explain_failure`
 - 各腳本裡「為什麼是這個參數」的註解 → 對應位置
 
 ---
@@ -548,21 +538,20 @@ rustic-helper export   --job d-drive --to <離線位置>
 | `helper.toml` 用 `.psd1` | 原方案。`Import-PowerShellDataFile` 零依賴且能寫註解，但打錯的 key 被靜默忽略，而且它綁定 PowerShell 交付 |
 | `helper.toml` 用 `.json` | 不能寫註解，而這個工具的價值有一半在註解裡 |
 | `rustic-rs` 當正式依賴，在執行期驗證 profile | 「模板欄位寫錯」是開發期錯誤，測試就抓得到；正式依賴要背整套 CLI 依賴樹，而 `rustic-rs` 的 lib 不是公開 API（§3.6）。執行期改用唯讀 rustic 指令探測，對手改的情況也有效（§14） |
-| 純 CLI 參數（每個動詞收一長串 `--name --source --remote …`） | 約 12 個參數，每次重跑都要記得傳一模一樣的值，漏一個就靜默產生不一致的設定。值不落地、無法版控、無法 diff |
 | 模板編在程式裡（`match` 分支） | 模板本身就是使用者要讀的 profile 原文，放成獨立檔案才讀得到、測得到 |
-| 允許外部目錄覆寫內建模板 | 模板只影響 `new` 寫出的第一份檔案；要做出第二個相似的 job，複製既有的 profile 改就好 |
+| 允許外部目錄覆寫內建模板 | 模板只影響新增 job 時寫出的第一份檔案；要做出第二個相似的 job，複製既有的 profile 改就好 |
 | 排程以 SYSTEM 執行 | 原方案的必要之惡（VSS 需要管理員權限）。不用 VSS 就不需要，而它的代價是「能改工具就等於取得 SYSTEM」，得連帶鎖整個 `bin\` 的 ACL |
 | 排程存明文密碼（`TASK_LOGON_PASSWORD`） | 見 §3.7，有免密碼選項就不該存密碼 |
 | 全部收攏到 `C:\rustic`（含 rclone.conf） | `rustic -P d-drive` 短指令失效；rclone.conf 要在 `C:\rustic` 放第二份，而它是**手改**的檔案，真的會漂移 |
 | `<root>` 用 `C:\rustic` | 第一版實作。`C:\` 底下的新目錄預設 Users 群組讀得到，得另外用 icacls 鎖 `jobs\`，忘了跑就是密碼公開；而 profile 與排程本來就綁定使用者，全機共用的位置沒有換到任何東西 |
-| `<root>` 放在 exe 旁邊（便攜式） | profile 與排程工作都寫絕對路徑，搬動資料夾就壞；排程工作與 rclone token 本來就不在資料夾裡，帶不走。密碼檔安全與否取決於 exe 放哪；exe 放在要備份的碟上時，`cache\`、`logs\` 會被備份進 repo。換機器用 `export`／`import` |
+| `<root>` 放在 exe 旁邊（便攜式） | profile 與排程工作都寫絕對路徑，搬動資料夾就壞；排程工作與 rclone token 本來就不在資料夾裡，帶不走。密碼檔安全與否取決於 exe 放哪；exe 放在要備份的碟上時，`cache\`、`logs\` 會被備份進 repo。換機器用離線保存／匯入 |
 | `<root>` 用 `%APPDATA%`（Roaming） | `cache\` 可達數 GB，漫遊設定檔會在每次登入登出時同步它 |
 | `%APPDATA%` 那份 + 複製一份到 `%PROGRAMDATA%` | 絕對路徑已經解決讀取問題，不需要第二份；且 `%PROGRAMDATA%` 預設 ACL 允許一般使用者建檔，那份 toml 的 `password-file` / `repository` 可被竄改指向他處 |
 | `%APPDATA%` 那份改成指向 job 目錄的 hardlink | 兼得自足與短指令，但引入 hardlink 概念且跨 volume 要退化成複製，複雜度不值得 |
 | 帳號級共享設定（`accounts/<account>.toml` 放 bwlimit） | 目的地不一定是 Drive；通常只有首次種子容易撞配額，增量超標機率低 |
-| 全機一把併發 mutex | 新佈局下日誌已分開、記憶體非瓶頸；真正會發生的是排程撞時間，wizard 自動錯開即可 |
+| 全機一把併發 mutex | 新佈局下日誌已分開、記憶體非瓶頸；真正會發生的是排程撞時間，精靈自動錯開即可 |
 | perfolder 下一資料夾一 label | `filter-labels` 是一長串，新增頂層資料夾忘了更新就會讓那個資料夾的快照永不被 forget。（連同整個 perfolder 模式一併刪除） |
-| **`job.toml` 為單一真實來源，rustic profile 由它產生**（第一版實作） | `job.toml` 的欄位大多只是 rustic profile 換個寫法，產生器、`apply` 的 diff 確認、`doctor` 的一致性檢查、以及 rustic 新增欄位時要同步的 schema，全都是為了抵消「多一層格式」自己帶來的風險。產生層真正保護的只有 label／filter-labels 不被改錯與 iglobs 的 `!` 規則，這兩項改由 `doctor` 與執行前檢查擋住（§9）。代價是改模板不再影響既有 job |
+| **`job.toml` 為單一真實來源，rustic profile 由它產生**（第一版實作） | `job.toml` 的欄位大多只是 rustic profile 換個寫法，產生器、`apply` 的 diff 確認、檢查設定的一致性檢查、以及 rustic 新增欄位時要同步的 schema，全都是為了抵消「多一層格式」自己帶來的風險。產生層真正保護的只有 label／filter-labels 不被改錯與 iglobs 的 `!` 規則，這兩項改由檢查設定與執行前檢查擋住（§9）。代價是改模板不再影響既有 job |
 
 ---
 

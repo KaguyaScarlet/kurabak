@@ -31,7 +31,7 @@ pub enum DayCell {
 pub struct DayInfo {
     pub date: Date,
     pub cell: DayCell,
-    /// 當天開始的 backup／seed 紀錄（含使用者中止的），依開始時間排序，供提示框列出。
+    /// 當天開始的 backup 紀錄（含使用者中止的），依開始時間排序，供提示框列出。
     pub tasks: Vec<TaskRecord>,
 }
 
@@ -40,15 +40,15 @@ pub(crate) fn parse(s: &str) -> Option<DateTime> {
 }
 
 fn is_backup(r: &TaskRecord) -> bool {
-    matches!(r.kind, TaskKind::Backup | TaskKind::Seed)
+    r.kind == TaskKind::Backup
 }
 
 fn is_failure(r: &TaskRecord) -> bool {
     matches!(r.result, TaskResult::Failed | TaskResult::Crashed)
 }
 
-/// 最近 [`DAYS`] 天的格子，舊到新。`backups` 裡非 backup／seed 的紀錄會被略過。
-/// `running`：執行中的 backup／seed 的開始時間。它們還沒有歷程紀錄（`TaskRun::finish` 才寫入），
+/// 最近 [`DAYS`] 天的格子，舊到新。`backups` 裡非 backup 的紀錄會被略過。
+/// `running`：執行中的 backup 的開始時間。它們還沒有歷程紀錄（`TaskRun::finish` 才寫入），
 /// 算作已執行以免被判為未執行，但不決定任何格子的顏色。
 pub fn day_cells(
     backups: &[TaskRecord],
@@ -134,8 +134,8 @@ pub fn pick_task(day: &DayInfo) -> Option<&TaskRecord> {
         .or_else(|| day.tasks.iter().max_by(|a, b| a.started.cmp(&b.started)))
 }
 
-/// 歷程裡最晚一次成功的 backup／seed 的開始時間；歷程沒有成功紀錄時，
-/// 用 `status.toml` 的 `last.backup`／`last.seed`（exit code 0）的結束時間。
+/// 歷程裡最晚一次成功的 backup 的開始時間；歷程沒有成功紀錄時，
+/// 用 `status.toml` 的 `last.backup`（exit code 0）的結束時間。
 pub fn last_success(history: &[TaskRecord], status: Option<&Status>) -> Option<DateTime> {
     history
         .iter()
@@ -143,17 +143,12 @@ pub fn last_success(history: &[TaskRecord], status: Option<&Status>) -> Option<D
         .filter_map(|r| parse(&r.started))
         .max()
         .or_else(|| {
-            let s = status?;
-            ["backup", "seed"]
-                .iter()
-                .filter_map(|v| s.last.get(*v))
-                .filter(|r| r.exit_code == 0)
-                .filter_map(|r| parse(&r.finished))
-                .max()
+            let r = status?.last.get("backup").filter(|r| r.exit_code == 0)?;
+            parse(&r.finished)
         })
 }
 
-/// 最晚一筆非中止的 backup／seed 是否失敗；歷程沒有時看 `status.toml`。
+/// 最晚一筆非中止的 backup 是否失敗；歷程沒有時看 `status.toml`。
 fn latest_failed(history: &[TaskRecord], status: Option<&Status>) -> bool {
     let latest = history
         .iter()
@@ -163,11 +158,8 @@ fn latest_failed(history: &[TaskRecord], status: Option<&Status>) -> bool {
     match latest {
         Some((_, r)) => is_failure(r),
         None => status
-            .into_iter()
-            .flat_map(|s| ["backup", "seed"].into_iter().filter_map(|v| s.last.get(v)))
-            .filter_map(|r| parse(&r.finished).map(|t| (t, r)))
-            .max_by_key(|(t, _)| *t)
-            .is_some_and(|(_, r)| r.exit_code != 0),
+            .and_then(|s| s.last.get("backup"))
+            .is_some_and(|r| r.exit_code != 0),
     }
 }
 
@@ -267,13 +259,13 @@ pub struct JobRow {
 
 /// status.toml 最後一次 init 失敗，且之後沒有成功的沿用、匯入或備份：init 會先產生密碼檔再執行
 /// `rustic init`，失敗時密碼檔留著，光看密碼檔分不出 repository 有沒有建立。
-/// 沒有 init 紀錄（沿用、匯入或很早以前用 CLI 建立的 job）不算。
+/// 沒有 init 紀錄（沿用或匯入的 job）不算。
 pub fn init_failed(status: &Status) -> bool {
     let Some(init) = status.last.get("init").filter(|r| r.exit_code != 0) else {
         return false;
     };
     // finished 是同一格式的本地時間字串，字串比較即時間先後
-    !["adopt", "import", "backup", "seed"].iter().any(|k| {
+    !["adopt", "import", "backup"].iter().any(|k| {
         status.last.get(*k).is_some_and(|r| r.exit_code == 0 && r.finished > init.finished)
     })
 }
@@ -480,7 +472,7 @@ fn build_row(layout: &Layout, name: &str, now: DateTime) -> JobRow {
     let records = &hist.records;
     let running_backups: Vec<DateTime> = running
         .iter()
-        .filter(|t| matches!(t.kind, TaskKind::Backup | TaskKind::Seed))
+        .filter(|t| t.kind == TaskKind::Backup)
         .filter_map(|t| parse(&t.started))
         .collect();
     let days = day_cells(
@@ -698,7 +690,7 @@ mod tests {
         let day = DayInfo {
             tasks: vec![
                 rec(TaskKind::Backup, "2026-11-08 03:00:00", TaskResult::Ok),
-                rec(TaskKind::Seed, "2026-11-08 09:40:00", TaskResult::Ok),
+                rec(TaskKind::Backup, "2026-11-08 09:40:00", TaskResult::Ok),
             ],
             ..day
         };
@@ -840,7 +832,7 @@ mod tests {
 
     /// 失敗代表 init 失敗（密碼檔已留下）之後 job 頁不再提供「建立 repository」，
     /// 或之後已成功沿用、匯入、備份的 job 仍被當成 repository 尚未建立，
-    /// 或從沒有 init 紀錄的 job（以前用 CLI 建立）被當成 init 失敗。
+    /// 或沒有 init 紀錄的 job（沿用或匯入）被當成 init 失敗。
     #[::core::prelude::v1::test]
     fn init_failed_until_a_later_success() {
         assert!(!init_failed(&Status::default()));
@@ -852,7 +844,7 @@ mod tests {
         assert!(init_failed(&status_of(&[failed, ("export-mark", "2026-11-09 04:00:00", 0)])));
         assert!(init_failed(&status_of(&[failed, ("backup", "2026-11-09 04:00:00", 1)])));
         assert!(init_failed(&status_of(&[failed, ("adopt", "2026-11-08 04:00:00", 0)])));
-        for later in ["adopt", "import", "backup", "seed"] {
+        for later in ["adopt", "import", "backup"] {
             let s = status_of(&[failed, (later, "2026-11-09 04:00:00", 0)]);
             assert!(!init_failed(&s), "{later}");
         }
