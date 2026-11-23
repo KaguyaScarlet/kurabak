@@ -329,6 +329,10 @@ cargo test
 `RusticConfig` 反序列化一次。欄位名打錯、巢狀層級放錯、型別不符，都會在這一步失敗
 （DESIGN.md §14）。`rustic-rs` 只是 dev-dependency，出貨的 exe 不帶它。
 
+程式碼以 `cargo fmt` 排版，CI 以 `cargo fmt --all --check` 檢查，格式不符時建置失敗。
+全專案格式化的 commit 列在 `.git-blame-ignore-revs`；本機執行一次
+`git config blame.ignoreRevsFile .git-blame-ignore-revs`，`git blame` 就會跳過它們。
+
 ## 在非 Windows 平台開發
 
 工具的目標平台是 Windows，但核心邏輯（profile 檢查、模板、排程時間計算）
