@@ -350,15 +350,16 @@ pub fn month_day(d: Date) -> String {
     format!("{}/{}", d.month(), d.day())
 }
 
-/// 「今天 03:00（11 小時前）」；不是今天時日期寫成 `M/D`。
+/// [`RECENT_DAYS`] 天內寫相對時間（「11 小時前」），更早的只寫日期 `M/D`。
 pub fn when_text(t: DateTime, now: DateTime) -> String {
-    let day = if t.date() == now.date() {
-        "今天".to_string()
+    if now.duration_since(t).as_secs() < RECENT_DAYS * 86400 {
+        relative(t, now)
     } else {
         month_day(t.date())
-    };
-    format!("{day} {}（{}）", t.strftime("%H:%M"), relative(t, now))
+    }
 }
+
+const RECENT_DAYS: i64 = 3;
 
 /// 格子提示框的標題，例如 `gdrive　11/7`。
 pub fn day_tip_title(job: &str, day: &DayInfo) -> String {
@@ -747,11 +748,13 @@ mod tests {
         assert_eq!(schedule_text("不是排程"), "不是排程");
     }
 
-    /// 失敗代表「上次成功備份」的日期寫法或相對時間與設計 §5.2 不符。
+    /// 失敗代表「上次成功備份」在 3 天內沒有只寫相對時間，或滿 3 天後沒有改寫日期。
     #[::core::prelude::v1::test]
     fn when_text_format() {
-        assert_eq!(when_text(datetime(2026, 11, 9, 3, 0, 0, 0), now()), "今天 03:00（11 小時前）");
-        assert_eq!(when_text(datetime(2026, 11, 7, 3, 5, 0, 0), now()), "11/7 03:05（2 天前）");
+        assert_eq!(when_text(datetime(2026, 11, 9, 3, 0, 0, 0), now()), "11 小時前");
+        assert_eq!(when_text(datetime(2026, 11, 7, 3, 5, 0, 0), now()), "2 天前");
+        assert_eq!(when_text(datetime(2026, 11, 6, 14, 0, 1, 0), now()), "2 天前");
+        assert_eq!(when_text(datetime(2026, 11, 6, 14, 0, 0, 0), now()), "11/6");
     }
 
     /// 失敗代表滑過格子時少了某筆任務、失敗原因，或沒有任務的日子沒有說明是未執行、無排程還是無紀錄。
