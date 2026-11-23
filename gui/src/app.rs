@@ -151,10 +151,10 @@ pub fn set_dark_mode(dark: bool, cx: &mut App) -> Result<(), String> {
     let state = cx.global_mut::<AppState>();
     state.settings.dark_mode = dark;
     if state.settings_error.is_some() {
-        return Err("設定檔無法讀取，這次的選擇不會保存".to_string());
+        return Err("設定檔無法讀取，本次選擇將不會保存".to_string());
     }
     let Some(root) = state.layout.as_ref().map(|l| l.root().to_path_buf()) else {
-        return Err("找不到資料目錄，這次的選擇不會保存".to_string());
+        return Err("找不到資料目錄，本次選擇將不會保存".to_string());
     };
     settings::save(&root, &state.settings).map_err(|e| {
         let msg = format!("無法儲存設定：{e:#}");

@@ -452,7 +452,7 @@ impl WizardView {
             Step::Basics => {
                 self.tried_basics = true;
                 if self.loaded.is_none() {
-                    return self.set_notice("正在讀取現有的 job，請稍候再按", cx);
+                    return self.set_notice("正在讀取現有的 job，請稍候再試", cx);
                 }
                 if !self.basics_errors(cx).is_empty() {
                     return cx.notify();
@@ -497,10 +497,10 @@ impl WizardView {
             return self.set_notice("找不到資料目錄，無法建立 job", cx);
         };
         let (Ok(backup), Ok(maintain)) = self.schedules(cx) else {
-            return self.set_notice("排程有誤，請回上一步修改", cx);
+            return self.set_notice("排程有誤，請返回上一步修改", cx);
         };
         let Ok((params, max_unused)) = self.advanced_form(cx).to_params() else {
-            return self.set_notice("進階參數有誤，請回上一步修改", cx);
+            return self.set_notice("進階參數有誤，請返回上一步修改", cx);
         };
         let job = new_job(self.template(), &self.basics(cx), backup, maintain, params, max_unused);
         let name = job.name.clone();
@@ -613,7 +613,7 @@ impl WizardView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("選擇原本的 repo 密碼檔".into()),
+            prompt: Some("選擇原有的 repo 密碼檔".into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let src = match picked.await {
@@ -763,13 +763,13 @@ impl WizardView {
                 }
             }));
         Self::card(cx)
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("用哪份模板？"))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child("選擇模板"))
             .child(group)
             .child(
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("保留策略、排除清單、後端參數由模板給預設，建立後可以直接編輯檔案修改。"),
+                    .child("保留策略、排除清單與後端參數的預設值由模板提供，建立後可直接編輯檔案修改。"),
             )
     }
 
@@ -787,7 +787,7 @@ impl WizardView {
                     .child(
                         div()
                             .text_color(cx.theme().warning)
-                            .child("查不到 rclone remote，請先執行 `rclone config` 建立"),
+                            .child("找不到 rclone remote，請先執行 `rclone config` 建立"),
                     )
                     .when_some(detail, |el, d| el.child(div().text_xs().text_color(muted).child(d)))
             }
@@ -845,7 +845,7 @@ impl WizardView {
                         div()
                             .text_xs()
                             .text_color(warn)
-                            .child("⚠ 這個路徑現在不存在，備份時會直接失敗。確定的話可以保留。"),
+                            .child("⚠ 此路徑目前不存在，備份將會失敗。若確定無誤，可保留此設定。"),
                     )
                 })
         });
@@ -875,9 +875,9 @@ impl WizardView {
         let muted = cx.theme().muted_foreground;
         let t = self.template();
         let repo_help = if t.needs_remote() {
-            "rclone remote 上的位置。沿用既有 repo 的話，這裡要填既有的值。"
+            "rclone remote 上的位置。若沿用既有 repo，請填入既有的值。"
         } else {
-            r"本機或 NAS 的絕對路徑，例如 E:\rustic\<名稱>。沿用既有 repo 的話，這裡要填既有的值。"
+            r"本機或 NAS 的絕對路徑，例如 E:\rustic\<名稱>。若沿用既有 repo，請填入既有的值。"
         };
         let choice = RadioGroup::horizontal("repo-choice")
             .child(Radio::new("repo-new").label("建立新的 repository"))
@@ -901,7 +901,7 @@ impl WizardView {
                         div()
                             .text_xs()
                             .text_color(muted)
-                            .child("同時是 rustic profile 名、快照 label 與 job 目錄名。ASCII 英數與 - _ ."),
+                            .child("同時作為 rustic profile 名稱、快照 label 與 job 目錄名稱。僅限 ASCII 英數字與 - _ ."),
                     )
                     .children(Self::error_line(err(Field::Name, name_typed), cx)),
             ))
@@ -929,7 +929,7 @@ impl WizardView {
                 .iter()
                 .map(|(at, who)| {
                     div().text_xs().text_color(muted).child(format!(
-                        "偵測到 {who} 已排在 {at}，本 job 改排 {}（可自行修改）",
+                        "偵測到 {who} 已排程於 {at}，本 job 改排程於 {}（可自行修改）",
                         at.plus_hours(1)
                     ))
                 })
@@ -963,8 +963,8 @@ impl WizardView {
         let theme = cx.theme();
         let (muted, warn) = (theme.muted_foreground, theme.warning);
         card = card.child(div().text_color(warn).child(
-            "這些參數建立 repository 後就不能改。\
-             在後面的步驟選擇沿用既有 repository 時，不會用到這些 init 參數。",
+            "這些參數在建立 repository 後即無法變更。\
+             若在後續步驟選擇沿用既有 repository，將不會使用這些 init 參數。",
         ));
         for (input, (k, label, help)) in self.advanced.iter().zip(ADV_FIELDS) {
             let err = errors.iter().find(|e| e.0 == k).map(|e| e.1.clone());
@@ -1062,7 +1062,7 @@ impl WizardView {
                         div()
                             .text_xs()
                             .text_color(muted)
-                            .child("按「建立」才寫入這兩個檔案；不會動到遠端。已存在的檔案不會被覆寫。"),
+                            .child("按下「建立」後才會寫入這兩個檔案，不會變更遠端。已存在的檔案不會被覆寫。"),
                     )
                     .child(
                         h_flex().child(
@@ -1090,7 +1090,7 @@ impl WizardView {
                 };
                 let checking = self.checks.as_ref().is_some_and(|(v, _)| v.read(cx).running());
                 card = card
-                    .child(div().text_color(success).child("✔ 已建立。兩個檔案都帶註解，init 之前請先看過一遍：[init] 的參數只能在 init 時決定。"))
+                    .child(div().text_color(success).child("✔ 已建立。兩個檔案皆附有註解，init 前請先檢閱：[init] 的參數僅能於 init 時設定。"))
                     .child(
                         h_flex()
                             .gap_4()
@@ -1109,7 +1109,7 @@ impl WizardView {
                                     .loading(checking)
                                     .on_click(cx.listener(|this, _, _, cx| this.run_checks(cx))),
                             )
-                            .child(div().text_xs().text_color(muted).child("改過檔案後按「重新檢查」")),
+                            .child(div().text_xs().text_color(muted).child("修改檔案後請按「重新檢查」")),
                     )
                     .children(self.checks.as_ref().map(|(v, _)| {
                         div().p_2().border_1().rounded_md().border_color(cx.theme().border).child(v.clone())
@@ -1138,11 +1138,11 @@ impl WizardView {
                     .into_any_element(),
             ),
             RepoChoice::Existing => (
-                "選擇原本的 repo 密碼檔：會複製到這個 job 的密碼檔位置（已存在則拒絕），再用唯讀的 rustic 指令確認打得開 repository。",
+                "選擇原有的 repo 密碼檔：將複製至此 job 的密碼檔位置（已存在則拒絕），再以唯讀的 rustic 指令確認可開啟 repository。",
                 Button::new("adopt")
                     .small()
                     .primary()
-                    .label(if run == Some(OpKind::Adopt) { "確認中…" } else { "選擇原本的密碼檔…" })
+                    .label(if run == Some(OpKind::Adopt) { "確認中…" } else { "選擇原有的密碼檔…" })
                     .loading(run == Some(OpKind::Adopt))
                     .disabled(busy || self.repo_done)
                     .on_click(cx.listener(|this, _, window, cx| this.adopt(window, cx)))
@@ -1166,7 +1166,7 @@ impl WizardView {
                             Button::new("to-tasks")
                                 .small()
                                 .ghost()
-                                .label("到任務頁看輸出")
+                                .label("前往任務頁查看輸出")
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.emit(NavEvent::Go(tasks.clone()))
                                 })),
@@ -1175,7 +1175,7 @@ impl WizardView {
             )
             .when(running, |el| {
                 el.child(div().text_xs().text_color(muted).child(
-                    "離開精靈不會中斷；之後可以在 job 頁看到結果，並從那裡接著做離線保存。",
+                    "離開精靈不會中斷作業；之後可於 job 頁查看結果，並在該頁繼續進行離線保存。",
                 ))
             })
             .when(self.repo_done, |el| el.child(div().text_color(success).child("✔ 完成")))
@@ -1189,8 +1189,8 @@ impl WizardView {
         let job = self.job.clone();
         let mut card = Self::card(cx)
             .child(div().child(
-                "repo 密碼檔目前只存在這台電腦；遺失就再也打不開這個 repository。\
-                 排程隨時可能開始第一次備份，建議現在就把設定與密碼離線保存。",
+                "repo 密碼檔目前僅存於本機；一旦遺失，將無法再開啟此 repository。\
+                 排程隨時可能開始首次備份，建議立即將設定與密碼離線保存。",
             ))
             .child(
                 h_flex()
@@ -1208,7 +1208,7 @@ impl WizardView {
                         el.child(
                             Button::new("later")
                                 .small()
-                                .label("稍後再做")
+                                .label("稍後處理")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.offline_done = true;
                                     cx.notify();
@@ -1224,7 +1224,7 @@ impl WizardView {
             None if self.offline_done => card.child(
                 div()
                     .text_color(warn)
-                    .child("⚠ 尚未離線保存：job 頁和總覽會一直提醒，直到完成離線保存。"),
+                    .child("⚠ 尚未離線保存：job 頁與總覽將持續提醒，直到完成離線保存。"),
             ),
             None => card,
         };
@@ -1234,9 +1234,9 @@ impl WizardView {
 
         let backing_up = self.ops.read(cx).running(&self.job).is_some_and(|r| r.kind == OpKind::Backup);
         let first = match scheduler::slot(cx, &self.job, TaskKind::Backup) {
-            _ if backing_up => "第一次備份已經開始。".to_string(),
+            _ if backing_up => "首次備份已開始。".to_string(),
             Some(SlotView::Next(t)) => {
-                format!("排程會在 {} 開始第一次備份。", recent_when(t, now()))
+                format!("排程將於 {} 開始首次備份。", recent_when(t, now()))
             }
             view => format!(
                 "下次備份：{}",

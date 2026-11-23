@@ -502,7 +502,7 @@ impl OpsState {
         let answer = window.prompt(
             PromptLevel::Warning,
             &format!("中止 {job} 的{}？", kind.label()),
-            Some("目前的進度會捨棄，下次執行會重新開始。"),
+            Some("目前的進度將被捨棄，下次執行時重新開始。"),
             &["中止", "取消"],
             cx,
         );

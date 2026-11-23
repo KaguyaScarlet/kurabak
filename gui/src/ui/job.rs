@@ -39,7 +39,7 @@ use crate::ui::overview::{
 use crate::ui::{Back, NavEvent, Screen};
 
 const LABEL_W: f32 = 6.;
-const HELPER_BROKEN: &str = "helper.toml 有問題，請用編輯器修正";
+const HELPER_BROKEN: &str = "helper.toml 內容有誤，請以編輯器修正";
 
 impl EventEmitter<NavEvent> for JobView {}
 
@@ -470,7 +470,7 @@ impl JobView {
                         if let Some(state) = this.edit.as_mut() {
                             state.saving = false;
                             state.error = Some(if e.downcast_ref::<ChangedOnDisk>().is_some() {
-                                ("helper.toml 在你編輯時被改過".into(), true)
+                                ("helper.toml 已在編輯期間被修改".into(), true)
                             } else {
                                 (format!("{e:#}"), false)
                             });
@@ -493,7 +493,7 @@ impl JobView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("選擇原本的 repo 密碼檔".into()),
+            prompt: Some("選擇原有的 repo 密碼檔".into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let src = match picked.await {
@@ -528,12 +528,12 @@ impl JobView {
         let job = self.name.clone();
         let answer = window.prompt(
             PromptLevel::Warning,
-            &format!("確定已經把 {job} 的 repo 密碼離線保存了？"),
+            &format!("確認 {job} 的 repo 密碼已離線保存？"),
             Some(
-                "只在已經用其他方式（例如 CLI 的 export）把密碼檔存到離線位置時才按。\
-                 標記之後，job 頁與總覽不再提醒。",
+                "僅在已透過其他方式（例如 CLI 的 export）將密碼檔存放至離線位置時使用。\
+                 標記後，job 頁與總覽將不再提醒。",
             ),
-            &["已經保存過", "取消"],
+            &["已保存", "取消"],
             cx,
         );
         let ops = self.ops.clone();
@@ -636,13 +636,13 @@ impl JobView {
                 .child(
                     v_flex()
                         .gap_1()
-                        .child("會刪掉以下本機檔案：")
+                        .child("將刪除以下本機檔案：")
                         .child(path_line(&job_dir, "· job 目錄（含密碼檔與快取）"))
                         .child(path_line(&profile, "· rustic profile")),
                 )
-                .child(div().child("遠端 repository 裡的資料不會動。"))
+                .child(div().child("遠端 repository 中的資料不受影響。"))
                 .child(div().child(format!(
-                    "密碼檔 {} 會一起刪掉，之後再也打不開那個 repository。",
+                    "密碼檔 {} 將一併刪除，此後將無法開啟該 repository。",
                     password.display()
                 )))
                 .when(never_saved, |el| {
@@ -655,8 +655,8 @@ impl JobView {
                             .text_color(danger)
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(
-                                "這個 job 的 repo 密碼從沒離線保存過。移除之後，\
-                                 repository 裡的所有備份將永遠無法還原。",
+                                "此 job 的 repo 密碼從未離線保存。移除後，\
+                                 repository 中的所有備份將永久無法還原。",
                             ),
                     )
                 })
@@ -901,7 +901,7 @@ impl JobView {
                 None
             } else if init_failed {
                 // adopt_repo 不覆寫既有的密碼檔
-                Some("已有 init 產生的密碼檔；要沿用其他 repository，請先移除這個 job 再重新建立")
+                Some("已有 init 產生的密碼檔；如需沿用其他 repository，請先移除此 job 再重新建立")
             } else {
                 self.blocked(OpKind::Adopt, cx)
             };
@@ -1197,7 +1197,7 @@ impl JobView {
                             .loading(checking)
                             .on_click(cx.listener(|this, _, _, cx| this.run_checks(cx))),
                     )
-                    .child(div().text_xs().text_color(muted).child("存檔後按『檢查設定』")),
+                    .child(div().text_xs().text_color(muted).child("存檔後請按「檢查設定」")),
             )
             .children(self.checks.as_ref().map(|(view, _)| {
                 div()
@@ -1246,7 +1246,7 @@ impl JobView {
                         el.child(
                             Button::new("mark-exported")
                                 .small()
-                                .label("我已經離線保存過")
+                                .label("標記為已離線保存")
                                 .disabled(setup.is_some())
                                 .when_some(setup, |b, why| b.tooltip(why))
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -1260,7 +1260,7 @@ impl JobView {
                     div()
                         .text_xs()
                         .text_color(muted)
-                        .child("repo 密碼檔目前只存在這台電腦；遺失就再也打不開這個 repository。"),
+                        .child("repo 密碼檔目前僅存於本機；一旦遺失，將無法再開啟此 repository。"),
                 )
             })
     }

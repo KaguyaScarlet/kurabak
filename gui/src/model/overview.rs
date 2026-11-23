@@ -283,7 +283,7 @@ pub fn row_reminder(row: &JobRow) -> Option<String> {
     if !row.initialized || row.init_failed {
         Some("尚未建立 repository".to_string())
     } else if row.exported.is_none() {
-        Some("repo 密碼還沒離線保存".to_string())
+        Some("repo 密碼尚未離線保存".to_string())
     } else {
         None
     }

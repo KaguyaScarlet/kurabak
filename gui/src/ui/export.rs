@@ -44,9 +44,9 @@ pub struct ExportView {
 /// 「將打包」清單下的警告。
 fn warning_text(has_rclone: bool) -> &'static str {
     if has_rclone {
-        "這包東西裡有 repo 密碼與 rclone 的 OAuth token，等於整個目的地的鑰匙。"
+        "備份包內含 repo 密碼與 rclone 的 OAuth token，取得備份包即可存取整個目的地。"
     } else {
-        "這包東西裡有 repo 密碼，等於整個目的地的鑰匙。"
+        "備份包內含 repo 密碼，取得備份包即可存取整個目的地。"
     }
 }
 
@@ -185,7 +185,7 @@ impl ExportView {
             cx.notify();
         };
         if !matches!(self.plan, Some(Ok(_))) {
-            return fail(self, "讀不到要打包的檔案，無法建立", cx);
+            return fail(self, "無法讀取要打包的檔案，無法建立備份包", cx);
         }
         let Some(dir) = self.dir.clone() else {
             return fail(self, "請先選擇資料夾", cx);
@@ -374,7 +374,7 @@ impl Render for ExportView {
                 div()
                     .text_xs()
                     .text_color(muted)
-                    .child("這個密碼不會存在任何地方。忘了就解不開這個檔案。"),
+                    .child("此密碼不會儲存於任何位置；遺失密碼將無法解密備份包。"),
             )
             .child(
                 h_flex()

@@ -6,7 +6,7 @@ use rustic_helper::history::{TaskKind, TaskRecord};
 use crate::ui::ops::OpKind;
 
 pub const CLOSE_HINT_TITLE: &str = "rustic-helper 仍在背景執行";
-pub const CLOSE_HINT_BODY: &str = "排程會照常進行。要結束程式，請使用工作列圖示的「結束」。";
+pub const CLOSE_HINT_BODY: &str = "排程將照常執行。如需結束程式，請使用工作列圖示的「結束」。";
 
 /// 與 lib 的 `history::TIME_FORMAT` 相同（lib 未公開）。
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";

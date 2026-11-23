@@ -299,13 +299,13 @@ impl ImportView {
                         .child(format!("⚠ 匯入的 rclone 設定暫放在 {}。", temp.display())),
                 )
                 .child(div().child(format!(
-                    "請把需要的那一節合併進 {}，合併完就刪掉這個暫存檔。",
+                    "請將所需的區段合併至 {}，合併後刪除此暫存檔。",
                     imp.rclone_target
                 )))
                 .child(
                     div()
                         .text_color(muted)
-                        .child("不要讓它留著當第二份設定，它是手改的檔案，兩份一定會漂移。"),
+                        .child("請勿保留為第二份設定：此檔案需手動維護，兩份設定日後必然不一致。"),
                 )
                 .child(
                     h_flex().child(
@@ -332,7 +332,7 @@ impl ImportView {
                         muted,
                     ))
                     .children(list_section("沿用既有", imp.kept.clone(), muted))
-                    .children(list_section("備份包裡沒有，請自行補上", imp.missing.clone(), muted)),
+                    .children(list_section("備份包未包含，請自行補齊", imp.missing.clone(), muted)),
             )
             .children(rclone)
             .child(

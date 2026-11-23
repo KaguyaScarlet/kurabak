@@ -123,7 +123,7 @@ impl ScheduleForm {
         form
     }
 
-    /// 錯誤字句沿用 `Every::check`、`TimeOfDay::parse` 的訊息；每週沒勾任何一天 → "至少要選一天"。
+    /// 錯誤字句沿用 `Every::check`、`TimeOfDay::parse` 的訊息；每週沒勾任何一天 → "請至少選擇一天"。
     pub fn to_schedule(&self) -> Result<Schedule, String> {
         let every = match self.freq {
             Freq::Daily => Every::Days(1),
@@ -133,7 +133,7 @@ impl ScheduleForm {
             Freq::Weekly => {
                 let days: Vec<u8> = (0..7u8).filter(|&d| self.weekdays[d as usize]).collect();
                 if days.is_empty() {
-                    return Err("至少要選一天".into());
+                    return Err("請至少選擇一天".into());
                 }
                 Every::Weekdays(days)
             }
@@ -191,12 +191,12 @@ pub fn validate_basics(
 ) -> Vec<(Field, String)> {
     let mut errors = Vec::new();
     if existing.contains(&b.name) {
-        errors.push((Field::Name, format!("job {:?} 已經存在", b.name)));
+        errors.push((Field::Name, format!("job {:?} 已存在", b.name)));
     } else if let Err(e) = validate_name(&b.name) {
         errors.push((Field::Name, format!("{e:#}")));
     }
     if source_list(&b.sources).is_empty() {
-        errors.push((Field::Sources, "至少要有一個來源".into()));
+        errors.push((Field::Sources, "請至少設定一個來源".into()));
     }
     if needs_remote {
         let remote = remote_name(&b.remote);
@@ -253,7 +253,7 @@ mod tests {
         assert_eq!(ScheduleForm::from_schedule(&s).to_schedule().unwrap().to_string(), s.to_string());
         let mut f = ScheduleForm::from_schedule(&s);
         f.weekdays = [false; 7];
-        assert_eq!(f.to_schedule().unwrap_err(), "至少要選一天");
+        assert_eq!(f.to_schedule().unwrap_err(), "請至少選擇一天");
         f.freq = Freq::EveryNDays; f.n_days = "0".into();
         assert!(f.to_schedule().is_err());
         f.freq = Freq::Daily; f.time = "25:00".into();

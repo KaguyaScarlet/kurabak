@@ -81,7 +81,7 @@ impl TaskItem {
         let end = self.finished.unwrap_or(now);
         let minutes = end.duration_since(self.started).as_secs().max(0) / 60;
         if minutes < 1 {
-            "不到 1 分鐘".to_string()
+            "未滿 1 分鐘".to_string()
         } else {
             format!("{minutes} 分鐘")
         }
@@ -222,7 +222,7 @@ pub struct LogText {
 
 fn log_error(e: std::io::Error) -> String {
     if e.kind() == std::io::ErrorKind::NotFound {
-        "log 已清理（每個 job 只保留最近 50 個）".to_string()
+        "log 已清除（每個 job 僅保留最近 50 個）".to_string()
     } else {
         format!("無法讀取 log：{e}")
     }
@@ -242,7 +242,7 @@ pub fn read_full_log(path: &Path) -> Result<LogText, String> {
 
 fn split_log(text: &str, truncated: bool) -> Result<LogText, String> {
     if text.trim().is_empty() {
-        return Err("log 沒有內容".to_string());
+        return Err("log 無內容".to_string());
     }
     let mut lines: Vec<String> = text
         .split('\n')
@@ -329,9 +329,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("e.log");
         std::fs::write(&p, "").unwrap();
-        assert_eq!(read_log(&p), Err("log 沒有內容".to_string()));
+        assert_eq!(read_log(&p), Err("log 無內容".to_string()));
         std::fs::write(&p, "\n  \n").unwrap();
-        assert_eq!(read_log(&p), Err("log 沒有內容".to_string()));
+        assert_eq!(read_log(&p), Err("log 無內容".to_string()));
     }
 
     /// 失敗代表一筆時間壞掉的紀錄讓同 job 其他任務一起消失，或壞紀錄沒有被回報。
@@ -377,7 +377,7 @@ mod tests {
         let gone = dir.path().join("nope.log");
         assert_eq!(read_full_log(&gone), read_log(&gone));
         std::fs::write(&p, "\n").unwrap();
-        assert_eq!(read_full_log(&p), Err("log 沒有內容".to_string()));
+        assert_eq!(read_full_log(&p), Err("log 無內容".to_string()));
     }
 
     /// 失敗代表 log 被清掉時任務頁留白，而不是說明原因。
@@ -386,7 +386,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(
             read_log(&dir.path().join("nope.log")),
-            Err("log 已清理（每個 job 只保留最近 50 個）".to_string())
+            Err("log 已清除（每個 job 僅保留最近 50 個）".to_string())
         );
     }
 
