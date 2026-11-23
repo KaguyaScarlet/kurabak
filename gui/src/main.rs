@@ -353,8 +353,14 @@ fn main() {
                 return;
             }
             Err(e) => {
-                applog::line(&format!("單一實體檢查失敗，照常啟動但不排程：{e}"));
-                primary = Err(format!("單一實體檢查失敗，未啟動排程：{e}"));
+                applog::line(&format!("單一實體檢查失敗，程式結束：{e}"));
+                if !background {
+                    show_error_and_quit(
+                        "無法確認是否已有 rustic-helper 在執行，程式將結束。",
+                        e.to_string(),
+                    );
+                }
+                return;
             }
         }
         applog::line(if background { "GUI 啟動（背景）" } else { "GUI 啟動" });
@@ -386,6 +392,51 @@ fn main() {
             app::show_main_window(cx);
         }
     });
+}
+
+/// 開一個空白視窗顯示錯誤，使用者確認後結束程式；對話框必須依附在視窗上。
+fn show_error_and_quit(message: &'static str, detail: String) {
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            theme::init(false, cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::centered(size(px(480.), px(240.)), cx)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("rustic-helper".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let answer = gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| Blank)).and_then(
+                |(handle, _)| {
+                    handle.update(cx, |_, window, cx| {
+                        window.prompt(PromptLevel::Critical, message, Some(&detail), &["確定"], cx)
+                    })
+                },
+            );
+            match answer {
+                Ok(answer) => cx
+                    .spawn(async move |cx| {
+                        answer.await.ok();
+                        cx.update(|cx| cx.quit());
+                    })
+                    .detach(),
+                Err(e) => {
+                    applog::line(&format!("無法開啟視窗顯示錯誤：{e:#}"));
+                    cx.quit();
+                }
+            }
+        });
+}
+
+struct Blank;
+
+impl Render for Blank {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
 }
 
 #[cfg(test)]

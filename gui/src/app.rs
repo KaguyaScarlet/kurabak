@@ -26,9 +26,9 @@ pub struct AppState {
     /// `layout` 為 None 時的原因，主視窗開啟時顯示。
     pub layout_error: Option<String>,
     pub ops: Entity<OpsState>,
-    /// 只有 Primary 實體有排程器；否則是不排程的原因，總覽摘要顯示為排程器異常。
+    /// 只有 Primary 實體有排程器；找不到資料目錄時是不排程的原因。
     pub scheduler: Result<Entity<Scheduler>, String>,
-    /// 持有它才能保住 `gui.lock`；取得單一實體失敗時為 None，程式照常執行但不排程。
+    /// 持有它才能保住 `gui.lock`；找不到資料目錄時為 None。
     _primary: Option<Primary>,
     _tray: Option<Tray>,
     /// 建立工作列圖示失敗的原因，顯示在總覽頂端。
