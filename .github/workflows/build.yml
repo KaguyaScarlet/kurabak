@@ -10,19 +10,43 @@ permissions:
   contents: write
 
 jobs:
-  windows:
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - run: cargo fmt --all --check
+
+  test:
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace
+
+  build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all --check
-      - run: cargo test --workspace
       - run: cargo build --release --workspace
       - uses: actions/upload-artifact@v4
         with:
           name: rustic-helper
           path: target/release/rustic-helper-gui.exe
-      - if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [fmt, test, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
         with:
-          files: target/release/rustic-helper-gui.exe
+          name: rustic-helper
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: rustic-helper-gui.exe

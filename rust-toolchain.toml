@@ -1,0 +1,4 @@
+# CI 的 rust-cache 以 rustc 版本當快取 key，不固定版本的話 runner 映像檔一更新 Rust，快取就全部失效。
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt"]
