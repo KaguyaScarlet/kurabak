@@ -31,9 +31,7 @@ use crate::ui::grid::{backup_grid, legend, tone_color};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState, SETUP_RUNNING, can_start};
 use crate::ui::schedule_editor::{ScheduleChanged, ScheduleEditor};
 use crate::ui::scheduler::{self, slot_text};
-use crate::ui::overview::{
-    BUSY_REFRESH_EVERY, Fingerprint, REFRESH_EVERY, backup_run_label, fingerprint, run_button,
-};
+use crate::ui::overview::{BUSY_REFRESH_EVERY, REFRESH_EVERY, backup_run_label, run_button};
 use crate::ui::{Back, NavEvent, Screen};
 
 const LABEL_W: f32 = 6.;
@@ -51,10 +49,6 @@ pub struct JobView {
     /// 讀取中又被要求重新讀取：讀取開始後才寫入的檔案要再讀一次
     reload_again: bool,
     last_refresh: Instant,
-    /// 上一次讀取後的 [`fingerprint`]
-    fingerprint: Fingerprint,
-    /// 正在背景比對 fingerprint
-    checking: bool,
     notice: Option<SharedString>,
     /// 讀檔錯誤的面板與空間用量失敗的面板，以內容為鍵，內容不變就沿用（保留選取狀態）。
     error_view: Option<(String, Entity<ErrorPanel>)>,
@@ -196,8 +190,6 @@ impl JobView {
             loading: false,
             reload_again: false,
             last_refresh: Instant::now(),
-            fingerprint: Fingerprint::default(),
-            checking: false,
             notice: None,
             error_view: None,
             usage_error: None,
@@ -218,31 +210,11 @@ impl JobView {
             || self.page.as_ref().is_some_and(|p| !p.row.running.is_empty())
     }
 
-    /// 與總覽相同：執行中每 [`BUSY_REFRESH_EVERY`] 重讀，閒置時只比對 [`fingerprint`]，
-    /// 最久 [`REFRESH_EVERY`] 重讀一次。
+    /// 與總覽相同：執行中每 [`BUSY_REFRESH_EVERY`] 重讀，閒置時每 [`REFRESH_EVERY`] 重讀。
     fn tick(&mut self, cx: &mut Context<Self>) {
         if self.busy(cx) || self.last_refresh.elapsed() >= REFRESH_EVERY {
-            return self.refresh(cx);
+            self.refresh(cx);
         }
-        let Some(layout) = self.layout.clone() else {
-            return;
-        };
-        if self.loading || self.checking {
-            return;
-        }
-        self.checking = true;
-        let old = self.fingerprint.clone();
-        cx.spawn(async move |this, cx| {
-            let fp = cx.background_spawn(async move { fingerprint(&layout) }).await;
-            this.update(cx, |this, cx| {
-                this.checking = false;
-                if fp != old {
-                    this.refresh(cx);
-                }
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// 重讀這個 job 的本機狀態，在背景執行。
@@ -259,15 +231,8 @@ impl JobView {
         let name = self.name.clone();
         cx.spawn(async move |this, cx| {
             let at = now();
-            let (page, fp) = cx
-                .background_spawn(async move {
-                    // 放在 load_page 之前：讀取期間開始或結束的任務，下一次 tick 比對會不同而重讀
-                    let fp = fingerprint(&layout);
-                    (load_page(&layout, &name, at), fp)
-                })
-                .await;
+            let page = cx.background_spawn(async move { load_page(&layout, &name, at) }).await;
             this.update(cx, |this, cx| {
-                this.fingerprint = fp;
                 this.loading = false;
                 this.loaded_at = at;
                 if std::mem::take(&mut this.reload_again) {

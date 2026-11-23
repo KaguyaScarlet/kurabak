@@ -20,7 +20,7 @@ use crate::model::tasks::{
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel};
 use crate::ui::log_view::{Jump, LogView};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
-use crate::ui::overview::{BUSY_REFRESH_EVERY, Fingerprint, REFRESH_EVERY, fingerprint};
+use crate::ui::overview::{BUSY_REFRESH_EVERY, REFRESH_EVERY};
 use crate::ui::{Back, NavEvent, hover_fade};
 
 /// 執行中任務的 log 重讀間隔。
@@ -174,8 +174,6 @@ pub struct TasksView {
     loading: bool,
     reload_again: bool,
     last_refresh: Instant,
-    fingerprint: Fingerprint,
-    checking: bool,
     last_list_tick: Instant,
     _poll: Task<()>,
     _subs: Vec<Subscription>,
@@ -249,8 +247,6 @@ impl TasksView {
             loading: false,
             reload_again: false,
             last_refresh: Instant::now(),
-            fingerprint: Fingerprint::default(),
-            checking: false,
             last_list_tick: Instant::now(),
             _poll: poll,
             _subs: subs,
@@ -277,7 +273,7 @@ impl TasksView {
     }
 
     /// 每 [`LOG_EVERY`] 一次：選取的任務執行中時重讀 log；列表照總覽的節奏重讀
-    /// （有任務執行中每 [`BUSY_REFRESH_EVERY`]，閒置時比對 [`fingerprint`]，最久 [`REFRESH_EVERY`]）。
+    /// （有任務執行中每 [`BUSY_REFRESH_EVERY`]，閒置時每 [`REFRESH_EVERY`]）。
     fn tick(&mut self, cx: &mut Context<Self>) {
         if self.selected_item().is_some_and(|i| i.state == TaskState::Running) && !self.log_reading {
             self.load_log(cx);
@@ -287,27 +283,8 @@ impl TasksView {
         }
         self.last_list_tick = Instant::now();
         if self.busy(cx) || self.last_refresh.elapsed() >= REFRESH_EVERY {
-            return self.refresh(cx);
+            self.refresh(cx);
         }
-        let Some(layout) = self.layout.clone() else {
-            return;
-        };
-        if self.loading || self.checking {
-            return;
-        }
-        self.checking = true;
-        let old = self.fingerprint.clone();
-        cx.spawn(async move |this, cx| {
-            let fp = cx.background_spawn(async move { fingerprint(&layout) }).await;
-            this.update(cx, |this, cx| {
-                this.checking = false;
-                if fp != old {
-                    this.refresh(cx);
-                }
-            })
-            .ok();
-        })
-        .detach();
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -322,16 +299,9 @@ impl TasksView {
         self.last_refresh = Instant::now();
         cx.spawn(async move |this, cx| {
             let at = now();
-            let (loaded, fp) = cx
-                .background_spawn(async move {
-                    // 放在 load 之前：讀取期間開始或結束的任務，下一次 tick 比對會不同而重讀
-                    let fp = fingerprint(&layout);
-                    (load(&layout), fp)
-                })
-                .await;
+            let loaded = cx.background_spawn(async move { load(&layout) }).await;
             this.update(cx, |this, cx| {
                 this.loading = false;
-                this.fingerprint = fp;
                 this.loaded_at = at;
                 this.apply(loaded, cx);
                 if std::mem::take(&mut this.reload_again) {

@@ -2,7 +2,7 @@
 //! 資料只讀本機檔案。
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::*;
 use gpui_kit::component::tooltip::Tooltip;
@@ -26,7 +26,7 @@ use crate::ui::scheduler::{self, SlotView, slot_text};
 use crate::ui::{Back, NavEvent, Screen, hover_fade};
 
 pub(crate) const REFRESH_EVERY: Duration = Duration::from_secs(30);
-/// 輪詢間隔：有任務執行中時每次都重讀，閒置時只比對 [`fingerprint`]。
+/// 輪詢間隔：有任務執行中時每次都重讀，閒置時等滿 [`REFRESH_EVERY`]。
 pub(crate) const BUSY_REFRESH_EVERY: Duration = Duration::from_secs(2);
 
 const JOB_W: f32 = 9.375;
@@ -50,10 +50,6 @@ pub struct Overview {
     /// 讀取中又被要求重新讀取：讀取開始後才寫入的檔案要再讀一次
     reload_again: bool,
     last_refresh: Instant,
-    /// 上一次讀取後的 [`fingerprint`]
-    fingerprint: Fingerprint,
-    /// 正在背景比對 fingerprint
-    checking: bool,
     ops: Entity<OpsState>,
     notice: Option<SharedString>,
     _poll: Task<()>,
@@ -88,32 +84,6 @@ fn next_backup_text(
 /// 任務按鈕上的 ⟳N：所有 job 執行中的任務數；空間用量、沿用、移除不是任務，不計。
 fn running_count(rows: &[JobRow], running: impl Fn(&str) -> Option<OpKind>) -> usize {
     rows.iter().filter(|r| running(&r.name).is_some_and(OpKind::is_task)).count()
-}
-
-pub(crate) type Stamp = Option<(SystemTime, u64)>;
-pub(crate) type Fingerprint = Vec<(String, [Stamp; 3])>;
-
-/// 每個 job 的歷程檔、執行中標記目錄、status.toml 的修改時間與大小。任務開始（新增標記）、
-/// 結束（刪除標記、附加歷程、寫狀態檔）都會改變它。
-pub(crate) fn fingerprint(layout: &Layout) -> Fingerprint {
-    let stamp = |p: PathBuf| -> Stamp {
-        let m = std::fs::metadata(p).ok()?;
-        Some((m.modified().ok()?, m.len()))
-    };
-    layout
-        .job_names()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|n| {
-            let p = layout.job(&n);
-            let stamps = [
-                stamp(p.history_file()),
-                stamp(p.running_dir()),
-                stamp(p.state_dir().join("status.toml")),
-            ];
-            (n, stamps)
-        })
-        .collect()
 }
 
 /// 備份執行中時按鈕的文字與填滿的百分比。`progress`：rustic 尚未回報進度時為 `None`。
@@ -229,8 +199,6 @@ impl Overview {
             loading: false,
             reload_again: false,
             last_refresh: Instant::now(),
-            fingerprint: Fingerprint::default(),
-            checking: false,
             ops,
             notice: None,
             _poll: poll,
@@ -244,31 +212,11 @@ impl Overview {
         self.ops.read(cx).any_running() || self.rows.iter().any(|r| !r.running.is_empty())
     }
 
-    /// 每 [`BUSY_REFRESH_EVERY`] 一次。閒置時只比對 [`fingerprint`]，任務開始或結束時檔案會變，
-    /// 下一次 tick 就重讀，不必等滿 [`REFRESH_EVERY`]。
+    /// 每 [`BUSY_REFRESH_EVERY`] 一次。作業結束時由 [`OpsEvent`] 重讀，閒置時不必頻繁讀檔。
     fn tick(&mut self, cx: &mut Context<Self>) {
         if self.busy(cx) || self.last_refresh.elapsed() >= REFRESH_EVERY {
-            return self.refresh(cx);
+            self.refresh(cx);
         }
-        let Some(layout) = self.layout.clone() else {
-            return;
-        };
-        if self.loading || self.checking {
-            return;
-        }
-        self.checking = true;
-        let old = self.fingerprint.clone();
-        cx.spawn(async move |this, cx| {
-            let fp = cx.background_spawn(async move { fingerprint(&layout) }).await;
-            this.update(cx, |this, cx| {
-                this.checking = false;
-                if fp != old {
-                    this.refresh(cx);
-                }
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// 重新讀所有 job 的本機狀態，在背景執行。
@@ -284,16 +232,8 @@ impl Overview {
         self.last_refresh = Instant::now();
         cx.spawn(async move |this, cx| {
             let at = now();
-            let res = cx
-                .background_spawn(async move {
-                    // 放在 load_rows 之前：讀取期間開始或結束的任務，下一次 tick 比對會不同而重讀
-                    let fp = fingerprint(&layout);
-                    (load_rows(&layout, at), fp)
-                })
-                .await;
+            let res = cx.background_spawn(async move { load_rows(&layout, at) }).await;
             this.update(cx, |this, cx| {
-                let (res, fp) = res;
-                this.fingerprint = fp;
                 this.loading = false;
                 this.loaded_at = at;
                 if std::mem::take(&mut this.reload_again) {
@@ -759,24 +699,6 @@ mod tests {
         };
         assert_eq!(running_count(&rows, running), 2);
         assert_eq!(running_count(&rows, |_| None), 0);
-    }
-
-    /// 失敗代表任務開始或結束時，閒置中的總覽要等滿 30 秒才更新。
-    #[::core::prelude::v1::test]
-    fn fingerprint_changes_on_task_start_and_finish() {
-        let dir = tempfile::tempdir().unwrap();
-        let layout = Layout::new(dir.path().join("root"), dir.path().join("cfg"));
-        let p = layout.job("j");
-        p.create_dirs().unwrap();
-        std::fs::write(p.helper_file(), "").unwrap();
-        let before = fingerprint(&layout);
-        assert_eq!(before.len(), 1);
-        assert_eq!(fingerprint(&layout), before);
-        std::fs::create_dir_all(p.running_dir()).unwrap();
-        let started = fingerprint(&layout);
-        assert_ne!(started, before);
-        std::fs::write(p.history_file(), "{}\n").unwrap();
-        assert_ne!(fingerprint(&layout), started);
     }
 
     /// 失敗代表某列的讀檔錯誤或無法解析的歷程行數沒有出現在錯誤圖示的提示上（設計 §7：不得靜默），
