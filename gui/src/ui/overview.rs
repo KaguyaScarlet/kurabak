@@ -600,20 +600,23 @@ impl Overview {
         run_button(("backup-run", ix), label, pct, screen, cx)
     }
 
-    fn summary(&self, cx: &App) -> Div {
-        let (ok, text) = summary_text(scheduler::health(cx), &self.rows);
-        let color = if ok { cx.theme().success } else { cx.theme().danger };
-        div()
-            .m_3()
-            .px_4()
-            .py_2p5()
-            .rounded_lg()
-            .border_1()
-            .border_color(color.opacity(0.35))
-            .font_weight(FontWeight::SEMIBOLD)
-            .bg(color.opacity(0.13))
-            .text_color(color)
-            .child(text)
+    fn summary(&self, cx: &App) -> Option<Div> {
+        let text = summary_text(scheduler::health(cx), &self.rows)?;
+        let color = cx.theme().danger;
+        Some(
+            div()
+                .mx_3()
+                .mt_3()
+                .px_4()
+                .py_2p5()
+                .rounded_lg()
+                .border_1()
+                .border_color(color.opacity(0.35))
+                .font_weight(FontWeight::SEMIBOLD)
+                .bg(color.opacity(0.13))
+                .text_color(color)
+                .child(text),
+        )
     }
 }
 
@@ -720,10 +723,11 @@ impl Render for Overview {
                 .map(|(ix, r)| self.render_row(ix, r, window, cx))
                 .collect();
             v_flex()
-                .child(self.summary(cx))
+                .children(self.summary(cx))
                 .child(
                     v_flex()
                         .mx_3()
+                        .mt_3()
                         .border_1()
                         .border_color(cx.theme().border)
                         .rounded_lg()
