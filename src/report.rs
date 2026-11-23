@@ -61,13 +61,19 @@ mod tests {
         std::fs::create_dir_all(layout.rustic_config_dir()).unwrap();
         std::fs::write(
             layout.rustic_profile("j"),
-            format!("[[backup.snapshots]]\nsources = [{:?}]\n", empty.display().to_string()),
+            format!(
+                "[[backup.snapshots]]\nsources = [{:?}]\n",
+                empty.display().to_string()
+            ),
         )
         .unwrap();
 
         let rec = Arc::new(Recording::default());
         assert!(crate::verbs::run::verify_with(&layout, "j", 5, false, None, rec.clone()).is_err());
         let lines = rec.lines.lock().unwrap();
-        assert_eq!(lines.first().map(String::as_str), Some("從來源路徑挑選檔案…"));
+        assert_eq!(
+            lines.first().map(String::as_str),
+            Some("從來源路徑挑選檔案…")
+        );
     }
 }

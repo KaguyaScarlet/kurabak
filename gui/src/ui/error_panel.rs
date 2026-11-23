@@ -42,7 +42,11 @@ pub fn sync_panel(
 fn build(text: &str, height: Rems, window: &mut Window, cx: &mut App) -> Entity<ErrorPanel> {
     let text: SharedString = text.to_string().into();
     let state = cx.new(|cx| TextareaState::new(window, cx).default_value(text.clone()));
-    cx.new(|_| ErrorPanel { text, state, height })
+    cx.new(|_| ErrorPanel {
+        text,
+        state,
+        height,
+    })
 }
 
 impl Render for ErrorPanel {

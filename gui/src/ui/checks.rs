@@ -25,7 +25,12 @@ pub struct ChecksView {
 impl ChecksView {
     /// 建立後立刻開始第一次檢查。
     pub fn new(layout: Layout, job: String, cx: &mut Context<Self>) -> Self {
-        let mut this = Self { layout, job, state: State::Done(vec![]), seq: 0 };
+        let mut this = Self {
+            layout,
+            job,
+            state: State::Done(vec![]),
+            seq: 0,
+        };
         this.rerun(cx);
         this
     }
@@ -42,7 +47,9 @@ impl ChecksView {
         cx.notify();
         let (layout, job) = (self.layout.clone(), self.job.clone());
         cx.spawn(async move |this, cx| {
-            let checks = cx.background_spawn(async move { check_job(&layout, &job) }).await;
+            let checks = cx
+                .background_spawn(async move { check_job(&layout, &job) })
+                .await;
             this.update(cx, |this, cx| {
                 if this.seq != seq {
                     return;
@@ -55,7 +62,11 @@ impl ChecksView {
                     })
                     .collect();
                 if !problems.is_empty() {
-                    applog::line(&format!("{}：檢查設定發現問題：{}", this.job, problems.join("；")));
+                    applog::line(&format!(
+                        "{}：檢查設定發現問題：{}",
+                        this.job,
+                        problems.join("；")
+                    ));
                 }
                 this.state = State::Done(checks);
                 cx.notify();
@@ -82,8 +93,12 @@ impl ChecksView {
 impl Render for ChecksView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (success, danger, muted, fg) =
-            (theme.success, theme.danger, theme.muted_foreground, theme.foreground);
+        let (success, danger, muted, fg) = (
+            theme.success,
+            theme.danger,
+            theme.muted_foreground,
+            theme.foreground,
+        );
         let checks = match &self.state {
             State::Running => {
                 return v_flex().text_color(muted).child("檢查中…");
@@ -102,22 +117,31 @@ impl Render for ChecksView {
             h_flex()
                 .items_start()
                 .gap_2()
-                .child(div().w(rems(0.875)).flex_shrink_0().text_color(icon_color).child(icon))
-                .child(div().flex_1().min_w_0().text_color(text_color).child(text.clone()))
+                .child(
+                    div()
+                        .w(rems(0.875))
+                        .flex_shrink_0()
+                        .text_color(icon_color)
+                        .child(icon),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(text_color)
+                        .child(text.clone()),
+                )
         });
         let text = Self::plain_text(checks);
-        v_flex()
-            .gap_1()
-            .children(rows)
-            .child(
-                h_flex().pt_1().child(
-                    Button::new("copy-checks")
-                        .xsmall()
-                        .label("複製結果")
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
-                        }),
-                ),
-            )
+        v_flex().gap_1().children(rows).child(
+            h_flex().pt_1().child(
+                Button::new("copy-checks")
+                    .xsmall()
+                    .label("複製結果")
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+                    }),
+            ),
+        )
     }
 }

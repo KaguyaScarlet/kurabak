@@ -15,10 +15,10 @@ use rustic_helper::paths::Layout;
 
 use crate::app::AppState;
 use crate::applog;
-use crate::model::progress::BackupProgress;
 use crate::model::overview::{
     JobRow, MaintLink, Tone, load_rows, maint_text, row_reminder, summary_text, when_text,
 };
+use crate::model::progress::BackupProgress;
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel, error_panel};
 use crate::ui::grid::{backup_grid, grid_width, legend, tone_color};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
@@ -83,7 +83,9 @@ fn next_backup_text(
 
 /// 任務按鈕上的 ⟳N：所有 job 執行中的任務數；空間用量、沿用、移除不是任務，不計。
 fn running_count(rows: &[JobRow], running: impl Fn(&str) -> Option<OpKind>) -> usize {
-    rows.iter().filter(|r| running(&r.name).is_some_and(OpKind::is_task)).count()
+    rows.iter()
+        .filter(|r| running(&r.name).is_some_and(OpKind::is_task))
+        .count()
 }
 
 /// 備份執行中時按鈕的文字與填滿的百分比。`progress`：rustic 尚未回報進度時為 `None`。
@@ -232,7 +234,9 @@ impl Overview {
         self.last_refresh = Instant::now();
         cx.spawn(async move |this, cx| {
             let at = now();
-            let res = cx.background_spawn(async move { load_rows(&layout, at) }).await;
+            let res = cx
+                .background_spawn(async move { load_rows(&layout, at) })
+                .await;
             this.update(cx, |this, cx| {
                 this.loading = false;
                 this.loaded_at = at;
@@ -262,7 +266,9 @@ impl Overview {
 
     /// 被擋下或無法啟動時，原因顯示在上方的提示列。
     fn start_op(&mut self, job: String, kind: OpKind, cx: &mut Context<Self>) {
-        let res = self.ops.update(cx, |ops, cx| ops.start(job.clone(), kind, true, cx));
+        let res = self
+            .ops
+            .update(cx, |ops, cx| ops.start(job.clone(), kind, true, cx));
         match res {
             Ok(()) => self.refresh(cx),
             Err(e) => self.set_notice(format!("{job}：{}未啟動：{e}", kind.label()), cx),
@@ -298,14 +304,18 @@ impl Overview {
         }
         // 工作列圖示只在啟動時建立一次，失敗原因不會再變。
         if self.tray_error_view.is_none()
-            && let Some(err) = cx.try_global::<AppState>().and_then(|s| s.tray_error.clone())
+            && let Some(err) = cx
+                .try_global::<AppState>()
+                .and_then(|s| s.tray_error.clone())
         {
             let text = format!("無法建立工作列圖示：{err}");
             self.tray_error_view = Some(compact_error_panel(&text, window, cx));
         }
         // 同上，設定檔只在啟動時讀取。
         if self.settings_error_view.is_none()
-            && let Some(err) = cx.try_global::<AppState>().and_then(|s| s.settings_error.clone())
+            && let Some(err) = cx
+                .try_global::<AppState>()
+                .and_then(|s| s.settings_error.clone())
         {
             let text = format!("設定檔無法讀取：{err}");
             self.settings_error_view = Some(compact_error_panel(&text, window, cx));
@@ -324,7 +334,12 @@ impl Overview {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(cx.theme().muted_foreground)
             .child(div().w(rems(JOB_W)).flex_shrink_0().child("Job"))
-            .child(div().w(grid_width(crate::model::overview::DAYS)).flex_shrink_0().child("備份紀錄（近 30 天）"))
+            .child(
+                div()
+                    .w(grid_width(crate::model::overview::DAYS))
+                    .flex_shrink_0()
+                    .child("備份紀錄（近 30 天）"),
+            )
             .child(div().flex_1().min_w(rems(COL_MIN_W)).child("上次成功備份"))
             .child(div().flex_1().min_w(rems(NEXT_MIN_W)).child("下次備份"))
             .child(div().flex_1().min_w(rems(COL_MIN_W)).child("維護"))
@@ -390,7 +405,11 @@ impl Overview {
 
         let last = match row.last_success {
             Some(t) => {
-                let color = if row.stale { warn } else { cx.theme().foreground };
+                let color = if row.stale {
+                    warn
+                } else {
+                    cx.theme().foreground
+                };
                 div().text_color(color).child(when_text(t, now))
             }
             None => div().text_color(muted).child("尚無成功紀錄"),
@@ -472,7 +491,9 @@ impl Overview {
             .child(next_cell)
             .child(maint_cell)
             .child(buttons)
-            .when(ix + 1 < self.rows.len(), |l| l.border_b_1().border_color(border));
+            .when(ix + 1 < self.rows.len(), |l| {
+                l.border_b_1().border_color(border)
+            });
         hover_fade(line, format!("job-row-{name}"), hover, window, cx)
     }
 
@@ -480,11 +501,20 @@ impl Overview {
     /// 點下去進任務頁並選取該任務。
     fn backup_button(&self, ix: usize, row: &JobRow, cx: &mut Context<Self>) -> AnyElement {
         let name = row.name.clone();
-        let gui = self.ops.read(cx).running(&name).filter(|r| r.kind == OpKind::Backup);
+        let gui = self
+            .ops
+            .read(cx)
+            .running(&name)
+            .filter(|r| r.kind == OpKind::Backup);
         let Some(gui) = gui else {
             return Button::new(("backup", ix))
                 .small()
-                .label(scheduler::run_now_label(cx, &name, TaskKind::Backup, "立即備份"))
+                .label(scheduler::run_now_label(
+                    cx,
+                    &name,
+                    TaskKind::Backup,
+                    "立即備份",
+                ))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.start_op(name.clone(), OpKind::Backup, cx)
                 }))
@@ -527,7 +557,11 @@ impl Render for Overview {
 
         let ops = self.ops.read(cx);
         let n = running_count(&self.rows, |job| ops.running(job).map(|r| r.kind));
-        let tasks_label = if n > 0 { format!("任務 ⟳{n}") } else { "任務".to_string() };
+        let tasks_label = if n > 0 {
+            format!("任務 ⟳{n}")
+        } else {
+            "任務".to_string()
+        };
         let root = self.layout.as_ref().map(|l| l.root().to_path_buf());
         let bar = h_flex()
             .gap_2()
@@ -714,7 +748,10 @@ mod tests {
         r.errors = vec!["設定檔讀取失敗：壞了\n  | backup = [".into()];
         let (summary, detail) = row_error_text(&r, None).unwrap();
         assert_eq!(summary, "j：設定檔讀取失敗：壞了（共 2 項）");
-        assert_eq!(detail, "設定檔讀取失敗：壞了\n  | backup = [\n歷程有 2 筆無法解析");
+        assert_eq!(
+            detail,
+            "設定檔讀取失敗：壞了\n  | backup = [\n歷程有 2 筆無法解析"
+        );
     }
 
     /// 失敗代表排程器異常時每一列都重複摘要列的錯誤、下次時間和 job 頁的寫法不同，
@@ -723,16 +760,33 @@ mod tests {
     fn next_backup_text_short_with_full_tooltip() {
         let now = jiff::civil::datetime(2026, 11, 9, 1, 0, 0, 0);
         let next = SlotView::Next(jiff::civil::datetime(2026, 11, 9, 5, 0, 0, 0));
-        assert_eq!(next_backup_text(None, Err("壞了".into()), now), (Some(Tone::Muted), "—".into(), None));
-        assert_eq!(next_backup_text(Some(&next), Ok(()), now), (None, "今天 05:00".into(), None));
-        assert_eq!(next_backup_text(None, Ok(()), now), (Some(Tone::Muted), "讀取中…".into(), None));
+        assert_eq!(
+            next_backup_text(None, Err("壞了".into()), now),
+            (Some(Tone::Muted), "—".into(), None)
+        );
+        assert_eq!(
+            next_backup_text(Some(&next), Ok(()), now),
+            (None, "今天 05:00".into(), None)
+        );
+        assert_eq!(
+            next_backup_text(None, Ok(()), now),
+            (Some(Tone::Muted), "讀取中…".into(), None)
+        );
         for (view, short) in [
-            (SlotView::Waiting { reason: "此 job 已有作業正在執行".into() }, "排程等待中"),
+            (
+                SlotView::Waiting {
+                    reason: "此 job 已有作業正在執行".into(),
+                },
+                "排程等待中",
+            ),
             (SlotView::NotInitialized, "尚未 init"),
             (SlotView::Unreadable("壞了".into()), "無法讀取 helper.toml"),
         ] {
             let (tone, full) = slot_text(Some(&view), Ok(()), now);
-            assert_eq!(next_backup_text(Some(&view), Ok(()), now), (tone, short.into(), Some(full)));
+            assert_eq!(
+                next_backup_text(Some(&view), Ok(()), now),
+                (tone, short.into(), Some(full))
+            );
         }
     }
 }

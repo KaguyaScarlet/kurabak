@@ -45,8 +45,7 @@ pub fn load(root: &Path) -> anyhow::Result<Settings> {
 
 /// 先寫暫存檔再 rename，寫到一半中斷也不會留下殘缺的 settings.toml。
 pub fn save(root: &Path, s: &Settings) -> anyhow::Result<()> {
-    std::fs::create_dir_all(root)
-        .with_context(|| format!("建立資料夾 {} 失敗", root.display()))?;
+    std::fs::create_dir_all(root).with_context(|| format!("建立資料夾 {} 失敗", root.display()))?;
     let path = path(root);
     let tmp = root.join(format!("{FILE}.tmp"));
     let text = toml::to_string_pretty(s).context("序列化設定失敗")?;
@@ -63,10 +62,18 @@ mod tests {
     fn settings_default_and_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let default = Settings { autostart: true, close_hint_shown: false, dark_mode: false };
+        let default = Settings {
+            autostart: true,
+            close_hint_shown: false,
+            dark_mode: false,
+        };
         assert_eq!(load(root).unwrap(), default);
 
-        let changed = Settings { autostart: false, close_hint_shown: true, dark_mode: true };
+        let changed = Settings {
+            autostart: false,
+            close_hint_shown: true,
+            dark_mode: true,
+        };
         save(root, &changed).unwrap();
         assert_eq!(load(root).unwrap(), changed);
         assert!(!root.join("settings.toml.tmp").exists());
@@ -75,13 +82,20 @@ mod tests {
         std::fs::write(root.join("settings.toml"), "close_hint_shown = true\n").unwrap();
         assert_eq!(
             load(root).unwrap(),
-            Settings { autostart: true, close_hint_shown: true, dark_mode: false }
+            Settings {
+                autostart: true,
+                close_hint_shown: true,
+                dark_mode: false
+            }
         );
 
         let broken = "autostart = [oops";
         std::fs::write(root.join("settings.toml"), broken).unwrap();
         let err = format!("{:#}", load(root).unwrap_err());
         assert!(err.contains("settings.toml"), "{err}");
-        assert_eq!(std::fs::read_to_string(root.join("settings.toml")).unwrap(), broken);
+        assert_eq!(
+            std::fs::read_to_string(root.join("settings.toml")).unwrap(),
+            broken
+        );
     }
 }

@@ -26,12 +26,19 @@ fn outcome(paths: Option<&JobPaths>, verb: &str, rec: &RunRecord) -> Result<Outc
     let log = rec.log.as_ref().zip(paths).map(|(n, p)| p.resolve_log(n));
     let ok = rec.exit_code == 0;
     let reason = (!ok).then(|| failure_reason(rec, log.as_deref()));
-    Ok(Outcome { finished, ok, reason, log })
+    Ok(Outcome {
+        finished,
+        ok,
+        reason,
+        log,
+    })
 }
 
 fn failure_reason(rec: &RunRecord, log: Option<&std::path::Path>) -> String {
     if let Some(e) = &rec.error {
-        return explain_failure(e).map(|s| format!("{s}：{e}")).unwrap_or(e.clone());
+        return explain_failure(e)
+            .map(|s| format!("{s}：{e}"))
+            .unwrap_or(e.clone());
     }
     if let Some(text) = log.and_then(|p| std::fs::read_to_string(p).ok()) {
         if let Some(s) = explain_failure(&text) {
@@ -45,7 +52,10 @@ fn failure_reason(rec: &RunRecord, log: Option<&std::path::Path>) -> String {
 }
 
 /// forget/prune/check 中 finished 最晚者的時間；任一失敗 → ok=false、reason 取最晚失敗的那一項。
-pub(crate) fn maintain_outcome(paths: Option<&JobPaths>, status: &Status) -> Result<Option<Outcome>, String> {
+pub(crate) fn maintain_outcome(
+    paths: Option<&JobPaths>,
+    status: &Status,
+) -> Result<Option<Outcome>, String> {
     let mut all = Vec::new();
     for verb in MAINTAIN_VERBS {
         if let Some(rec) = status.last.get(verb) {
@@ -57,8 +67,16 @@ pub(crate) fn maintain_outcome(paths: Option<&JobPaths>, status: &Status) -> Res
     };
     let failed = all.iter().filter(|o| !o.ok).max_by_key(|o| o.finished);
     Ok(Some(match failed {
-        Some(f) => Outcome { finished: latest, ..f.clone() },
-        None => Outcome { finished: latest, ok: true, reason: None, log: None },
+        Some(f) => Outcome {
+            finished: latest,
+            ..f.clone()
+        },
+        None => Outcome {
+            finished: latest,
+            ok: true,
+            reason: None,
+            log: None,
+        },
     }))
 }
 

@@ -10,7 +10,7 @@ pub mod profile;
 pub mod report;
 pub mod rustic;
 pub mod task;
+pub mod template;
 #[cfg(test)]
 pub(crate) mod test_support;
-pub mod template;
 pub mod verbs;

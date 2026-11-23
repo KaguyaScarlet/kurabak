@@ -29,9 +29,9 @@ use crate::ui::checks::ChecksView;
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel};
 use crate::ui::grid::{backup_grid, legend, tone_color};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState, SETUP_RUNNING, can_start};
+use crate::ui::overview::{BUSY_REFRESH_EVERY, REFRESH_EVERY, backup_run_label, run_button};
 use crate::ui::schedule_editor::{ScheduleChanged, ScheduleEditor};
 use crate::ui::scheduler::{self, slot_text};
-use crate::ui::overview::{BUSY_REFRESH_EVERY, REFRESH_EVERY, backup_run_label, run_button};
 use crate::ui::{Back, NavEvent, Screen};
 
 const LABEL_W: f32 = 6.;
@@ -106,10 +106,13 @@ impl EditState {
     /// 換成重新讀到的檔案，欄位改成檔案裡的值。
     fn reload(&mut self, file: JobFile, window: &mut Window, cx: &mut Context<JobView>) {
         let job = &file.job;
-        self.backup.update(cx, |e, cx| e.set(&job.backup, window, cx));
-        self.maintain.update(cx, |e, cx| e.set(&job.maintain, window, cx));
+        self.backup
+            .update(cx, |e, cx| e.set(&job.backup, window, cx));
+        self.maintain
+            .update(cx, |e, cx| e.set(&job.maintain, window, cx));
         let max_unused = job.prune.max_unused.clone();
-        self.max_unused.update(cx, |s, cx| s.set_value(max_unused, window, cx));
+        self.max_unused
+            .update(cx, |s, cx| s.set_value(max_unused, window, cx));
         self.file = file;
         self.error = None;
     }
@@ -163,14 +166,18 @@ impl JobView {
         });
         let ops_changed = cx.observe(&ops, |_, _, cx| cx.notify());
         let ops_finished = cx.subscribe(&ops, |this, _, ev: &OpsEvent, cx| {
-            let OpsEvent::Finished { job, kind, result, .. } = ev;
+            let OpsEvent::Finished {
+                job, kind, result, ..
+            } = ev;
             // 沿用、移除、離線保存失敗的全文由 OpsState::failures 保留，這頁打開時顯示在錯誤框
             if *job == this.name && *kind == OpKind::Remove && result.is_ok() {
                 return cx.emit(NavEvent::Go(Screen::Overview));
             }
-            let exported = this.ops.read(cx).exported(job).filter(|_| {
-                *job == this.name && *kind == OpKind::Export && result.is_ok()
-            });
+            let exported = this
+                .ops
+                .read(cx)
+                .exported(job)
+                .filter(|_| *job == this.name && *kind == OpKind::Export && result.is_ok());
             if let Some(path) = exported {
                 this.notice = Some(format!("已建立備份包：{}", path.display()).into());
             }
@@ -207,7 +214,10 @@ impl JobView {
 
     fn busy(&self, cx: &App) -> bool {
         self.ops.read(cx).running(&self.name).is_some()
-            || self.page.as_ref().is_some_and(|p| !p.row.running.is_empty())
+            || self
+                .page
+                .as_ref()
+                .is_some_and(|p| !p.row.running.is_empty())
     }
 
     /// 與總覽相同：執行中每 [`BUSY_REFRESH_EVERY`] 重讀，閒置時每 [`REFRESH_EVERY`] 重讀。
@@ -231,7 +241,9 @@ impl JobView {
         let name = self.name.clone();
         cx.spawn(async move |this, cx| {
             let at = now();
-            let page = cx.background_spawn(async move { load_page(&layout, &name, at) }).await;
+            let page = cx
+                .background_spawn(async move { load_page(&layout, &name, at) })
+                .await;
             this.update(cx, |this, cx| {
                 this.loading = false;
                 this.loaded_at = at;
@@ -241,7 +253,11 @@ impl JobView {
                 let errors = page_errors(&page, None);
                 let old = this.page.as_ref().map(|p| page_errors(p, None));
                 if !errors.is_empty() && old.as_ref() != Some(&errors) {
-                    applog::line(&format!("{}：job 頁讀取錯誤：{}", this.name, errors.join("；")));
+                    applog::line(&format!(
+                        "{}：job 頁讀取錯誤：{}",
+                        this.name,
+                        errors.join("；")
+                    ));
                 }
                 this.page = Some(page);
                 cx.notify();
@@ -353,7 +369,9 @@ impl JobView {
     }
 
     fn checks_running(&self, cx: &App) -> bool {
-        self.checks.as_ref().is_some_and(|(v, _)| v.read(cx).running())
+        self.checks
+            .as_ref()
+            .is_some_and(|(v, _)| v.read(cx).running())
     }
 
     /// 在背景讀 helper.toml。`reload` 為 false 時進入編輯模式，讀不到時錯誤放提示列；
@@ -365,7 +383,9 @@ impl JobView {
         let path = layout.job(&self.name).helper_file();
         let name = self.name.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let res = cx.background_spawn(async move { JobFile::load(&path, &name) }).await;
+            let res = cx
+                .background_spawn(async move { JobFile::load(&path, &name) })
+                .await;
             this.update_in(cx, |this, window, cx| {
                 match (res, this.edit.as_mut()) {
                     (Ok(file), Some(edit)) if reload => edit.reload(file, window, cx),
@@ -461,7 +481,9 @@ impl JobView {
             };
             // 選檔期間離開了 job 頁就不啟動：使用者已看不到這個動作
             this.update(cx, |this, cx| {
-                this.start_with(OpKind::Adopt, cx, |ops, job, cx| ops.start_adopt(job, src, cx))
+                this.start_with(OpKind::Adopt, cx, |ops, job, cx| {
+                    ops.start_adopt(job, src, cx)
+                })
             })
             .ok();
         })
@@ -554,15 +576,14 @@ impl JobView {
         let never_saved = page.row.initialized && page.row.exported.is_none();
 
         let input = cx.new(|cx| InputState::new(window, cx));
-        self._remove_input_sub = Some(cx.subscribe_in(
-            &input,
-            window,
-            |_, _, ev: &InputEvent, window, _| {
-                if matches!(ev, InputEvent::Change) {
-                    window.refresh();
-                }
-            },
-        ));
+        self._remove_input_sub =
+            Some(
+                cx.subscribe_in(&input, window, |_, _, ev: &InputEvent, window, _| {
+                    if matches!(ev, InputEvent::Change) {
+                        window.refresh();
+                    }
+                }),
+            );
         let this = cx.entity().downgrade();
         let focus_once = Cell::new(true);
         window.open_dialog(cx, move |dialog, window, cx| {
@@ -717,12 +738,16 @@ impl JobView {
     fn dismiss_action_errors(&mut self, cx: &mut Context<Self>) {
         self.action_error = None;
         let job = self.name.clone();
-        self.ops.update(cx, |ops, cx| ops.dismiss_failures(&job, cx));
+        self.ops
+            .update(cx, |ops, cx| ops.dismiss_failures(&job, cx));
         cx.notify();
     }
 
     fn querying(&self, cx: &App) -> bool {
-        self.ops.read(cx).running(&self.name).is_some_and(|r| r.kind == OpKind::Usage)
+        self.ops
+            .read(cx)
+            .running(&self.name)
+            .is_some_and(|r| r.kind == OpKind::Usage)
     }
 
     fn top_bar(&self, cx: &mut Context<Self>) -> Div {
@@ -788,15 +813,34 @@ impl JobView {
     }
 
     fn ops_bar(&self, cx: &mut Context<Self>) -> Div {
-        let gui = self.ops.read(cx).running(&self.name).map(|r| (r.kind, r.progress));
+        let gui = self
+            .ops
+            .read(cx)
+            .running(&self.name)
+            .map(|r| (r.kind, r.progress));
         // 執行中標記在作業執行緒建立任務後才出現；頁面還沒重讀到時進任務頁不選取
-        let running = self.page.as_ref().map(|p| p.row.running.clone()).unwrap_or_default();
-        let task_of = |kind: TaskKind| running.iter().find(|t| t.kind == kind).map(|t| t.id.clone());
+        let running = self
+            .page
+            .as_ref()
+            .map(|p| p.row.running.clone())
+            .unwrap_or_default();
+        let task_of = |kind: TaskKind| {
+            running
+                .iter()
+                .find(|t| t.kind == kind)
+                .map(|t| t.id.clone())
+        };
 
         let backup = match gui.filter(|(k, _)| *k == OpKind::Backup) {
             Some((_, progress)) => {
                 let (label, pct) = backup_run_label(progress);
-                run_button("backup-run", label, pct, self.tasks_screen(task_of(TaskKind::Backup)), cx)
+                run_button(
+                    "backup-run",
+                    label,
+                    pct,
+                    self.tasks_screen(task_of(TaskKind::Backup)),
+                    cx,
+                )
             }
             None => self.op_button(OpKind::Backup, "立即備份", cx),
         };
@@ -831,7 +875,10 @@ impl JobView {
         let gui_adopt = gui.is_some_and(|(k, _)| k == OpKind::Adopt);
         let setup = gui_init
             || gui_adopt
-            || self.page.as_ref().is_some_and(|p| !p.row.initialized || p.row.init_failed);
+            || self
+                .page
+                .as_ref()
+                .is_some_and(|p| !p.row.initialized || p.row.init_failed);
         let setup_buttons = setup.then(|| {
             let init_button = if gui_init {
                 Button::new("init-run")
@@ -865,7 +912,11 @@ impl JobView {
                 .border_r_1()
                 .border_color(cx.theme().border)
                 .when(!gui_init && !gui_adopt, |el| {
-                    let text = if init_failed { "repository 建立失敗：" } else { "尚未建立 repository：" };
+                    let text = if init_failed {
+                        "repository 建立失敗："
+                    } else {
+                        "尚未建立 repository："
+                    };
                     el.child(div().text_color(cx.theme().warning).child(text))
                 })
                 .child(init_button)
@@ -891,8 +942,7 @@ impl JobView {
                     .on_click(cx.listener(Self::go(Screen::Restore(self.name.clone())))),
             )
             .children(
-                OpsState::abort_button(&self.ops, &self.name, cx)
-                    .map(|b| div().ml_auto().child(b)),
+                OpsState::abort_button(&self.ops, &self.name, cx).map(|b| div().ml_auto().child(b)),
             )
     }
 
@@ -941,11 +991,17 @@ impl JobView {
         let row = &page.row;
         let now = self.loaded_at;
         let theme = cx.theme();
-        let (warn, muted, danger, fg) =
-            (theme.warning, theme.muted_foreground, theme.danger, theme.foreground);
+        let (warn, muted, danger, fg) = (
+            theme.warning,
+            theme.muted_foreground,
+            theme.danger,
+            theme.foreground,
+        );
 
         let last = match row.last_success {
-            Some(t) => div().text_color(if row.stale { warn } else { fg }).child(when_text(t, now)),
+            Some(t) => div()
+                .text_color(if row.stale { warn } else { fg })
+                .child(when_text(t, now)),
             None => div().text_color(muted).child("尚無成功紀錄"),
         };
 
@@ -982,15 +1038,16 @@ impl JobView {
             Err(_) => div().text_color(danger).child("無法讀取 rustic profile"),
         };
 
-        let usage: AnyElement = match usage_text(self.querying(cx), self.ops.read(cx).usage(&self.name)) {
-            UsageText::NotQueried => div().text_color(muted).child("未查詢").into_any_element(),
-            UsageText::Querying => div().text_color(muted).child("查詢中…").into_any_element(),
-            UsageText::Done(t) => div().child(t).into_any_element(),
-            UsageText::Failed(_) => match &self.usage_error {
-                Some((_, panel)) => panel.clone().into_any_element(),
-                None => div().into_any_element(),
-            },
-        };
+        let usage: AnyElement =
+            match usage_text(self.querying(cx), self.ops.read(cx).usage(&self.name)) {
+                UsageText::NotQueried => div().text_color(muted).child("未查詢").into_any_element(),
+                UsageText::Querying => div().text_color(muted).child("查詢中…").into_any_element(),
+                UsageText::Done(t) => div().child(t).into_any_element(),
+                UsageText::Failed(_) => match &self.usage_error {
+                    Some((_, panel)) => panel.clone().into_any_element(),
+                    None => div().into_any_element(),
+                },
+            };
 
         // helper.toml 讀不到或解析失敗時 backup_schedule 為 None
         let broken = row.backup_schedule.is_none().then_some(HELPER_BROKEN);
@@ -1013,8 +1070,16 @@ impl JobView {
             .child(Self::kv("維護", maint_el, cx));
         rows = match &self.edit {
             None => rows
-                .child(Self::kv("備份排程", schedule(row.backup_schedule.as_deref()), cx))
-                .child(Self::kv("維護排程", schedule(row.maint_schedule.as_deref()), cx)),
+                .child(Self::kv(
+                    "備份排程",
+                    schedule(row.backup_schedule.as_deref()),
+                    cx,
+                ))
+                .child(Self::kv(
+                    "維護排程",
+                    schedule(row.maint_schedule.as_deref()),
+                    cx,
+                )),
             Some(edit) => {
                 let max_unused = edit.max_unused_text(cx);
                 let max_unused_el = v_flex()
@@ -1023,8 +1088,16 @@ impl JobView {
                         h_flex()
                             .gap_2()
                             .flex_wrap()
-                            .child(div().w(rems(10.)).child(Input::new(&edit.max_unused).small()))
-                            .child(div().text_color(muted).child("例如 20%、100GiB 或 unlimited")),
+                            .child(
+                                div()
+                                    .w(rems(10.))
+                                    .child(Input::new(&edit.max_unused).small()),
+                            )
+                            .child(
+                                div()
+                                    .text_color(muted)
+                                    .child("例如 20%、100GiB 或 unlimited"),
+                            ),
                     )
                     .children(
                         max_unused_error(&max_unused).map(|e| div().text_color(danger).child(e)),
@@ -1068,9 +1141,9 @@ impl JobView {
                         Button::new("reload-helper")
                             .small()
                             .label("重新載入")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.load_edit(true, window, cx)
-                            })),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.load_edit(true, window, cx)),
+                            ),
                     )
                 })
         });
@@ -1130,7 +1203,11 @@ impl JobView {
                 h_flex()
                     .gap_4()
                     .flex_wrap()
-                    .child(open_link("open-profile", "用編輯器開啟 rustic profile", false))
+                    .child(open_link(
+                        "open-profile",
+                        "用編輯器開啟 rustic profile",
+                        false,
+                    ))
                     .child(open_link("open-helper", "用編輯器開啟 helper.toml", true)),
             )
             .child(
@@ -1143,7 +1220,12 @@ impl JobView {
                             .loading(checking)
                             .on_click(cx.listener(|this, _, _, cx| this.run_checks(cx))),
                     )
-                    .child(div().text_xs().text_color(muted).child("存檔後請按「檢查設定」")),
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child("存檔後請按「檢查設定」"),
+                    ),
             )
             .children(self.checks.as_ref().map(|(view, _)| {
                 div()
@@ -1160,12 +1242,18 @@ impl JobView {
         let exported = page.row.exported.as_ref();
         let exporting = self.ops.read(cx).exporting(&self.name);
         // 密碼檔在 init 或沿用失敗時會被撤回或從未生效，這時打包或標記都會指向錯的密碼
-        let setup = self.ops.read(cx).setup_running(&self.name).then_some(SETUP_RUNNING);
+        let setup = self
+            .ops
+            .read(cx)
+            .setup_running(&self.name)
+            .then_some(SETUP_RUNNING);
         let theme = cx.theme();
         let (warn, muted, fg) = (theme.warning, theme.muted_foreground, theme.foreground);
         let status = h_flex()
             .gap_1()
-            .when(exported.is_none(), |el| el.child(div().text_color(warn).child("⚠")))
+            .when(exported.is_none(), |el| {
+                el.child(div().text_color(warn).child("⚠"))
+            })
             .child(
                 div()
                     .text_color(if exported.is_none() { warn } else { fg })
@@ -1242,8 +1330,13 @@ impl JobView {
                     .on_click(cx.listener(Self::go(self.tasks_screen(None)))),
             );
         let theme = cx.theme();
-        let (list_hover, muted, danger, success, fg) =
-            (theme.list_hover, theme.muted_foreground, theme.danger, theme.success, theme.foreground);
+        let (list_hover, muted, danger, success, fg) = (
+            theme.list_hover,
+            theme.muted_foreground,
+            theme.danger,
+            theme.success,
+            theme.foreground,
+        );
         let rows: Vec<AnyElement> = page
             .recent
             .iter()
@@ -1265,8 +1358,19 @@ impl JobView {
                     .rounded_sm()
                     .cursor_pointer()
                     .hover(move |s| s.bg(list_hover))
-                    .child(div().w(rems(0.875)).flex_shrink_0().text_color(icon_color).child(icon))
-                    .child(div().w(rems(5.375)).flex_shrink_0().child(recent_when(it.started, self.loaded_at)))
+                    .child(
+                        div()
+                            .w(rems(0.875))
+                            .flex_shrink_0()
+                            .text_color(icon_color)
+                            .child(icon),
+                    )
+                    .child(
+                        div()
+                            .w(rems(5.375))
+                            .flex_shrink_0()
+                            .child(recent_when(it.started, self.loaded_at)),
+                    )
                     .child(div().w(rems(2.75)).flex_shrink_0().child(it.kind.label()))
                     .child(
                         div()
@@ -1289,7 +1393,10 @@ impl JobView {
             })
             .collect();
         let body = if rows.is_empty() {
-            div().text_color(muted).child("尚無任務紀錄").into_any_element()
+            div()
+                .text_color(muted)
+                .child("尚無任務紀錄")
+                .into_any_element()
         } else {
             v_flex().children(rows).into_any_element()
         };
@@ -1303,7 +1410,11 @@ impl Render for JobView {
 
         let body: AnyElement = match self.page.take() {
             None => {
-                let text = if self.layout.is_some() { "讀取中…" } else { "" };
+                let text = if self.layout.is_some() {
+                    "讀取中…"
+                } else {
+                    ""
+                };
                 div()
                     .p_3()
                     .text_color(cx.theme().muted_foreground)
@@ -1316,7 +1427,12 @@ impl Render for JobView {
                     left = left.child(self.export_section(&page, cx));
                 }
                 let grid = Self::section(Self::heading("備份紀錄（近 30 天）"), cx)
-                    .child(backup_grid(&self.name, &page.row.days, Back::Job(self.name.clone()), cx))
+                    .child(backup_grid(
+                        &self.name,
+                        &page.row.days,
+                        Back::Job(self.name.clone()),
+                        cx,
+                    ))
                     .child(legend(cx));
                 let recent = self.recent_section(&page, cx);
                 self.page = Some(page);
@@ -1327,7 +1443,14 @@ impl Render for JobView {
                             .gap_3()
                             .p_3()
                             .child(div().flex_1().min_w_0().child(left))
-                            .child(v_flex().flex_1().min_w_0().gap_3().child(grid).child(recent)),
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_3()
+                                    .child(grid)
+                                    .child(recent),
+                            ),
                     )
                     .child(self.remove_bar(cx))
                     .into_any_element()

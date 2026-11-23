@@ -43,7 +43,12 @@ fn is_failure(state: TaskState) -> bool {
 }
 
 /// 依篩選排出列表；`items` 已由 `load_items` 排好（執行中在前，其餘新到舊）。
-pub fn build_rows(items: &[TaskItem], job: Option<&str>, only_failed: bool, today: Date) -> Vec<Row> {
+pub fn build_rows(
+    items: &[TaskItem],
+    job: Option<&str>,
+    only_failed: bool,
+    today: Date,
+) -> Vec<Row> {
     let mut rows = vec![];
     let mut group: Option<String> = None;
     for (i, it) in items.iter().enumerate() {
@@ -77,7 +82,11 @@ fn errors_text(errors: &[String]) -> Option<String> {
     match errors {
         [] => None,
         [one] => Some(format!("讀取任務失敗：{one}")),
-        many => Some(format!("讀取任務失敗（共 {} 項）：\n{}", many.len(), many.join("\n"))),
+        many => Some(format!(
+            "讀取任務失敗（共 {} 項）：\n{}",
+            many.len(),
+            many.join("\n")
+        )),
     }
 }
 
@@ -124,7 +133,11 @@ fn load(layout: &Layout) -> Loaded {
             let s = rustic_helper::verbs::load_profile(layout, name)
                 .map(|p| {
                     let list = p.sources();
-                    if list.is_empty() { "未設定".to_string() } else { list.join("、") }
+                    if list.is_empty() {
+                        "未設定".to_string()
+                    } else {
+                        list.join("、")
+                    }
                 })
                 .map_err(|e| format!("{e:#}"));
             (name.clone(), s)
@@ -257,7 +270,9 @@ impl TasksView {
 
     fn selected_item(&self) -> Option<&TaskItem> {
         let key = self.selected.as_ref()?;
-        self.items.iter().find(|it| it.job == key.0 && it.id == key.1)
+        self.items
+            .iter()
+            .find(|it| it.job == key.0 && it.id == key.1)
     }
 
     fn selected_row(&self) -> Option<usize> {
@@ -275,7 +290,11 @@ impl TasksView {
     /// 每 [`LOG_EVERY`] 一次：選取的任務執行中時重讀 log；列表照總覽的節奏重讀
     /// （有任務執行中每 [`BUSY_REFRESH_EVERY`]，閒置時每 [`REFRESH_EVERY`]）。
     fn tick(&mut self, cx: &mut Context<Self>) {
-        if self.selected_item().is_some_and(|i| i.state == TaskState::Running) && !self.log_reading {
+        if self
+            .selected_item()
+            .is_some_and(|i| i.state == TaskState::Running)
+            && !self.log_reading
+        {
             self.load_log(cx);
         }
         if self.last_list_tick.elapsed() < BUSY_REFRESH_EVERY {
@@ -400,14 +419,17 @@ impl TasksView {
             }
             self.sync_log_filter(cx);
         }
-        let jump = self.selected_item().map_or(Jump::Top, |i| jump_for(i.state));
+        let jump = self
+            .selected_item()
+            .map_or(Jump::Top, |i| jump_for(i.state));
         self.log.update(cx, |l, cx| l.reset(jump, cx));
         self.load_log(cx);
     }
 
     fn sync_log_filter(&mut self, cx: &mut Context<Self>) {
         let (query, only_errors) = (self.query.clone(), self.only_errors);
-        self.log.update(cx, |l, cx| l.set_filter(&query, only_errors, cx));
+        self.log
+            .update(cx, |l, cx| l.set_filter(&query, only_errors, cx));
         cx.notify();
     }
 
@@ -457,7 +479,8 @@ impl TasksView {
         self.job_filter = job;
         self.only_failed = only_failed;
         self.rebuild_rows();
-        self.list_scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
+        self.list_scroll
+            .scroll_to_item_strict(0, ScrollStrategy::Top);
         let prev = self.selected.clone();
         self.ensure_selection();
         if self.selected != prev {
@@ -477,7 +500,9 @@ impl TasksView {
         };
         let (job, task_kind) = (item.job.clone(), item.kind);
         let kind = retry_kind(task_kind);
-        let res = self.ops.update(cx, |ops, cx| ops.start(job.clone(), kind, true, cx));
+        let res = self
+            .ops
+            .update(cx, |ops, cx| ops.start(job.clone(), kind, true, cx));
         match res {
             Ok(()) => {
                 self.notice = None;
@@ -507,7 +532,9 @@ impl TasksView {
         };
         cx.spawn(async move |this, cx| {
             let path = item.log.clone();
-            let log = cx.background_spawn(async move { read_full_log(&path) }).await;
+            let log = cx
+                .background_spawn(async move { read_full_log(&path) })
+                .await;
             this.update(cx, |this, cx| {
                 if let Err(e) = &log {
                     let msg = format!("複製時無法讀取完整 log：{e}");
@@ -583,7 +610,12 @@ impl TasksView {
                     .label(back_label)
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(NavEvent::Go(back.clone())))),
             )
-            .child(div().flex_shrink_0().font_weight(FontWeight::BOLD).child("任務"))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .font_weight(FontWeight::BOLD)
+                    .child("任務"),
+            )
             .child(
                 div()
                     .flex_1()
@@ -627,7 +659,10 @@ impl TasksView {
                 .into_any_element(),
             Row::Task(i) => {
                 let it = &self.items[*i];
-                let selected = self.selected.as_ref().is_some_and(|k| k.0 == it.job && k.1 == it.id);
+                let selected = self
+                    .selected
+                    .as_ref()
+                    .is_some_and(|k| k.0 == it.job && k.1 == it.id);
                 let (icon, icon_color) = match it.state {
                     TaskState::Running => ("⟳", theme.foreground),
                     TaskState::Ok => ("✔", theme.success),
@@ -638,10 +673,22 @@ impl TasksView {
                     Some(p) => format!("{p:.0}%"),
                     None => it.result_text(),
                 };
-                let when = format!("{:02}:{:02}　{result}", it.started.hour(), it.started.minute());
-                let result_color = if is_failure(it.state) { theme.danger } else { theme.foreground };
-                let (list_active, list_hover, border, muted) =
-                    (theme.list_active, theme.list_hover, theme.border, theme.muted_foreground);
+                let when = format!(
+                    "{:02}:{:02}　{result}",
+                    it.started.hour(),
+                    it.started.minute()
+                );
+                let result_color = if is_failure(it.state) {
+                    theme.danger
+                } else {
+                    theme.foreground
+                };
+                let (list_active, list_hover, border, muted) = (
+                    theme.list_active,
+                    theme.list_hover,
+                    theme.border,
+                    theme.muted_foreground,
+                );
                 let row = h_flex()
                     .id(("task-row", ix))
                     .w_full()
@@ -654,30 +701,48 @@ impl TasksView {
                 let row = if selected {
                     row.bg(list_active)
                 } else {
-                    hover_fade(row, format!("task-row-{}-{}", it.job, it.id), list_hover, window, cx)
+                    hover_fade(
+                        row,
+                        format!("task-row-{}-{}", it.job, it.id),
+                        list_hover,
+                        window,
+                        cx,
+                    )
                 };
-                row
-                    .child(div().w(rems(0.875)).flex_shrink_0().text_color(icon_color).child(icon))
-                    .child(
-                        div()
-                            .w(rems(5.))
-                            .flex_shrink_0()
-                            .truncate()
-                            .font_weight(FontWeight::BOLD)
-                            .child(it.job.clone()),
-                    )
-                    .child(div().w(rems(2.75)).flex_shrink_0().child(it.kind.label()))
-                    .child(div().flex_1().min_w_0().truncate().text_color(result_color).child(when))
-                    .child(
-                        div()
-                            .w(rems(4.5))
-                            .flex_shrink_0()
-                            .text_right()
-                            .text_color(muted)
-                            .child(it.duration_text(self.loaded_at)),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| this.select_row(ix, window, cx)))
-                    .into_any_element()
+                row.child(
+                    div()
+                        .w(rems(0.875))
+                        .flex_shrink_0()
+                        .text_color(icon_color)
+                        .child(icon),
+                )
+                .child(
+                    div()
+                        .w(rems(5.))
+                        .flex_shrink_0()
+                        .truncate()
+                        .font_weight(FontWeight::BOLD)
+                        .child(it.job.clone()),
+                )
+                .child(div().w(rems(2.75)).flex_shrink_0().child(it.kind.label()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(result_color)
+                        .child(when),
+                )
+                .child(
+                    div()
+                        .w(rems(4.5))
+                        .flex_shrink_0()
+                        .text_right()
+                        .text_color(muted)
+                        .child(it.duration_text(self.loaded_at)),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| this.select_row(ix, window, cx)))
+                .into_any_element()
             }
         }
     }
@@ -701,7 +766,9 @@ impl TasksView {
             "task-list",
             self.rows.len(),
             cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
-                range.map(|ix| this.render_row(ix, window, cx)).collect::<Vec<_>>()
+                range
+                    .map(|ix| this.render_row(ix, window, cx))
+                    .collect::<Vec<_>>()
             }),
         )
         .track_scroll(&self.list_scroll)
@@ -712,7 +779,11 @@ impl TasksView {
     fn render_detail(&self, log: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let Some(it) = self.selected_item() else {
-            let text = if self.loaded { "無任務" } else { "讀取中…" };
+            let text = if self.loaded {
+                "無任務"
+            } else {
+                "讀取中…"
+            };
             return div()
                 .p_3()
                 .text_color(theme.muted_foreground)
@@ -755,8 +826,21 @@ impl TasksView {
                 .min_w_0()
                 .gap_2()
                 .items_start()
-                .child(div().w(rems(3.5)).flex_shrink_0().text_color(muted).child(label))
-                .child(div().flex_1().min_w_0().line_clamp(2).text_color(color).child(value))
+                .child(
+                    div()
+                        .w(rems(3.5))
+                        .flex_shrink_0()
+                        .text_color(muted)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .line_clamp(2)
+                        .text_color(color)
+                        .child(value),
+                )
         };
         let fg = theme.foreground;
         let kv = v_flex()
@@ -783,7 +867,9 @@ impl TasksView {
                 .read(cx)
                 .running(&it.job)
                 .is_some_and(|r| retry_kind(it.kind) == r.kind);
-        let abort = gui_run.then(|| OpsState::abort_button(&self.ops, &it.job, cx)).flatten();
+        let abort = gui_run
+            .then(|| OpsState::abort_button(&self.ops, &it.job, cx))
+            .flatten();
         let tools = h_flex()
             .gap_2()
             .child(div().w(rems(13.75)).child(Input::new(&self.search).small()))
@@ -831,7 +917,9 @@ impl TasksView {
                     .text_color(title_color)
                     .child(title),
             )
-            .when_some(progress, |col, p| col.child(Progress::new("task-progress").value(p as f32)))
+            .when_some(progress, |col, p| {
+                col.child(Progress::new("task-progress").value(p as f32))
+            })
             .child(kv)
             .child(tools)
             .child(log)
@@ -959,7 +1047,14 @@ mod tests {
         );
         assert_eq!(
             build_rows(&items, None, true, today),
-            [h("今天"), Row::Task(2), h("昨天 11/9"), Row::Task(3), h("11/7"), Row::Task(5)]
+            [
+                h("今天"),
+                Row::Task(2),
+                h("昨天 11/9"),
+                Row::Task(3),
+                h("11/7"),
+                Row::Task(5)
+            ]
         );
     }
 
@@ -991,7 +1086,10 @@ mod tests {
     #[::core::prelude::v1::test]
     fn errors_summary() {
         assert_eq!(errors_text(&[]), None);
-        assert_eq!(errors_text(&["a：壞了".into()]).unwrap(), "讀取任務失敗：a：壞了");
+        assert_eq!(
+            errors_text(&["a：壞了".into()]).unwrap(),
+            "讀取任務失敗：a：壞了"
+        );
         let t = errors_text(&["a：壞了\n第二行".into(), "b：也壞了".into()]).unwrap();
         assert_eq!(t, "讀取任務失敗（共 2 項）：\na：壞了\n第二行\nb：也壞了");
     }

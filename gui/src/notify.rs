@@ -38,10 +38,17 @@ pub fn failed_task(history: &[TaskRecord], kind: TaskKind, since: DateTime) -> O
 }
 
 /// 通知的標題與內文。內文是白話原因，沒有就用錯誤的第一行。
-pub fn failure_toast(job: &str, kind: OpKind, rec: Option<&TaskRecord>, err: &str) -> (String, String) {
+pub fn failure_toast(
+    job: &str,
+    kind: OpKind,
+    rec: Option<&TaskRecord>,
+    err: &str,
+) -> (String, String) {
     let first = |s: &str| s.lines().next().unwrap_or_default().to_string();
     let body = match rec {
-        Some(TaskRecord { reason: Some(r), .. }) => r.clone(),
+        Some(TaskRecord {
+            reason: Some(r), ..
+        }) => r.clone(),
         Some(TaskRecord { error: Some(e), .. }) => first(e),
         _ => first(err),
     };
@@ -50,7 +57,11 @@ pub fn failure_toast(job: &str, kind: OpKind, rec: Option<&TaskRecord>, err: &st
 
 /// 顯示通知。`on_click` 在通知被點擊時呼叫，可能在別的執行緒上，不得直接操作 gpui。
 /// 非 Windows 平台只寫 `gui.log`。
-pub fn show(title: &str, body: &str, on_click: Option<Box<dyn FnOnce() + Send>>) -> anyhow::Result<()> {
+pub fn show(
+    title: &str,
+    body: &str,
+    on_click: Option<Box<dyn FnOnce() + Send>>,
+) -> anyhow::Result<()> {
     win::show(title, body, on_click)
 }
 
@@ -83,7 +94,8 @@ mod win {
 
     fn register() -> std::io::Result<()> {
         let path = format!(r"Software\Classes\AppUserModelId\{APP_ID}");
-        let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey_with_flags(path, KEY_SET_VALUE)?;
+        let (key, _) =
+            RegKey::predef(HKEY_CURRENT_USER).create_subkey_with_flags(path, KEY_SET_VALUE)?;
         key.set_value("DisplayName", &DISPLAY_NAME)
     }
 
@@ -95,7 +107,9 @@ mod win {
         let app_id = match register() {
             Ok(()) => APP_ID,
             Err(e) => {
-                applog::line(&format!("通知：無法註冊 App ID，改用 PowerShell 的 App ID：{e}"));
+                applog::line(&format!(
+                    "通知：無法註冊 App ID，改用 PowerShell 的 App ID：{e}"
+                ));
                 Toast::POWERSHELL_APP_ID
             }
         };
@@ -144,10 +158,20 @@ mod tests {
         let quota = "已達 Google Drive 每日上傳上限，次日自動恢復";
         let history = vec![
             rec(TaskKind::Backup, "2026-11-10 10:00:00", Some("舊的"), None),
-            rec(TaskKind::Backup, "2026-11-10 14:00:00", Some(quota), Some("rustic 結束碼 1\n細節")),
+            rec(
+                TaskKind::Backup,
+                "2026-11-10 14:00:00",
+                Some(quota),
+                Some("rustic 結束碼 1\n細節"),
+            ),
             rec(TaskKind::Maintain, "2026-11-10 14:30:00", None, None),
         ];
-        let got = failed_task(&history, TaskKind::Backup, datetime(2026, 11, 10, 13, 59, 0, 0)).unwrap();
+        let got = failed_task(
+            &history,
+            TaskKind::Backup,
+            datetime(2026, 11, 10, 13, 59, 0, 0),
+        )
+        .unwrap();
         assert_eq!(got.started, "2026-11-10 14:00:00");
         assert_eq!(
             failure_toast("photos", OpKind::Backup, Some(got), "x"),
@@ -155,19 +179,43 @@ mod tests {
         );
 
         // 歷程的開始時間只到秒；作業在同一秒稍早開始時仍要找到它。
-        let got = failed_task(&history, TaskKind::Backup, datetime(2026, 11, 10, 14, 0, 0, 700_000_000));
+        let got = failed_task(
+            &history,
+            TaskKind::Backup,
+            datetime(2026, 11, 10, 14, 0, 0, 700_000_000),
+        );
         assert_eq!(got.map(|r| r.started.as_str()), Some("2026-11-10 14:00:00"));
         // 作業開始後沒有寫進歷程（例如任務 log 建立失敗）
-        assert!(failed_task(&history, TaskKind::Backup, datetime(2026, 11, 10, 14, 0, 1, 0)).is_none());
+        assert!(
+            failed_task(
+                &history,
+                TaskKind::Backup,
+                datetime(2026, 11, 10, 14, 0, 1, 0)
+            )
+            .is_none()
+        );
 
-        let no_reason = rec(TaskKind::Maintain, "2026-11-10 14:30:00", None, Some("repo 已上鎖\n細節"));
+        let no_reason = rec(
+            TaskKind::Maintain,
+            "2026-11-10 14:30:00",
+            None,
+            Some("repo 已上鎖\n細節"),
+        );
         assert_eq!(
             failure_toast("photos", OpKind::Maintain, Some(&no_reason), "x"),
             ("photos 維護失敗".to_string(), "repo 已上鎖".to_string())
         );
         assert_eq!(
-            failure_toast("photos", OpKind::Backup, None, "無法建立執行緒：oops\n第二行"),
-            ("photos 備份失敗".to_string(), "無法建立執行緒：oops".to_string())
+            failure_toast(
+                "photos",
+                OpKind::Backup,
+                None,
+                "無法建立執行緒：oops\n第二行"
+            ),
+            (
+                "photos 備份失敗".to_string(),
+                "無法建立執行緒：oops".to_string()
+            )
         );
     }
 

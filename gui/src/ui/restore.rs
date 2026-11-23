@@ -39,7 +39,10 @@ impl Failure {
     fn new(what: &str, err: &anyhow::Error) -> Self {
         let detail = format!("{err:#}");
         applog::line(&format!("{what}：{detail}"));
-        Failure { text: failure_text(what, &detail), panel: None }
+        Failure {
+            text: failure_text(what, &detail),
+            panel: None,
+        }
     }
 
     fn panel(&mut self, window: &mut Window, cx: &mut App) -> Entity<ErrorPanel> {
@@ -158,7 +161,10 @@ fn view_items(tree: &SnapshotTree, query: &str) -> Filtered {
             id: item_id(n).into(),
             label: n.name.clone().into(),
             expanded: expand_all || depth == 0,
-            children: kids.into_iter().map(|c| convert(c, depth + 1, expand_all)).collect(),
+            children: kids
+                .into_iter()
+                .map(|c| convert(c, depth + 1, expand_all))
+                .collect(),
         }
     }
     fn count(n: &Node) -> usize {
@@ -170,7 +176,11 @@ fn view_items(tree: &SnapshotTree, query: &str) -> Filtered {
     let too_many = !query.is_empty() && matched > EXPAND_LIMIT;
     let expand_all = !query.is_empty() && !too_many;
     Filtered {
-        items: filtered.roots.iter().map(|r| convert(r, 0, expand_all)).collect(),
+        items: filtered
+            .roots
+            .iter()
+            .map(|r| convert(r, 0, expand_all))
+            .collect(),
         matched,
         too_many,
     }
@@ -215,8 +225,7 @@ impl RestoreView {
     pub fn new(layout: Layout, job: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let table = cx.new(|cx| TableState::new(SnapshotTable { rows: vec![] }, window, cx));
         let tree_state = cx.new(|cx| TreeState::new(cx));
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("搜尋檔案或資料夾名稱"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("搜尋檔案或資料夾名稱"));
         let subscriptions = vec![
             cx.subscribe(&table, |this, _, ev: &TableEvent, cx| {
                 if let TableEvent::SelectRow(ix) = ev {
@@ -297,7 +306,8 @@ impl RestoreView {
         self.too_many = None;
         let seq = self.tree_seq;
         self.tree = Some(Load::Loading);
-        self.tree_state.update(cx, |t, cx| t.set_items(Vec::<TreeItem>::new(), cx));
+        self.tree_state
+            .update(cx, |t, cx| t.set_items(Vec::<TreeItem>::new(), cx));
         cx.notify();
 
         let (layout, job) = (self.layout.clone(), self.job.clone());
@@ -363,7 +373,11 @@ impl RestoreView {
         let item = self.tree_state.read(cx).selected_item()?;
         let (is_dir, tree_path) = parse_item_id(&item.id)?;
         Some(Selection {
-            source: format!("{}:{}", snap.id, to_snapshot_path(tree_path, snap.is_windows())),
+            source: format!(
+                "{}:{}",
+                snap.id,
+                to_snapshot_path(tree_path, snap.is_windows())
+            ),
             name: restore_name(tree_path).to_string(),
             is_dir,
             label: item.label.clone(),
@@ -400,7 +414,8 @@ impl RestoreView {
                 Ok(Err(e)) => {
                     let msg = format!("無法開啟資料夾選擇視窗：{e:#}");
                     applog::line(&msg);
-                    let _ = this.update(cx, |this, cx| this.set_status(Status::Idle(msg.into()), cx));
+                    let _ =
+                        this.update(cx, |this, cx| this.set_status(Status::Idle(msg.into()), cx));
                     None
                 }
                 _ => None,
@@ -409,13 +424,20 @@ impl RestoreView {
                 return;
             };
             let target = restore_target(&dest, &sel.name, sel.is_dir);
-            applog::line(&format!("{job}：還原 {} → {}", sel.source, target.display()));
+            applog::line(&format!(
+                "{job}：還原 {} → {}",
+                sel.source,
+                target.display()
+            ));
             let started = this.update(cx, |this, cx| {
                 if this.restoring {
                     return false;
                 }
                 this.restoring = true;
-                this.set_status(Status::Working("正在檢查目的地是否有將被覆寫的檔案…".into()), cx);
+                this.set_status(
+                    Status::Working("正在檢查目的地是否有將被覆寫的檔案…".into()),
+                    cx,
+                );
                 true
             });
             if !matches!(started, Ok(true)) {
@@ -424,8 +446,12 @@ impl RestoreView {
 
             let check = cx
                 .background_spawn({
-                    let (layout, job, source, target) =
-                        (layout.clone(), job.clone(), sel.source.clone(), target.clone());
+                    let (layout, job, source, target) = (
+                        layout.clone(),
+                        job.clone(),
+                        sel.source.clone(),
+                        target.clone(),
+                    );
                     async move { query::restore_dry_run(&layout, &job, &source, &target) }
                 })
                 .await;
@@ -445,7 +471,12 @@ impl RestoreView {
                 let message = format!("目的地有 {} 個檔案將被覆寫，是否繼續？", summary.to_modify);
                 let detail = target.display().to_string();
                 let answer = cx
-                    .prompt(PromptLevel::Warning, &message, Some(&detail), &["繼續", "取消"])
+                    .prompt(
+                        PromptLevel::Warning,
+                        &message,
+                        Some(&detail),
+                        &["繼續", "取消"],
+                    )
                     .await;
                 if answer != Ok(0) {
                     applog::line(&format!("{job}：使用者取消覆寫，未還原"));
@@ -511,9 +542,7 @@ impl RestoreView {
             None => text("請選取左側的快照".into()),
             Some(Load::Loading) => loading("正在讀取快照內容…").into_any_element(),
             Some(Load::Failed(f)) => div().p_2().child(f.panel(window, cx)).into_any_element(),
-            Some(Load::Ready(t)) if t.is_empty() => {
-                text("此快照沒有檔案".into())
-            }
+            Some(Load::Ready(t)) if t.is_empty() => text("此快照沒有檔案".into()),
             Some(Load::Ready(_)) if self.shown_empty && !self.filtering => {
                 let q = self.search.read(cx).value();
                 text(format!("沒有符合「{}」的項目", q.trim()))
@@ -567,9 +596,9 @@ impl RestoreView {
                             .flex_shrink_0()
                             .small()
                             .label("開啟資料夾")
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.open_folder(path.clone(), cx)),
-                            ),
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_folder(path.clone(), cx)
+                            })),
                     )
                     .into_any_element()
             }
@@ -627,60 +656,56 @@ impl Render for RestoreView {
             .border_color(border)
             .child(self.render_snapshots(window, cx));
 
-        let right = v_flex()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .p_2()
-            .gap_2()
-            .child(Input::new(&self.search))
-            .when_some(self.too_many.filter(|_| !self.filtering), |col, n| {
-                col.child(
-                    div()
-                        .min_w_0()
-                        .text_sm()
-                        .text_color(cx.theme().warning)
-                        .child(format!(
-                            "符合 {n} 筆，結果過多未自動展開；請縮小搜尋範圍或手動展開"
-                        )),
-                )
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.render_tree(window, cx)),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .min_w_0()
-                    .child(
+        let right =
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .p_2()
+                .gap_2()
+                .child(Input::new(&self.search))
+                .when_some(self.too_many.filter(|_| !self.filtering), |col, n| {
+                    col.child(
                         div()
-                            .flex_1()
                             .min_w_0()
-                            .truncate()
                             .text_sm()
-                            .child(picked),
+                            .text_color(cx.theme().warning)
+                            .child(format!(
+                                "符合 {n} 筆，結果過多未自動展開；請縮小搜尋範圍或手動展開"
+                            )),
                     )
-                    .child(
-                        Button::new("restore")
-                            .flex_shrink_0()
-                            .primary()
-                            .label("還原至…")
-                            .disabled(selection.is_none() || restoring)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.restore_selected(window, cx)
-                            })),
-                    ),
-            );
+                })
+                .child(div().flex_1().min_h_0().child(self.render_tree(window, cx)))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .min_w_0()
+                        .child(div().flex_1().min_w_0().truncate().text_sm().child(picked))
+                        .child(
+                            Button::new("restore")
+                                .flex_shrink_0()
+                                .primary()
+                                .label("還原至…")
+                                .disabled(selection.is_none() || restoring)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.restore_selected(window, cx)
+                                })),
+                        ),
+                );
 
         v_flex()
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(bar)
-            .child(h_flex().flex_1().min_h_0().items_start().child(left).child(right))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_start()
+                    .child(left)
+                    .child(right),
+            )
             .child(
                 div()
                     .id("restore-status")
@@ -721,7 +746,10 @@ mod tests {
         let docs = &t.roots[0].children[0];
         assert_eq!(parse_item_id(&item_id(docs)), Some((true, "src/文件")));
         let f = &docs.children[1];
-        assert_eq!(parse_item_id(&item_id(f)), Some((false, "src/文件/筆記.txt")));
+        assert_eq!(
+            parse_item_id(&item_id(f)),
+            Some((false, "src/文件/筆記.txt"))
+        );
         assert_eq!(parse_item_id("x"), None);
     }
 

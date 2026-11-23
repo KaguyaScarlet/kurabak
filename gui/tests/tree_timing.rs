@@ -19,7 +19,10 @@ const BUDGET_MS: f64 = 200.0;
 type Case = (&'static str, fn() -> Vec<TreeItem>, usize);
 
 fn leaf(path: &str) -> TreeItem {
-    TreeItem::new(format!("f{path}"), path.rsplit('/').next().unwrap().to_string())
+    TreeItem::new(
+        format!("f{path}"),
+        path.rsplit('/').next().unwrap().to_string(),
+    )
 }
 
 /// 根節點展開，1000 個資料夾不展開，各 100 個檔案。
@@ -53,7 +56,11 @@ fn expanded_deep_2000() -> Vec<TreeItem> {
         }
     }
     let branches = (0..12).map(|b| chain("D".into(), 1, b));
-    vec![TreeItem::new("dD", r"D:\").children(branches).expanded(true)]
+    vec![
+        TreeItem::new("dD", r"D:\")
+            .children(branches)
+            .expanded(true),
+    ]
 }
 
 fn main() {
@@ -65,7 +72,11 @@ fn main() {
         let cases: [Case; 3] = [
             ("100k collapsed", collapsed_100k, 1 + 1000),
             ("2000 expanded, flat", expanded_flat_2000, 1 + 20 * 100),
-            ("~2000 expanded, depth 12", expanded_deep_2000, 1 + 12 * (12 + 150)),
+            (
+                "~2000 expanded, depth 12",
+                expanded_deep_2000,
+                1 + 12 * (12 + 150),
+            ),
         ];
         let mut failed = false;
         for (name, build, rows) in cases {
@@ -74,7 +85,9 @@ fn main() {
             let start = Instant::now();
             state.update(cx, |t, cx| t.set_items(items, cx));
             let ms = start.elapsed().as_secs_f64() * 1000.0;
-            let got = state.read_with(cx, |t, _| (0..).take_while(|&i| t.entry(i).is_some()).count());
+            let got = state.read_with(cx, |t, _| {
+                (0..).take_while(|&i| t.entry(i).is_some()).count()
+            });
             let ok = ms < BUDGET_MS && got == rows;
             failed |= !ok;
             println!(

@@ -22,15 +22,11 @@ use gpui_kit::*;
 
 /// 淡入並由下往上微移。動畫以 `id` 記錄：同一個 `id` 只播一次，換了 `id` 才重播。
 pub fn fade_in(id: impl Into<ElementId>, child: impl IntoElement) -> impl IntoElement {
-    div()
-        .size_full()
-        .relative()
-        .child(child)
-        .with_animation(
-            id,
-            Animation::new(FADE_IN).with_easing(|t| 1. - (1. - t) * (1. - t)),
-            |el, t| el.opacity(t).top(rems(FADE_RISE * (1. - t))),
-        )
+    div().size_full().relative().child(child).with_animation(
+        id,
+        Animation::new(FADE_IN).with_easing(|t| 1. - (1. - t) * (1. - t)),
+        |el, t| el.opacity(t).top(rems(FADE_RISE * (1. - t))),
+    )
 }
 
 /// 滑鼠移入時底色淡入成 `color`，移出時淡出。`key` 在同一個 view 內不得重複。
@@ -48,7 +44,11 @@ pub fn hover_fade(
         cx,
         |_, _| false,
     );
-    let target = if *hovered.read(cx) { color } else { color.opacity(0.) };
+    let target = if *hovered.read(cx) {
+        color
+    } else {
+        color.opacity(0.)
+    };
     let bg = gpui_kit::base::transition(
         ElementId::Name(format!("{key}-bg").into()),
         target,

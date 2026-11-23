@@ -165,7 +165,12 @@ mod tests {
             return;
         }
         let layout = Layout::discover().unwrap();
-        let job = layout.job_names().unwrap().into_iter().next().expect("沒有任何 job");
+        let job = layout
+            .job_names()
+            .unwrap()
+            .into_iter()
+            .next()
+            .expect("沒有任何 job");
         let collect = |kind| {
             let rx = spawn(layout.clone(), job.clone(), kind, true, None).unwrap();
             let mut evs = vec![];
@@ -181,7 +186,10 @@ mod tests {
 
         let evs = collect(OpKind::Usage);
         done_ok(&evs).unwrap();
-        assert!(evs.iter().any(|e| matches!(e, OpEvent::Usage(u) if u.bytes > 0 && u.snapshots > 0)));
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, OpEvent::Usage(u) if u.bytes > 0 && u.snapshots > 0))
+        );
 
         let evs = collect(OpKind::Backup);
         done_ok(&evs).unwrap();

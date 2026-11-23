@@ -24,9 +24,18 @@ pub fn base_time(
     kind: TaskKind,
     fallback: DateTime,
 ) -> DateTime {
-    let done = history.iter().filter(|r| r.kind == kind).map(|r| &r.started);
-    let live = running.iter().filter(|r| r.kind == kind).map(|r| &r.started);
-    done.chain(live).filter_map(|s| parse(s)).max().unwrap_or(fallback)
+    let done = history
+        .iter()
+        .filter(|r| r.kind == kind)
+        .map(|r| &r.started);
+    let live = running
+        .iter()
+        .filter(|r| r.kind == kind)
+        .map(|r| &r.started);
+    done.chain(live)
+        .filter_map(|s| parse(s))
+        .max()
+        .unwrap_or(fallback)
 }
 
 fn within_grace(slot: DateTime, now: DateTime) -> bool {
@@ -65,7 +74,11 @@ pub fn decide(
         return Decision::Due { slot: p };
     }
     let slot = first_slot(s, base, now, not_before);
-    if slot <= now { Decision::Due { slot } } else { Decision::Idle { next: slot } }
+    if slot <= now {
+        Decision::Due { slot }
+    } else {
+        Decision::Idle { next: slot }
+    }
 }
 
 #[cfg(test)]
@@ -115,7 +128,9 @@ mod tests {
         let now = datetime(2026, 11, 4, 2, 30, 0, 0);
         assert_eq!(
             decide(&s, base, now, None, None),
-            Decision::Due { slot: datetime(2026, 11, 4, 2, 0, 0, 0) }
+            Decision::Due {
+                slot: datetime(2026, 11, 4, 2, 0, 0, 0)
+            }
         );
     }
 
@@ -127,7 +142,9 @@ mod tests {
         let now = datetime(2026, 11, 9, 6, 0, 0, 0);
         assert_eq!(
             decide(&s, base, now, None, None),
-            Decision::Idle { next: datetime(2026, 11, 10, 3, 0, 0, 0) }
+            Decision::Idle {
+                next: datetime(2026, 11, 10, 3, 0, 0, 0)
+            }
         );
     }
 
@@ -139,7 +156,9 @@ mod tests {
         let now = datetime(2026, 11, 9, 4, 30, 0, 0);
         assert_eq!(
             decide(&s, base, now, None, None),
-            Decision::Due { slot: datetime(2026, 11, 9, 3, 0, 0, 0) }
+            Decision::Due {
+                slot: datetime(2026, 11, 9, 3, 0, 0, 0)
+            }
         );
     }
 
@@ -150,11 +169,16 @@ mod tests {
         let slot = datetime(2026, 11, 9, 3, 0, 0, 0);
         let now = datetime(2026, 11, 9, 7, 0, 0, 0);
         let base = datetime(2026, 11, 8, 3, 0, 0, 0);
-        assert_eq!(decide(&s, base, now, Some(slot), None), Decision::Due { slot });
+        assert_eq!(
+            decide(&s, base, now, Some(slot), None),
+            Decision::Due { slot }
+        );
         let ran = datetime(2026, 11, 9, 6, 10, 0, 0);
         assert_eq!(
             decide(&s, ran, now, Some(slot), None),
-            Decision::Idle { next: datetime(2026, 11, 10, 3, 0, 0, 0) }
+            Decision::Idle {
+                next: datetime(2026, 11, 10, 3, 0, 0, 0)
+            }
         );
     }
 

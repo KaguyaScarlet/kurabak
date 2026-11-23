@@ -38,7 +38,11 @@ impl Step {
 
     /// 從 1 起算的步驟編號。
     pub fn number(self) -> usize {
-        Step::ALL.iter().position(|s| *s == self).unwrap_or_default() + 1
+        Step::ALL
+            .iter()
+            .position(|s| *s == self)
+            .unwrap_or_default()
+            + 1
     }
 
     pub fn next(self) -> Option<Step> {
@@ -128,7 +132,10 @@ impl ScheduleForm {
         let every = match self.freq {
             Freq::Daily => Every::Days(1),
             Freq::EveryNDays => Every::Days(
-                self.n_days.trim().parse().map_err(|_| "每幾天必須是 1–365 的數字".to_string())?,
+                self.n_days
+                    .trim()
+                    .parse()
+                    .map_err(|_| "每幾天必須是 1–365 的數字".to_string())?,
             ),
             Freq::Weekly => {
                 let days: Vec<u8> = (0..7u8).filter(|&d| self.weekdays[d as usize]).collect();
@@ -138,7 +145,10 @@ impl ScheduleForm {
                 Every::Weekdays(days)
             }
             Freq::Monthly => Every::MonthDay(
-                self.month_day.trim().parse().map_err(|_| "每月幾號必須是 1–28 的數字".to_string())?,
+                self.month_day
+                    .trim()
+                    .parse()
+                    .map_err(|_| "每月幾號必須是 1–28 的數字".to_string())?,
             ),
         };
         every.check().map_err(|e| e.to_string())?;
@@ -178,7 +188,11 @@ fn remote_name(raw: &str) -> &str {
 
 /// 非空白的來源列，去掉前後空白。
 pub fn source_list(rows: &[String]) -> Vec<String> {
-    rows.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).map(String::from).collect()
+    rows.iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect()
 }
 
 /// 每一欄的錯誤，空的代表可以下一步。`existing`：現有 job 名稱。來源不存在只是警告，不在這裡。
@@ -209,9 +223,7 @@ pub fn validate_basics(
     let repo = b.repo_path.trim();
     if repo.is_empty() {
         errors.push((Field::RepoPath, "repo 路徑不可為空".into()));
-    } else if local
-        && let Err(e) = check_repository(repo)
-    {
+    } else if local && let Err(e) = check_repository(repo) {
         errors.push((Field::RepoPath, format!("{e:#}")));
     }
     errors
@@ -231,7 +243,11 @@ pub fn new_job(
         template,
         name: b.name.clone(),
         sources: source_list(&b.sources),
-        remote: if template.needs_remote() { remote_name(&b.remote).to_string() } else { String::new() },
+        remote: if template.needs_remote() {
+            remote_name(&b.remote).to_string()
+        } else {
+            String::new()
+        },
         repo_path: b.repo_path.trim().to_string(),
         backup,
         maintain,
@@ -250,21 +266,38 @@ mod tests {
     #[test]
     fn schedule_form_round_trip_and_errors() {
         let s = Schedule::parse("weekly sun 04:00").unwrap();
-        assert_eq!(ScheduleForm::from_schedule(&s).to_schedule().unwrap().to_string(), s.to_string());
+        assert_eq!(
+            ScheduleForm::from_schedule(&s)
+                .to_schedule()
+                .unwrap()
+                .to_string(),
+            s.to_string()
+        );
         let mut f = ScheduleForm::from_schedule(&s);
         f.weekdays = [false; 7];
         assert_eq!(f.to_schedule().unwrap_err(), "請至少選擇一天");
-        f.freq = Freq::EveryNDays; f.n_days = "0".into();
+        f.freq = Freq::EveryNDays;
+        f.n_days = "0".into();
         assert!(f.to_schedule().is_err());
-        f.freq = Freq::Daily; f.time = "25:00".into();
+        f.freq = Freq::Daily;
+        f.time = "25:00".into();
         assert!(f.to_schedule().is_err());
     }
 
     /// 失敗代表重名、空名稱、沒有來源、雲端模板沒選 remote 時仍能下一步。
     #[test]
     fn basics_validation() {
-        let b = Basics { name: "a".into(), sources: vec![], remote: "".into(), repo_path: "rustic/a".into(), repo: RepoChoice::New };
-        let fields: Vec<Field> = validate_basics(&b, true, false, &["a".into()]).into_iter().map(|e| e.0).collect();
+        let b = Basics {
+            name: "a".into(),
+            sources: vec![],
+            remote: "".into(),
+            repo_path: "rustic/a".into(),
+            repo: RepoChoice::New,
+        };
+        let fields: Vec<Field> = validate_basics(&b, true, false, &["a".into()])
+            .into_iter()
+            .map(|e| e.0)
+            .collect();
         assert!(fields.contains(&Field::Name));
         assert!(fields.contains(&Field::Sources));
         assert!(fields.contains(&Field::Remote));
@@ -274,14 +307,34 @@ mod tests {
     /// 或表單的預設值不是每 N 天 3、每週週日、每月 1 號。
     #[test]
     fn schedule_form_every_frequency() {
-        for raw in ["daily 02:00", "every 3 days 02:00", "weekly mon,thu 23:30", "monthly 28 00:05"] {
+        for raw in [
+            "daily 02:00",
+            "every 3 days 02:00",
+            "weekly mon,thu 23:30",
+            "monthly 28 00:05",
+        ] {
             let s = Schedule::parse(raw).unwrap();
-            assert_eq!(ScheduleForm::from_schedule(&s).to_schedule().unwrap(), s, "{raw}");
+            assert_eq!(
+                ScheduleForm::from_schedule(&s).to_schedule().unwrap(),
+                s,
+                "{raw}"
+            );
         }
         let daily = ScheduleForm::from_schedule(&Schedule::parse("daily 03:00").unwrap());
-        assert_eq!((daily.n_days.as_str(), daily.month_day.as_str()), ("3", "1"));
-        assert_eq!(daily.weekdays, [true, false, false, false, false, false, false]);
-        assert_eq!(ScheduleForm::from_schedule(&default_maintain()).to_schedule().unwrap(), default_maintain());
+        assert_eq!(
+            (daily.n_days.as_str(), daily.month_day.as_str()),
+            ("3", "1")
+        );
+        assert_eq!(
+            daily.weekdays,
+            [true, false, false, false, false, false, false]
+        );
+        assert_eq!(
+            ScheduleForm::from_schedule(&default_maintain())
+                .to_schedule()
+                .unwrap(),
+            default_maintain()
+        );
 
         let mut f = daily.clone();
         f.freq = Freq::EveryNDays;
@@ -294,7 +347,10 @@ mod tests {
         assert_eq!(f.to_schedule().unwrap_err(), "每月 29 號超出範圍（1–28）");
         f.freq = Freq::Daily;
         f.time = "3:00".into();
-        assert_eq!(f.to_schedule().unwrap_err(), "時刻必須是 HH:MM 格式（兩位數時與分），收到 \"3:00\"");
+        assert_eq!(
+            f.to_schedule().unwrap_err(),
+            "時刻必須是 HH:MM 格式（兩位數時與分），收到 \"3:00\""
+        );
         f.time = " 03:00 ".into();
         assert_eq!(f.to_schedule().unwrap().to_string(), "daily 03:00");
     }
@@ -317,7 +373,10 @@ mod tests {
 
         b.repo_path = r"rustic\d-drive".into();
         let errs = validate_basics(&b, false, true, &[]);
-        assert_eq!(errs.iter().map(|e| e.0).collect::<Vec<_>>(), vec![Field::RepoPath]);
+        assert_eq!(
+            errs.iter().map(|e| e.0).collect::<Vec<_>>(),
+            vec![Field::RepoPath]
+        );
         b.repo_path = "/mnt/backup/d-drive".into();
         assert_eq!(validate_basics(&b, false, true, &[])[0].0, Field::RepoPath);
         assert_eq!(validate_basics(&b, true, false, &[]), vec![]);
@@ -328,11 +387,17 @@ mod tests {
         b.repo_path = "rustic/x".into();
         assert_eq!(validate_basics(&b, true, false, &[])[0].0, Field::Name);
         b.name = String::new();
-        assert_eq!(validate_basics(&b, true, false, &[])[0], (Field::Name, "名稱不可為空".into()));
+        assert_eq!(
+            validate_basics(&b, true, false, &[])[0],
+            (Field::Name, "名稱不可為空".into())
+        );
 
         b.name = "d-drive".into();
         let template = Template::find("gdrive-general").unwrap();
-        let init = InitParams { chunk_size: Some("4MiB".into()), ..Default::default() };
+        let init = InitParams {
+            chunk_size: Some("4MiB".into()),
+            ..Default::default()
+        };
         let (m, m2) = (default_maintain(), default_maintain());
         let job = new_job(template, &b, m, m2, init.clone(), "30%".into());
         assert_eq!(job.sources, vec![r"D:\".to_string()]);

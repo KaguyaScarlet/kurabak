@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context, Result};
 
 pub struct Profile {
     pub path: PathBuf,
@@ -106,7 +106,11 @@ impl Profile {
                 .map(str::to_string)
                 .collect();
         for s in self.snapshots() {
-            out.extend(Self::strings_at(s.get("iglob-files")).into_iter().map(str::to_string));
+            out.extend(
+                Self::strings_at(s.get("iglob-files"))
+                    .into_iter()
+                    .map(str::to_string),
+            );
         }
         out
     }
@@ -126,7 +130,11 @@ impl Profile {
                 self.path.display()
             );
         }
-        let filter = Self::strings_at(self.value.get("forget").and_then(|f| f.get("filter-labels")));
+        let filter = Self::strings_at(
+            self.value
+                .get("forget")
+                .and_then(|f| f.get("filter-labels")),
+        );
         if filter != [name] {
             bail!(
                 "{} 的 [forget].filter-labels 是 {filter:?}，必須是 [{name:?}]。\n\
@@ -174,8 +182,9 @@ impl Profile {
     /// 每份排除清單都存在，且每一行都以 `!` 開頭。
     pub fn check_iglobs(&self) -> Result<()> {
         for f in self.iglob_files() {
-            let text = std::fs::read_to_string(&f)
-                .with_context(|| format!("讀取排除清單 {f} 失敗（profile 的 iglob-files 引用了它）"))?;
+            let text = std::fs::read_to_string(&f).with_context(|| {
+                format!("讀取排除清單 {f} 失敗（profile 的 iglob-files 引用了它）")
+            })?;
             validate_iglobs(&text, &f)?;
         }
         Ok(())
@@ -345,7 +354,10 @@ keep-last = 3
         .map(|(k, v)| (k.to_string(), v))
         .collect();
         assert_eq!(p.keep_rules(), rules);
-        assert_eq!(profile(PROFILE).keep_rules(), vec![("keep-last".to_string(), 3)]);
+        assert_eq!(
+            profile(PROFILE).keep_rules(),
+            vec![("keep-last".to_string(), 3)]
+        );
         assert!(profile("[backup]\nlabel = 'x'\n").keep_rules().is_empty());
     }
 
@@ -379,11 +391,17 @@ keep-last = 3
     #[test]
     fn password_file_comparison_ignores_separator_and_case() {
         let p = profile(PROFILE);
-        p.check_password_file(Path::new(r"C:\rustic\jobs\d-drive\secrets\repo-password.txt"))
-            .unwrap();
-        p.check_password_file(Path::new(r"c:\RUSTIC\jobs\d-drive\secrets\repo-password.txt"))
-            .unwrap();
-        assert!(p.check_password_file(Path::new(r"D:\elsewhere.txt")).is_err());
+        p.check_password_file(Path::new(
+            r"C:\rustic\jobs\d-drive\secrets\repo-password.txt",
+        ))
+        .unwrap();
+        p.check_password_file(Path::new(
+            r"c:\RUSTIC\jobs\d-drive\secrets\repo-password.txt",
+        ))
+        .unwrap();
+        assert!(p
+            .check_password_file(Path::new(r"D:\elsewhere.txt"))
+            .is_err());
     }
 
     /// `C:/rustic/repo` 會被 rustic 判成 scheme "C"。
@@ -403,7 +421,12 @@ keep-last = 3
 
     #[test]
     fn remote_repositories_pass() {
-        for r in ["rclone:gdrive:rustic/x", "rest:http://h:8000/", "opendal:s3", r"local:E:\x"] {
+        for r in [
+            "rclone:gdrive:rustic/x",
+            "rest:http://h:8000/",
+            "opendal:s3",
+            r"local:E:\x",
+        ] {
             check_repository(r).unwrap_or_else(|e| panic!("{r}: {e:#}"));
         }
     }

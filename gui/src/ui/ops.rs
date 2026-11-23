@@ -49,7 +49,10 @@ impl OpKind {
 
     /// 會留下任務紀錄（執行中標記與歷程）的操作。
     pub fn is_task(self) -> bool {
-        !matches!(self, OpKind::Usage | OpKind::Adopt | OpKind::Remove | OpKind::Export)
+        !matches!(
+            self,
+            OpKind::Usage | OpKind::Adopt | OpKind::Remove | OpKind::Export
+        )
     }
 }
 
@@ -104,13 +107,18 @@ struct Ops {
 impl Ops {
     /// `job` 正在 init 或沿用 repository：密碼檔可能剛產生或剛複製進來，失敗時會被撤回或換掉。
     fn setup_running(&self, job: &str) -> bool {
-        self.running.get(job).is_some_and(|r| matches!(r.kind, OpKind::Init | OpKind::Adopt))
+        self.running
+            .get(job)
+            .is_some_and(|r| matches!(r.kind, OpKind::Init | OpKind::Adopt))
     }
 
     /// `job` 的沿用、移除、離線保存最近一次失敗的全文，每種最多一筆。這三種沒有任務歷程，
     /// 留在這裡讓 job 頁在作業結束後才打開時也看得到。同種作業成功或 [`Self::dismiss_failures`] 時清掉。
     fn failures(&self, job: &str) -> &[(OpKind, String)] {
-        self.failures.get(job).map(Vec::as_slice).unwrap_or_default()
+        self.failures
+            .get(job)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
     }
 
     fn dismiss_failures(&mut self, job: &str) {
@@ -138,7 +146,11 @@ impl Ops {
         if self.exporting.contains_key(job) {
             return Err("此 job 正在建立備份包");
         }
-        if self.running.get(job).is_some_and(|r| r.kind == OpKind::Remove) {
+        if self
+            .running
+            .get(job)
+            .is_some_and(|r| r.kind == OpKind::Remove)
+        {
             return Err("此 job 正在移除");
         }
         if self.setup_running(job) {
@@ -249,7 +261,13 @@ impl OpsEvent {
     /// 離開 job 頁之後，總覽與任務頁的提示列也會顯示。沿用、移除、離線保存的全文另由
     /// [`OpsState::failures`] 留給 job 頁。空間用量的失敗由 job 頁的用量欄顯示，不在此列。
     pub fn failure_notice(&self) -> Option<String> {
-        let OpsEvent::Finished { job, kind, result, aborted, .. } = self;
+        let OpsEvent::Finished {
+            job,
+            kind,
+            result,
+            aborted,
+            ..
+        } = self;
         let err = result.as_ref().err()?;
         if *kind == OpKind::Usage || *aborted {
             return None;
@@ -307,7 +325,9 @@ impl OpsState {
 
     /// 移除 job。執行期間這個 job 的其他作業（含排程）都會被 [`can_start`] 擋下。
     pub fn start_remove(&mut self, job: String, cx: &mut Context<Self>) -> Result<(), String> {
-        self.launch(job, OpKind::Remove, cx, |layout, job, _| actions::spawn_remove(layout, job))
+        self.launch(job, OpKind::Remove, cx, |layout, job, _| {
+            actions::spawn_remove(layout, job)
+        })
     }
 
     /// 把 job 的設定與 repo 密碼加密打包到 `dir`。`passphrase` 只交給作業執行緒，不留在這裡。
@@ -352,7 +372,8 @@ impl OpsState {
                     }
                 }
             };
-            this.update(cx, |this, cx| this.finish_export(&job, res, cx)).ok();
+            this.update(cx, |this, cx| this.finish_export(&job, res, cx))
+                .ok();
         })
         .detach();
         Ok(())
@@ -417,14 +438,20 @@ impl OpsState {
         cx.spawn(async move |this, cx| {
             while let Ok(ev) = rx.recv().await {
                 let done = matches!(ev, OpEvent::Done(_));
-                if this.update(cx, |this, cx| this.on_event(&job, ev, cx)).is_err() || done {
+                if this
+                    .update(cx, |this, cx| this.on_event(&job, ev, cx))
+                    .is_err()
+                    || done
+                {
                     return;
                 }
             }
             let msg = "執行緒異常結束，未回報結果（詳見 gui.log）".to_string();
             applog::line(&format!("{job}：{}{msg}", kind.label()));
-            this.update(cx, |this, cx| this.on_event(&job, OpEvent::Done(Err(msg)), cx))
-                .ok();
+            this.update(cx, |this, cx| {
+                this.on_event(&job, OpEvent::Done(Err(msg)), cx)
+            })
+            .ok();
         })
         .detach();
         Ok(())
@@ -449,7 +476,9 @@ impl OpsState {
         };
         applog::line(&format!("{job}：使用者中止{}", run.kind.label()));
         // job 建立失敗時 cancel 會等 taskkill，不能卡住 UI；做完再重繪，按鈕才會變成「中止中…」。
-        let task = cx.background_executor().spawn(async move { cancel.cancel() });
+        let task = cx
+            .background_executor()
+            .spawn(async move { cancel.cancel() });
         cx.spawn(async move |this, cx| {
             task.await;
             this.update(cx, |_, cx| cx.notify()).ok();
@@ -527,7 +556,14 @@ mod tests {
         let at = datetime(2026, 11, 13, 9, 0, 0, 0);
         let mut ops = Ops::default();
         ops.start("a", OpKind::Usage, at).unwrap();
-        ops.apply("a", OpEvent::Usage(RepoUsage { bytes: 1, snapshots: 1 }), at);
+        ops.apply(
+            "a",
+            OpEvent::Usage(RepoUsage {
+                bytes: 1,
+                snapshots: 1,
+            }),
+            at,
+        );
         ops.apply("a", OpEvent::Done(Ok(())), at);
 
         assert!(matches!(ops.start("a", OpKind::Remove, at), Ok(None)));
@@ -564,7 +600,15 @@ mod tests {
         assert!(ops.start("j", OpKind::Adopt, at).unwrap().is_some());
         assert!(ops.running["j"].can_abort());
 
-        let failed = |kind| finished("j", kind, at, Err("rustic cat config 失敗\n詳細".into()), false);
+        let failed = |kind| {
+            finished(
+                "j",
+                kind,
+                at,
+                Err("rustic cat config 失敗\n詳細".into()),
+                false,
+            )
+        };
         assert_eq!(
             failed(OpKind::Adopt).failure_notice(),
             Some("j：沿用既有 repository失敗：rustic cat config 失敗".into())
@@ -587,20 +631,30 @@ mod tests {
         assert!(ops.start_export("j", at).is_ok());
         assert!(ops.start_export("j", at).is_err());
 
-        let ok = ops.finish_export("j", Ok(PathBuf::from("/x/a.tar.age"))).unwrap();
+        let ok = ops
+            .finish_export("j", Ok(PathBuf::from("/x/a.tar.age")))
+            .unwrap();
         assert_eq!(ok, finished("j", OpKind::Export, at, Ok(()), false));
         assert_eq!(ops.exported.get("j"), Some(&PathBuf::from("/x/a.tar.age")));
         assert_eq!(ops.finish_export("j", Ok(PathBuf::new())), None);
 
         ops.start_export("j", at).unwrap();
         assert!(!ops.exported.contains_key("j"));
-        let err = ops.finish_export("j", Err("寫入失敗\n詳細".into())).unwrap();
-        assert_eq!(err.failure_notice(), Some("j：離線保存失敗：寫入失敗".into()));
+        let err = ops
+            .finish_export("j", Err("寫入失敗\n詳細".into()))
+            .unwrap();
+        assert_eq!(
+            err.failure_notice(),
+            Some("j：離線保存失敗：寫入失敗".into())
+        );
         assert!(!ops.exported.contains_key("j"));
 
         ops.apply("j", OpEvent::Done(Ok(())), at);
         ops.start_export("j", at).unwrap();
-        assert_eq!(ops.start("j", OpKind::Remove, at).err(), Some("此 job 正在建立備份包"));
+        assert_eq!(
+            ops.start("j", OpKind::Remove, at).err(),
+            Some("此 job 正在建立備份包")
+        );
         ops.finish_export("j", Err("x".into()));
         ops.start("j", OpKind::Remove, at).unwrap();
         assert_eq!(ops.start_export("j", at), Err("此 job 正在移除"));
@@ -616,7 +670,10 @@ mod tests {
             let mut ops = Ops::default();
             ops.start("j", kind, at).unwrap();
             assert!(ops.setup_running("j"), "{kind:?}");
-            assert_eq!(ops.start_export("j", at), Err("此 job 正在建立或沿用 repository"));
+            assert_eq!(
+                ops.start_export("j", at),
+                Err("此 job 正在建立或沿用 repository")
+            );
             assert!(ops.start_export("k", at).is_ok());
             ops.apply("j", OpEvent::Done(Err("x".into())), at);
             assert!(!ops.setup_running("j"));
@@ -631,7 +688,11 @@ mod tests {
         let at = datetime(2026, 11, 13, 9, 0, 0, 0);
         let mut ops = Ops::default();
         ops.start("j", OpKind::Adopt, at).unwrap();
-        ops.apply("j", OpEvent::Done(Err("rustic cat config 失敗\n詳細".into())), at);
+        ops.apply(
+            "j",
+            OpEvent::Done(Err("rustic cat config 失敗\n詳細".into())),
+            at,
+        );
         ops.start_export("j", at).unwrap();
         ops.finish_export("j", Err("寫入失敗".into()));
         ops.start("j", OpKind::Backup, at).unwrap();
@@ -639,7 +700,10 @@ mod tests {
         assert_eq!(
             ops.failures("j"),
             [
-                (OpKind::Adopt, "j：沿用既有 repository失敗：rustic cat config 失敗\n詳細".to_string()),
+                (
+                    OpKind::Adopt,
+                    "j：沿用既有 repository失敗：rustic cat config 失敗\n詳細".to_string()
+                ),
                 (OpKind::Export, "j：離線保存失敗：寫入失敗".to_string()),
             ]
         );
@@ -679,7 +743,17 @@ mod tests {
         assert!(ops.start("b", OpKind::Usage, at).is_ok());
         assert!(!ops.running.is_empty());
 
-        assert_eq!(ops.apply("a", OpEvent::Usage(RepoUsage { bytes: 1, snapshots: 1 }), at), None);
+        assert_eq!(
+            ops.apply(
+                "a",
+                OpEvent::Usage(RepoUsage {
+                    bytes: 1,
+                    snapshots: 1
+                }),
+                at
+            ),
+            None
+        );
         assert_eq!(
             ops.apply("a", OpEvent::Done(Ok(())), at),
             Some(finished("a", OpKind::Backup, at, Ok(()), false))
@@ -701,7 +775,13 @@ mod tests {
         result: Result<(), String>,
         aborted: bool,
     ) -> OpsEvent {
-        OpsEvent::Finished { job: job.into(), kind, result, started, aborted }
+        OpsEvent::Finished {
+            job: job.into(),
+            kind,
+            result,
+            started,
+            aborted,
+        }
     }
 
     /// 失敗代表按了「中止」的作業被當成失敗（提示列與通知會報錯），中止後按鈕還能再按，
@@ -715,8 +795,13 @@ mod tests {
         cancel.cancel();
         assert!(!ops.running["a"].can_abort());
         assert!(ops.running["a"].aborting());
-        let ev = ops.apply("a", OpEvent::Done(Err("操作已中止".into())), at).unwrap();
-        assert_eq!(ev, finished("a", OpKind::Maintain, at, Err("操作已中止".into()), true));
+        let ev = ops
+            .apply("a", OpEvent::Done(Err("操作已中止".into())), at)
+            .unwrap();
+        assert_eq!(
+            ev,
+            finished("a", OpKind::Maintain, at, Err("操作已中止".into()), true)
+        );
         assert_eq!(ev.failure_notice(), None);
 
         assert!(ops.start("a", OpKind::Usage, at).unwrap().is_none());
@@ -739,7 +824,14 @@ mod tests {
 
         ops.start("a", OpKind::Usage, at).unwrap();
         assert!(!ops.usage.contains_key("a"));
-        ops.apply("a", OpEvent::Usage(RepoUsage { bytes: 1, snapshots: 2 }), at);
+        ops.apply(
+            "a",
+            OpEvent::Usage(RepoUsage {
+                bytes: 1,
+                snapshots: 2,
+            }),
+            at,
+        );
         ops.apply("a", OpEvent::Done(Ok(())), at);
         assert!(matches!(ops.usage.get("a"), Some(Ok((u, t))) if u.snapshots == 2 && *t == at));
     }
@@ -751,15 +843,25 @@ mod tests {
         let started = datetime(2026, 11, 10, 9, 0, 0, 0);
         let ev = |kind, result| finished("a", kind, started, result, false);
         assert_eq!(
-            ev(OpKind::Backup, Err("無法建立任務 log：權限不足\n詳細".into())).failure_notice(),
+            ev(
+                OpKind::Backup,
+                Err("無法建立任務 log：權限不足\n詳細".into())
+            )
+            .failure_notice(),
             Some("a：備份失敗：無法建立任務 log：權限不足".into())
         );
         assert_eq!(
-            ev(OpKind::Maintain, Err("執行緒異常結束，未回報結果（詳見 gui.log）".into()))
-                .failure_notice(),
+            ev(
+                OpKind::Maintain,
+                Err("執行緒異常結束，未回報結果（詳見 gui.log）".into())
+            )
+            .failure_notice(),
             Some("a：維護失敗：執行緒異常結束，未回報結果（詳見 gui.log）".into())
         );
         assert_eq!(ev(OpKind::Verify, Ok(())).failure_notice(), None);
-        assert_eq!(ev(OpKind::Usage, Err("無法連線".into())).failure_notice(), None);
+        assert_eq!(
+            ev(OpKind::Usage, Err("無法連線".into())).failure_notice(),
+            None
+        );
     }
 }

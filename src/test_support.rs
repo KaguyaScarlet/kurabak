@@ -25,7 +25,10 @@ impl FakeRustic {
         let dir = tempfile::tempdir().unwrap();
         let exe = write_script(dir.path(), stdout, stderr, exit_code);
         std::env::set_var(RUSTIC_EXE_ENV, exe);
-        Self { _guard: guard, _dir: dir }
+        Self {
+            _guard: guard,
+            _dir: dir,
+        }
     }
 }
 
@@ -36,7 +39,12 @@ impl Drop for FakeRustic {
 }
 
 #[cfg(windows)]
-fn write_script(dir: &Path, stdout: &[&str], stderr: &[&str], exit_code: i32) -> std::path::PathBuf {
+fn write_script(
+    dir: &Path,
+    stdout: &[&str],
+    stderr: &[&str],
+    exit_code: i32,
+) -> std::path::PathBuf {
     let mut body = String::from("@echo off\r\n");
     for l in stdout {
         body.push_str(&format!("echo {l}\r\n"));
@@ -51,7 +59,12 @@ fn write_script(dir: &Path, stdout: &[&str], stderr: &[&str], exit_code: i32) ->
 }
 
 #[cfg(not(windows))]
-fn write_script(dir: &Path, stdout: &[&str], stderr: &[&str], exit_code: i32) -> std::path::PathBuf {
+fn write_script(
+    dir: &Path,
+    stdout: &[&str],
+    stderr: &[&str],
+    exit_code: i32,
+) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let quote = |l: &str| format!("'{}'", l.replace('\'', r"'\''"));
     let mut body = String::from("#!/bin/sh\n");

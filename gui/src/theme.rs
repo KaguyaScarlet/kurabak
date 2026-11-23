@@ -9,7 +9,10 @@ const DARK: &str = include_str!("../assets/theme-dark.json");
 
 fn dark_config() -> anyhow::Result<gpui_kit::component::ThemeConfig> {
     let set: ThemeSet = serde_json::from_str(DARK)?;
-    set.themes.into_iter().next().ok_or_else(|| anyhow::anyhow!("主題檔沒有任何主題"))
+    set.themes
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("主題檔沒有任何主題"))
 }
 
 /// 在 `gpui_kit::init` 之後呼叫一次：換上自訂的深色主題，並套用 `dark`。
@@ -22,7 +25,11 @@ pub fn init(dark: bool, cx: &mut App) {
 }
 
 pub fn apply(dark: bool, cx: &mut App) {
-    let mode = if dark { ThemeMode::Dark } else { ThemeMode::Light };
+    let mode = if dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
     Theme::change(mode, None, cx);
     // 視窗的 rem 取自 font_size，所以 text_sm、p_2 等以 rem 計的尺寸都跟著放大。
     // 必須在 change 之後設：主題檔若有 font.size，change 會套用它。

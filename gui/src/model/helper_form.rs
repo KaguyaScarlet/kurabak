@@ -105,7 +105,11 @@ impl AdvancedForm {
         }
         swap(&mut self.chunk_size, &old.chunk_size, &new.chunk_size);
         swap(&mut self.pack_size, &old.pack_size, &new.pack_size);
-        swap(&mut self.pack_growfactor, &old.pack_growfactor, &new.pack_growfactor);
+        swap(
+            &mut self.pack_growfactor,
+            &old.pack_growfactor,
+            &new.pack_growfactor,
+        );
         swap(&mut self.compression, &old.compression, &new.compression);
         swap(&mut self.max_unused, &old.max_unused, &new.max_unused);
     }
@@ -185,7 +189,10 @@ mod tests {
             "20%",
         );
         let media = AdvancedForm::from_defaults(
-            &InitParams { chunk_size: Some("2MiB".into()), ..Default::default() },
+            &InitParams {
+                chunk_size: Some("2MiB".into()),
+                ..Default::default()
+            },
             "20%",
         );
         let mut f = local.clone();
@@ -224,7 +231,11 @@ mod tests {
             .iter()
             .map(|t| fill(t.helper, "daily 02:00", "weekly sun 04:00"))
             .collect();
-        texts.push(fill(TEMPLATES[0].helper, "weekly thu,mon 03:00", "every 1 days 04:00"));
+        texts.push(fill(
+            TEMPLATES[0].helper,
+            "weekly thu,mon 03:00",
+            "every 1 days 04:00",
+        ));
         for text in texts {
             let job = Job::parse(&text, "x").unwrap();
             let b = ScheduleForm::from_schedule(&job.backup);

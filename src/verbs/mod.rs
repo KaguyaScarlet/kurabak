@@ -5,7 +5,7 @@ pub mod new;
 pub mod portable;
 pub mod run;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 
 use crate::job::Job;
 use crate::paths::Layout;

@@ -5,10 +5,10 @@
 
 use std::path::Path;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{anyhow, bail, Result};
 
 use crate::job::{InitParams, Job};
-use crate::paths::{Layout, toml_path, write_text};
+use crate::paths::{toml_path, write_text, Layout};
 
 pub struct Template {
     pub name: &'static str,
@@ -34,7 +34,10 @@ pub const TEMPLATES: &[Template] = &[
 ];
 
 pub const EXCLUDES: &[(&str, &str)] = &[
-    ("common", include_str!("../templates/excludes/common.iglobs")),
+    (
+        "common",
+        include_str!("../templates/excludes/common.iglobs"),
+    ),
     (
         "dev-artifacts",
         include_str!("../templates/excludes/dev-artifacts.iglobs"),
@@ -51,7 +54,11 @@ impl Template {
         TEMPLATES.iter().find(|t| t.name == name).ok_or_else(|| {
             anyhow!(
                 "找不到模板 {name:?}。可用：{}",
-                TEMPLATES.iter().map(|t| t.name).collect::<Vec<_>>().join("、")
+                TEMPLATES
+                    .iter()
+                    .map(|t| t.name)
+                    .collect::<Vec<_>>()
+                    .join("、")
             )
         })
     }
@@ -108,7 +115,10 @@ impl Vars {
             ("{{name}}", self.name.clone()),
             ("{{job_dir}}", toml_path(paths.dir())),
             ("{{excludes_dir}}", toml_path(&self.layout.excludes_dir())),
-            ("{{profile}}", self.layout.rustic_profile(&self.name).display().to_string()),
+            (
+                "{{profile}}",
+                self.layout.rustic_profile(&self.name).display().to_string(),
+            ),
             ("{{rclone_config}}", rclone_config),
             ("{{remote}}", self.remote.clone()),
             ("{{repo_path}}", self.repo_path.clone()),
@@ -173,7 +183,7 @@ pub fn install_excludes(dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::profile::{Profile, check_repository, validate_iglobs};
+    use crate::profile::{check_repository, validate_iglobs, Profile};
 
     fn vars(t: &Template) -> Vars {
         let local = !t.needs_remote();
@@ -181,7 +191,12 @@ mod tests {
             name: "d-drive".to_string(),
             sources: vec![r"D:\".to_string(), r"E:\it's".to_string()],
             remote: "gdrive".to_string(),
-            repo_path: if local { r"E:\rustic\d-drive" } else { "rustic/d-drive" }.to_string(),
+            repo_path: if local {
+                r"E:\rustic\d-drive"
+            } else {
+                "rustic/d-drive"
+            }
+            .to_string(),
             backup: "daily 02:00".to_string(),
             maintain: "weekly sun 04:00".to_string(),
             layout: Layout::new(r"C:\rustic", r"C:\Users\u\AppData\Roaming\rustic\config"),
@@ -198,7 +213,8 @@ mod tests {
             let p = Profile::parse(Path::new("x.toml"), &profile)
                 .unwrap_or_else(|e| panic!("模板 {}：{e:#}\n---\n{profile}", t.name));
             p.check_labels("d-drive").unwrap();
-            p.check_password_file(&v.layout.job("d-drive").password_file()).unwrap();
+            p.check_password_file(&v.layout.job("d-drive").password_file())
+                .unwrap();
             check_repository(p.repository().unwrap()).unwrap();
             assert_eq!(p.sources(), v.sources, "模板 {}", t.name);
 
@@ -211,7 +227,12 @@ mod tests {
     #[test]
     fn every_template_has_a_description() {
         for t in TEMPLATES {
-            assert_ne!(t.description(), t.rustic.lines().next().unwrap(), "模板 {}", t.name);
+            assert_ne!(
+                t.description(),
+                t.rustic.lines().next().unwrap(),
+                "模板 {}",
+                t.name
+            );
         }
     }
 

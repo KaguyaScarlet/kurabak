@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context, Result};
 
-use crate::paths::{Layout, rclone_config_path};
+use crate::paths::{rclone_config_path, Layout};
 use crate::profile::Profile;
 use crate::rustic::Status;
 
@@ -91,7 +91,10 @@ pub fn export_plan(layout: &Layout, name: &str) -> Result<ExportPlan> {
         members.push((NAME_RCLONE.to_string(), conf));
         has_rclone = true;
     }
-    Ok(ExportPlan { members, has_rclone })
+    Ok(ExportPlan {
+        members,
+        has_rclone,
+    })
 }
 
 /// 打包並加密寫到 `dir`，回傳備份包路徑。`passphrase` 原樣使用，不 trim。
@@ -125,9 +128,8 @@ pub fn export_to(layout: &Layout, name: &str, dir: &Path, passphrase: &str) -> R
     ));
     std::fs::write(&dest, encrypted).with_context(|| format!("寫入 {} 失敗", dest.display()))?;
 
-    Status::record_ok(&layout.job(name), "export").with_context(|| {
-        format!("備份包已寫到 {}，但記錄到狀態檔失敗", dest.display())
-    })?;
+    Status::record_ok(&layout.job(name), "export")
+        .with_context(|| format!("備份包已寫到 {}，但記錄到狀態檔失敗", dest.display()))?;
     Ok(dest)
 }
 
@@ -265,7 +267,11 @@ pub fn import_from(layout: &Layout, file: &Path, passphrase: &str) -> Result<Imp
     let password = take(NAME_PASSWORD)?;
 
     let paths = layout.job(&name);
-    for p in [paths.helper_file(), profile_path.clone(), paths.password_file()] {
+    for p in [
+        paths.helper_file(),
+        profile_path.clone(),
+        paths.password_file(),
+    ] {
         if p.exists() {
             bail!(
                 "{} 已經存在。先把現有的 job 移走或改名，import 不覆寫任何東西。",
@@ -346,11 +352,11 @@ fn build_tar(members: &[(String, PathBuf)]) -> Result<Vec<u8>> {
 }
 
 fn encrypt(plaintext: &[u8], passphrase: &str) -> Result<Vec<u8>> {
-    let recipient = age::scrypt::Recipient::new(age::secrecy::SecretString::from(
-        passphrase.to_string(),
-    ));
-    let encryptor = age::Encryptor::with_recipients([&recipient as &dyn age::Recipient].into_iter())
-        .context("建立加密器失敗")?;
+    let recipient =
+        age::scrypt::Recipient::new(age::secrecy::SecretString::from(passphrase.to_string()));
+    let encryptor =
+        age::Encryptor::with_recipients([&recipient as &dyn age::Recipient].into_iter())
+            .context("建立加密器失敗")?;
     let mut out = Vec::new();
     let mut writer = encryptor.wrap_output(&mut out)?;
     writer.write_all(plaintext)?;
@@ -359,9 +365,8 @@ fn encrypt(plaintext: &[u8], passphrase: &str) -> Result<Vec<u8>> {
 }
 
 fn decrypt(ciphertext: &[u8], passphrase: &str) -> Result<Vec<u8>> {
-    let identity = age::scrypt::Identity::new(age::secrecy::SecretString::from(
-        passphrase.to_string(),
-    ));
+    let identity =
+        age::scrypt::Identity::new(age::secrecy::SecretString::from(passphrase.to_string()));
     let decryptor = age::Decryptor::new(ciphertext).context("這不是一個 age 加密檔")?;
     let mut reader = decryptor
         .decrypt([&identity as &dyn age::Identity].into_iter())
@@ -507,7 +512,10 @@ mod tests {
         std::fs::create_dir_all(dst.job("j").secrets_dir()).unwrap();
         std::fs::write(dst.job("j").password_file(), "mine").unwrap();
         assert!(import_from(&dst, &file, "p").is_err());
-        assert_eq!(std::fs::read_to_string(dst.job("j").password_file()).unwrap(), "mine");
+        assert_eq!(
+            std::fs::read_to_string(dst.job("j").password_file()).unwrap(),
+            "mine"
+        );
     }
 
     /// 失敗代表用公鑰加密的檔案被當成密碼錯誤，GUI 會一直要求重打密碼。

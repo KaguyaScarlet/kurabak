@@ -109,7 +109,9 @@ fn missed_dates(ran: &[DateTime], s: &Schedule, start: DateTime, now: DateTime) 
     let mut out = Vec::new();
     loop {
         let due = s.next_after(anchor);
-        let Ok(deadline) = due.checked_add(grace) else { break };
+        let Ok(deadline) = due.checked_add(grace) else {
+            break;
+        };
         // 與 job::is_overdue 一致：now 超過 deadline 才算沒跑。
         if now <= deadline {
             break;
@@ -182,19 +184,30 @@ fn missed_after(days: &[DayInfo], last_success: Option<DateTime>) -> bool {
 pub enum MaintState {
     Ok(DateTime),
     /// `task`：歷程 id；來自 `status.toml` 時為 `None`。
-    Failed { at: DateTime, reason: String, task: Option<String> },
-    Overdue { last: DateTime, days: i64, task: Option<String> },
+    Failed {
+        at: DateTime,
+        reason: String,
+        task: Option<String>,
+    },
+    Overdue {
+        last: DateTime,
+        days: i64,
+        task: Option<String>,
+    },
     Never,
 }
 
 fn record_reason(r: &TaskRecord) -> String {
-    r.reason.clone().or_else(|| r.error.clone()).unwrap_or_else(|| {
-        match r.result {
-            TaskResult::Crashed => "異常中斷",
-            _ => "失敗",
-        }
-        .to_string()
-    })
+    r.reason
+        .clone()
+        .or_else(|| r.error.clone())
+        .unwrap_or_else(|| {
+            match r.result {
+                TaskResult::Crashed => "異常中斷",
+                _ => "失敗",
+            }
+            .to_string()
+        })
 }
 
 /// 維護欄。看歷程中最晚一筆非中止的維護；歷程沒有時看 `status.toml` 的 forget／prune／check
@@ -212,9 +225,17 @@ pub fn maint_state(
         .filter_map(|r| parse(&r.started).map(|t| (t, r)))
         .max_by_key(|(t, _)| *t);
     let (at, failure, task) = match latest {
-        Some((t, r)) => (t, is_failure(r).then(|| record_reason(r)), Some(r.id.clone())),
+        Some((t, r)) => (
+            t,
+            is_failure(r).then(|| record_reason(r)),
+            Some(r.id.clone()),
+        ),
         None => match status.and_then(|s| maintain_outcome(None, s).ok().flatten()) {
-            Some(o) => (o.finished, (!o.ok).then(|| o.reason.unwrap_or_default()), None),
+            Some(o) => (
+                o.finished,
+                (!o.ok).then(|| o.reason.unwrap_or_default()),
+                None,
+            ),
             None => return MaintState::Never,
         },
     };
@@ -225,8 +246,15 @@ pub fn maint_state(
         && let Some(s) = schedule
         && job::is_overdue(s, at, now)
     {
-        let days = at.date().until(now.date()).map_or(0, |sp| i64::from(sp.get_days()));
-        return MaintState::Overdue { last: at, days, task };
+        let days = at
+            .date()
+            .until(now.date())
+            .map_or(0, |sp| i64::from(sp.get_days()));
+        return MaintState::Overdue {
+            last: at,
+            days,
+            task,
+        };
     }
     MaintState::Ok(at)
 }
@@ -266,7 +294,10 @@ pub fn init_failed(status: &Status) -> bool {
     };
     // finished 是同一格式的本地時間字串，字串比較即時間先後
     !["adopt", "import", "backup"].iter().any(|k| {
-        status.last.get(*k).is_some_and(|r| r.exit_code == 0 && r.finished > init.finished)
+        status
+            .last
+            .get(*k)
+            .is_some_and(|r| r.exit_code == 0 && r.finished > init.finished)
     })
 }
 
@@ -286,7 +317,10 @@ impl JobRow {
     pub fn abnormal(&self) -> bool {
         self.latest_failed
             || (self.stale && missed_after(&self.days, self.last_success))
-            || matches!(self.maint, MaintState::Failed { .. } | MaintState::Overdue { .. })
+            || matches!(
+                self.maint,
+                MaintState::Failed { .. } | MaintState::Overdue { .. }
+            )
             || !self.errors.is_empty()
     }
 }
@@ -366,17 +400,25 @@ pub fn day_tip(day: &DayInfo) -> Vec<Line> {
             DayCell::NoRecord => (Tone::Muted, "無紀錄"),
             DayCell::NotScheduled | DayCell::Success | DayCell::Failed => (Tone::Muted, "無排程"),
         };
-        return vec![Line { tone, text: text.to_string() }];
+        return vec![Line {
+            tone,
+            text: text.to_string(),
+        }];
     }
     day.tasks.iter().map(record_line).collect()
 }
 
 /// `✔ 03:00 備份 +5.0 MiB`、`✘ 03:00 備份 <原因>`
 fn record_line(r: &TaskRecord) -> Line {
-    let time = parse(&r.started).map_or_else(|| r.started.clone(), |t| t.strftime("%H:%M").to_string());
+    let time =
+        parse(&r.started).map_or_else(|| r.started.clone(), |t| t.strftime("%H:%M").to_string());
     let (tone, mark, result) = match r.result {
         TaskResult::Ok => {
-            let added = r.added.as_deref().map(|a| format!("+{a}")).unwrap_or_default();
+            let added = r
+                .added
+                .as_deref()
+                .map(|a| format!("+{a}"))
+                .unwrap_or_default();
             let manual = if r.manual { "（手動）" } else { "" };
             (Tone::Ok, "✔", format!("{added}{manual}"))
         }
@@ -384,7 +426,10 @@ fn record_line(r: &TaskRecord) -> Line {
         TaskResult::Cancelled => (Tone::Muted, "✘", "已中止".to_string()),
     };
     let text = format!("{mark} {time} {} {result}", r.kind.label());
-    Line { tone, text: text.trim_end().to_string() }
+    Line {
+        tone,
+        text: text.trim_end().to_string(),
+    }
 }
 
 /// 維護欄可點時要去的地方。
@@ -400,16 +445,39 @@ pub enum MaintLink {
 pub fn maint_text(m: &MaintState, maint_schedule: Option<&str>) -> (Line, Option<MaintLink>) {
     let link = |task: &Option<String>| Some(task.clone().map_or(MaintLink::Job, MaintLink::Task));
     match m {
-        MaintState::Ok(at) => (Line { tone: Tone::Ok, text: format!("✔ {}", month_day(at.date())) }, None),
+        MaintState::Ok(at) => (
+            Line {
+                tone: Tone::Ok,
+                text: format!("✔ {}", month_day(at.date())),
+            },
+            None,
+        ),
         MaintState::Failed { at, reason, task } => (
-            Line { tone: Tone::Bad, text: format!("✘ {} {reason} ›", month_day(at.date())) },
+            Line {
+                tone: Tone::Bad,
+                text: format!("✘ {} {reason} ›", month_day(at.date())),
+            },
             link(task),
         ),
         MaintState::Overdue { days, task, .. } => {
-            let sched = maint_schedule.map(|s| format!("（排程：{}）", schedule_text(s))).unwrap_or_default();
-            (Line { tone: Tone::Warn, text: format!("⚠ 已 {days} 天未執行{sched} ›") }, link(task))
+            let sched = maint_schedule
+                .map(|s| format!("（排程：{}）", schedule_text(s)))
+                .unwrap_or_default();
+            (
+                Line {
+                    tone: Tone::Warn,
+                    text: format!("⚠ 已 {days} 天未執行{sched} ›"),
+                },
+                link(task),
+            )
         }
-        MaintState::Never => (Line { tone: Tone::Muted, text: "尚未執行".to_string() }, None),
+        MaintState::Never => (
+            Line {
+                tone: Tone::Muted,
+                text: "尚未執行".to_string(),
+            },
+            None,
+        ),
     }
 }
 
@@ -441,7 +509,10 @@ fn build_row(layout: &Layout, name: &str, now: DateTime) -> JobRow {
     if let Some(s) = &status {
         for (verb, rec) in &s.last {
             if parse(&rec.finished).is_none() {
-                errors.push(format!("狀態檔中 {verb} 的時間格式無法解析：{}", rec.finished));
+                errors.push(format!(
+                    "狀態檔中 {verb} 的時間格式無法解析：{}",
+                    rec.finished
+                ));
             }
         }
     }
@@ -492,7 +563,9 @@ fn build_row(layout: &Layout, name: &str, now: DateTime) -> JobRow {
         now,
     );
     // status.toml 的失敗原因改用讀得到 log 的版本。
-    if let MaintState::Failed { reason, task: None, .. } = &mut maint
+    if let MaintState::Failed {
+        reason, task: None, ..
+    } = &mut maint
         && let Some(Ok(Some(o))) = status.as_ref().map(|s| maintain_outcome(Some(&paths), s))
         && let Some(r) = o.reason
     {
@@ -551,7 +624,10 @@ mod tests {
     }
 
     fn cell(days: &[DayInfo], d: Date) -> DayCell {
-        days.iter().find(|i| i.date == d).unwrap_or_else(|| panic!("{d} 不在格子內")).cell
+        days.iter()
+            .find(|i| i.date == d)
+            .unwrap_or_else(|| panic!("{d} 不在格子內"))
+            .cell
     }
 
     fn row(maint: MaintState) -> JobRow {
@@ -579,14 +655,32 @@ mod tests {
         let recs = [
             rec(TaskKind::Backup, "2026-11-08 03:00:00", TaskResult::Failed),
             rec(TaskKind::Backup, "2026-11-08 09:40:00", TaskResult::Ok),
-            rec(TaskKind::Backup, "2026-11-07 03:00:00", TaskResult::Cancelled),
+            rec(
+                TaskKind::Backup,
+                "2026-11-07 03:00:00",
+                TaskResult::Cancelled,
+            ),
         ];
         let s = sched("daily 03:00");
-        let days = day_cells(&recs, &[], Some(&s), true, Some(datetime(2026, 11, 1, 0, 0, 0, 0)), now());
+        let days = day_cells(
+            &recs,
+            &[],
+            Some(&s),
+            true,
+            Some(datetime(2026, 11, 1, 0, 0, 0, 0)),
+            now(),
+        );
         assert_eq!(days.len(), DAYS);
         assert_eq!(days.last().unwrap().date, date(2026, 11, 9));
         assert_eq!(cell(&days, date(2026, 11, 8)), DayCell::Success);
-        assert_eq!(days.iter().find(|d| d.date == date(2026, 11, 8)).unwrap().tasks.len(), 2);
+        assert_eq!(
+            days.iter()
+                .find(|d| d.date == date(2026, 11, 8))
+                .unwrap()
+                .tasks
+                .len(),
+            2
+        );
         assert_eq!(cell(&days, date(2026, 11, 7)), DayCell::Missed);
     }
 
@@ -594,8 +688,18 @@ mod tests {
     #[::core::prelude::v1::test]
     fn fresh_upgrade_uses_status_and_no_false_missed() {
         let s = sched("daily 03:00");
-        let days = day_cells(&[], &[], Some(&s), true, Some(datetime(2026, 11, 9, 10, 0, 0, 0)), now());
-        assert!(days[..DAYS - 1].iter().all(|d| d.cell == DayCell::NoRecord), "{days:?}");
+        let days = day_cells(
+            &[],
+            &[],
+            Some(&s),
+            true,
+            Some(datetime(2026, 11, 9, 10, 0, 0, 0)),
+            now(),
+        );
+        assert!(
+            days[..DAYS - 1].iter().all(|d| d.cell == DayCell::NoRecord),
+            "{days:?}"
+        );
         assert_eq!(days[DAYS - 1].cell, DayCell::NotScheduled);
 
         let mut status = Status::default();
@@ -608,16 +712,30 @@ mod tests {
                 error: None,
             },
         );
-        assert_eq!(last_success(&[], Some(&status)), Some(datetime(2026, 11, 9, 3, 0, 0, 0)));
+        assert_eq!(
+            last_success(&[], Some(&status)),
+            Some(datetime(2026, 11, 9, 3, 0, 0, 0))
+        );
     }
 
     /// 失敗代表歷程起點之後完全沒跑時，格子不會出現「未執行」（反目標：報喜不報憂）。
     #[::core::prelude::v1::test]
     fn no_runs_after_start_shows_missed() {
         let s = sched("daily 03:00");
-        let days = day_cells(&[], &[], Some(&s), true, Some(datetime(2026, 11, 1, 0, 0, 0, 0)), now());
+        let days = day_cells(
+            &[],
+            &[],
+            Some(&s),
+            true,
+            Some(datetime(2026, 11, 1, 0, 0, 0, 0)),
+            now(),
+        );
         for d in &days {
-            let want = if d.date >= date(2026, 11, 1) { DayCell::Missed } else { DayCell::NoRecord };
+            let want = if d.date >= date(2026, 11, 1) {
+                DayCell::Missed
+            } else {
+                DayCell::NoRecord
+            };
             assert_eq!(d.cell, want, "{}", d.date);
         }
     }
@@ -630,7 +748,14 @@ mod tests {
             rec(TaskKind::Backup, "2026-11-02 10:00:00", TaskResult::Ok),
         ];
         let s = sched("every 3 days 02:00");
-        let days = day_cells(&recs, &[], Some(&s), true, Some(datetime(2026, 10, 31, 0, 0, 0, 0)), now());
+        let days = day_cells(
+            &recs,
+            &[],
+            Some(&s),
+            true,
+            Some(datetime(2026, 10, 31, 0, 0, 0, 0)),
+            now(),
+        );
         assert_eq!(cell(&days, date(2026, 11, 4)), DayCell::NotScheduled);
         assert_eq!(cell(&days, date(2026, 11, 5)), DayCell::Missed);
     }
@@ -644,7 +769,10 @@ mod tests {
         for d in &days {
             let want = if d.date < date(2026, 10, 20) {
                 DayCell::NoRecord
-            } else if matches!(d.date.weekday(), jiff::civil::Weekday::Monday | jiff::civil::Weekday::Thursday) {
+            } else if matches!(
+                d.date.weekday(),
+                jiff::civil::Weekday::Monday | jiff::civil::Weekday::Thursday
+            ) {
                 DayCell::Missed
             } else {
                 DayCell::NotScheduled
@@ -653,7 +781,11 @@ mod tests {
         }
         let days = day_cells(&[], &[], Some(&s), false, start, now());
         for d in &days {
-            let want = if d.date < date(2026, 10, 20) { DayCell::NoRecord } else { DayCell::NotScheduled };
+            let want = if d.date < date(2026, 10, 20) {
+                DayCell::NoRecord
+            } else {
+                DayCell::NotScheduled
+            };
             assert_eq!(d.cell, want, "{}", d.date);
         }
     }
@@ -695,7 +827,13 @@ mod tests {
             ..day
         };
         assert_eq!(pick_task(&day).unwrap().started, "2026-11-08 09:40:00");
-        assert!(pick_task(&DayInfo { tasks: vec![], ..day }).is_none());
+        assert!(
+            pick_task(&DayInfo {
+                tasks: vec![],
+                ..day
+            })
+            .is_none()
+        );
     }
 
     /// 失敗代表維護失敗或逾期沒有被當成異常。
@@ -704,7 +842,11 @@ mod tests {
         let s = sched("weekly sun 04:00");
         let failed = [
             rec(TaskKind::Maintain, "2026-11-01 04:00:00", TaskResult::Ok),
-            rec(TaskKind::Maintain, "2026-11-08 04:00:00", TaskResult::Failed),
+            rec(
+                TaskKind::Maintain,
+                "2026-11-08 04:00:00",
+                TaskResult::Failed,
+            ),
         ];
         let m = maint_state(&failed, None, Some(&s), true, now());
         assert!(
@@ -714,17 +856,38 @@ mod tests {
         );
         assert!(row(m).abnormal());
 
-        let old = [rec(TaskKind::Maintain, "2026-10-25 04:00:00", TaskResult::Ok)];
+        let old = [rec(
+            TaskKind::Maintain,
+            "2026-10-25 04:00:00",
+            TaskResult::Ok,
+        )];
         let m = maint_state(&old, None, Some(&s), true, now());
-        assert!(matches!(m, MaintState::Overdue { days: 15, task: Some(_), .. }), "{m:?}");
+        assert!(
+            matches!(
+                m,
+                MaintState::Overdue {
+                    days: 15,
+                    task: Some(_),
+                    ..
+                }
+            ),
+            "{m:?}"
+        );
         assert!(row(m).abnormal());
 
-        let fine = [rec(TaskKind::Maintain, "2026-11-08 04:00:00", TaskResult::Ok)];
+        let fine = [rec(
+            TaskKind::Maintain,
+            "2026-11-08 04:00:00",
+            TaskResult::Ok,
+        )];
         let m = maint_state(&fine, None, Some(&s), true, now());
         assert_eq!(m, MaintState::Ok(datetime(2026, 11, 8, 4, 0, 0, 0)));
         assert!(!row(m).abnormal());
 
-        assert_eq!(maint_state(&[], None, Some(&s), true, now()), MaintState::Never);
+        assert_eq!(
+            maint_state(&[], None, Some(&s), true, now()),
+            MaintState::Never
+        );
     }
 
     /// 失敗代表逾期文字裡的排程顯示成 helper.toml 的英文原文，或某種排程格式沒有轉換。
@@ -736,16 +899,28 @@ mod tests {
         assert_eq!(schedule_text("every 3 days 02:00"), "每 3 天 02:00");
         assert_eq!(schedule_text("monthly 1 02:00"), "每月 1 日 02:00");
         // JobRow 存的是 Schedule 的 Display，往返後仍要能轉換
-        assert_eq!(schedule_text(&sched("weekly Sunday 04:00").to_string()), "每週日 04:00");
+        assert_eq!(
+            schedule_text(&sched("weekly Sunday 04:00").to_string()),
+            "每週日 04:00"
+        );
         assert_eq!(schedule_text("不是排程"), "不是排程");
     }
 
     /// 失敗代表「上次成功備份」在 3 天內沒有只寫相對時間，或滿 3 天後沒有改寫日期。
     #[::core::prelude::v1::test]
     fn when_text_format() {
-        assert_eq!(when_text(datetime(2026, 11, 9, 3, 0, 0, 0), now()), "11 小時前");
-        assert_eq!(when_text(datetime(2026, 11, 7, 3, 5, 0, 0), now()), "2 天前");
-        assert_eq!(when_text(datetime(2026, 11, 6, 14, 0, 1, 0), now()), "2 天前");
+        assert_eq!(
+            when_text(datetime(2026, 11, 9, 3, 0, 0, 0), now()),
+            "11 小時前"
+        );
+        assert_eq!(
+            when_text(datetime(2026, 11, 7, 3, 5, 0, 0), now()),
+            "2 天前"
+        );
+        assert_eq!(
+            when_text(datetime(2026, 11, 6, 14, 0, 1, 0), now()),
+            "2 天前"
+        );
         assert_eq!(when_text(datetime(2026, 11, 6, 14, 0, 0, 0), now()), "11/6");
     }
 
@@ -758,18 +933,39 @@ mod tests {
         let day = DayInfo {
             date: date(2026, 11, 8),
             cell: DayCell::Success,
-            tasks: vec![rec(TaskKind::Backup, "2026-11-08 03:00:00", TaskResult::Failed), ok],
+            tasks: vec![
+                rec(TaskKind::Backup, "2026-11-08 03:00:00", TaskResult::Failed),
+                ok,
+            ],
         };
         assert_eq!(day_tip_title("gdrive", &day), "gdrive　11/8");
         assert_eq!(
             day_tip(&day),
             [
-                Line { tone: Tone::Bad, text: "✘ 03:00 備份 NAS 連線中斷".into() },
-                Line { tone: Tone::Ok, text: "✔ 09:40 備份 +412 MiB（手動）".into() },
+                Line {
+                    tone: Tone::Bad,
+                    text: "✘ 03:00 備份 NAS 連線中斷".into()
+                },
+                Line {
+                    tone: Tone::Ok,
+                    text: "✔ 09:40 備份 +412 MiB（手動）".into()
+                },
             ]
         );
-        let empty = |cell| day_tip(&DayInfo { date: date(2026, 11, 8), cell, tasks: vec![] });
-        assert_eq!(empty(DayCell::Missed)[0], Line { tone: Tone::Warn, text: "⚠ 未執行（已過排程時間）".into() });
+        let empty = |cell| {
+            day_tip(&DayInfo {
+                date: date(2026, 11, 8),
+                cell,
+                tasks: vec![],
+            })
+        };
+        assert_eq!(
+            empty(DayCell::Missed)[0],
+            Line {
+                tone: Tone::Warn,
+                text: "⚠ 未執行（已過排程時間）".into()
+            }
+        );
         assert_eq!(empty(DayCell::NotScheduled)[0].text, "無排程");
         assert_eq!(empty(DayCell::NoRecord)[0].text, "無紀錄");
     }
@@ -780,27 +976,53 @@ mod tests {
         let at = datetime(2026, 11, 7, 4, 0, 0, 0);
         assert_eq!(
             maint_text(&MaintState::Ok(at), None),
-            (Line { tone: Tone::Ok, text: "✔ 11/7".into() }, None)
+            (
+                Line {
+                    tone: Tone::Ok,
+                    text: "✔ 11/7".into()
+                },
+                None
+            )
         );
-        let failed = MaintState::Failed { at, reason: "prune 階段 NAS 連線中斷".into(), task: Some("t1".into()) };
+        let failed = MaintState::Failed {
+            at,
+            reason: "prune 階段 NAS 連線中斷".into(),
+            task: Some("t1".into()),
+        };
         assert_eq!(
             maint_text(&failed, None),
             (
-                Line { tone: Tone::Bad, text: "✘ 11/7 prune 階段 NAS 連線中斷 ›".into() },
+                Line {
+                    tone: Tone::Bad,
+                    text: "✘ 11/7 prune 階段 NAS 連線中斷 ›".into()
+                },
                 Some(MaintLink::Task("t1".into()))
             )
         );
-        let overdue = MaintState::Overdue { last: at, days: 15, task: None };
+        let overdue = MaintState::Overdue {
+            last: at,
+            days: 15,
+            task: None,
+        };
         assert_eq!(
             maint_text(&overdue, Some("weekly sun 04:00")),
             (
-                Line { tone: Tone::Warn, text: "⚠ 已 15 天未執行（排程：每週日 04:00） ›".into() },
+                Line {
+                    tone: Tone::Warn,
+                    text: "⚠ 已 15 天未執行（排程：每週日 04:00） ›".into()
+                },
                 Some(MaintLink::Job)
             )
         );
         assert_eq!(
             maint_text(&MaintState::Never, None),
-            (Line { tone: Tone::Muted, text: "尚未執行".into() }, None)
+            (
+                Line {
+                    tone: Tone::Muted,
+                    text: "尚未執行".into()
+                },
+                None
+            )
         );
     }
 
@@ -808,14 +1030,21 @@ mod tests {
     #[::core::prelude::v1::test]
     fn reminder_for_missing_export() {
         let ok = MaintState::Ok(datetime(2026, 11, 8, 4, 0, 0, 0));
-        let r = JobRow { initialized: true, exported: None, ..row(ok) };
+        let r = JobRow {
+            initialized: true,
+            exported: None,
+            ..row(ok)
+        };
         assert!(row_reminder(&r).unwrap().contains("離線保存"));
         let saved = JobRow {
             exported: Some(("2026-11-13 10:00:00".into(), ExportSource::Marked)),
             ..r.clone()
         };
         assert_eq!(row_reminder(&saved), None);
-        let fresh = JobRow { initialized: false, ..r };
+        let fresh = JobRow {
+            initialized: false,
+            ..r
+        };
         assert!(row_reminder(&fresh).unwrap().contains("尚未建立"));
     }
 
@@ -824,7 +1053,12 @@ mod tests {
         for (verb, finished, exit_code) in records {
             s.last.insert(
                 verb.to_string(),
-                RunRecord { finished: finished.to_string(), exit_code: *exit_code, log: None, error: None },
+                RunRecord {
+                    finished: finished.to_string(),
+                    exit_code: *exit_code,
+                    log: None,
+                    error: None,
+                },
             );
         }
         s
@@ -836,20 +1070,40 @@ mod tests {
     #[::core::prelude::v1::test]
     fn init_failed_until_a_later_success() {
         assert!(!init_failed(&Status::default()));
-        assert!(!init_failed(&status_of(&[("backup", "2026-11-09 03:00:00", 0)])));
-        assert!(!init_failed(&status_of(&[("init", "2026-11-09 03:00:00", 0)])));
+        assert!(!init_failed(&status_of(&[(
+            "backup",
+            "2026-11-09 03:00:00",
+            0
+        )])));
+        assert!(!init_failed(&status_of(&[(
+            "init",
+            "2026-11-09 03:00:00",
+            0
+        )])));
 
         let failed = ("init", "2026-11-09 03:00:00", -1);
         assert!(init_failed(&status_of(&[failed])));
-        assert!(init_failed(&status_of(&[failed, ("export-mark", "2026-11-09 04:00:00", 0)])));
-        assert!(init_failed(&status_of(&[failed, ("backup", "2026-11-09 04:00:00", 1)])));
-        assert!(init_failed(&status_of(&[failed, ("adopt", "2026-11-08 04:00:00", 0)])));
+        assert!(init_failed(&status_of(&[
+            failed,
+            ("export-mark", "2026-11-09 04:00:00", 0)
+        ])));
+        assert!(init_failed(&status_of(&[
+            failed,
+            ("backup", "2026-11-09 04:00:00", 1)
+        ])));
+        assert!(init_failed(&status_of(&[
+            failed,
+            ("adopt", "2026-11-08 04:00:00", 0)
+        ])));
         for later in ["adopt", "import", "backup"] {
             let s = status_of(&[failed, (later, "2026-11-09 04:00:00", 0)]);
             assert!(!init_failed(&s), "{later}");
         }
 
-        let r = JobRow { init_failed: true, ..row(MaintState::Never) };
+        let r = JobRow {
+            init_failed: true,
+            ..row(MaintState::Never)
+        };
         assert!(row_reminder(&r).unwrap().contains("尚未建立"));
     }
 
@@ -857,7 +1111,10 @@ mod tests {
     #[::core::prelude::v1::test]
     fn not_initialized_is_not_abnormal() {
         let ok = MaintState::Ok(datetime(2026, 11, 8, 4, 0, 0, 0));
-        let r = JobRow { initialized: false, ..row(ok) };
+        let r = JobRow {
+            initialized: false,
+            ..row(ok)
+        };
         assert!(!r.abnormal());
         let s = sched("daily 03:00");
         let start = Some(datetime(2026, 10, 20, 0, 0, 0, 0));
@@ -870,7 +1127,10 @@ mod tests {
     #[::core::prelude::v1::test]
     fn scheduler_error_overrides_summary() {
         let ok = row(MaintState::Ok(datetime(2026, 11, 8, 4, 0, 0, 0)));
-        let bad = JobRow { latest_failed: true, ..ok.clone() };
+        let bad = JobRow {
+            latest_failed: true,
+            ..ok.clone()
+        };
         assert_eq!(summary_text(Ok(()), std::slice::from_ref(&ok)), None);
         assert_eq!(
             summary_text(Ok(()), &[ok.clone(), bad.clone()]),

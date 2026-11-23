@@ -60,7 +60,10 @@ fn run_checks(layout: &Layout, name: &str) -> JobChecks {
         Ok(p) => p,
         Err(e) => {
             check("", Err(e));
-            return JobChecks { checks: checks.take(), rustic_ran: false };
+            return JobChecks {
+                checks: checks.take(),
+                rustic_ran: false,
+            };
         }
     };
 
@@ -114,7 +117,9 @@ fn run_checks(layout: &Layout, name: &str) -> JobChecks {
             if std::path::Path::new(c).is_file() {
                 Ok(())
             } else {
-                Err(anyhow::anyhow!("[global.env] 的 RCLONE_CONFIG 指向不存在的檔案：{c}"))
+                Err(anyhow::anyhow!(
+                    "[global.env] 的 RCLONE_CONFIG 指向不存在的檔案：{c}"
+                ))
             },
         );
     }
@@ -164,16 +169,21 @@ fn run_checks(layout: &Layout, name: &str) -> JobChecks {
         }
     }
 
-    JobChecks { checks: checks.take(), rustic_ran }
+    JobChecks {
+        checks: checks.take(),
+        rustic_ran,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{FakeRustic, job_fixture};
+    use crate::test_support::{job_fixture, FakeRustic};
 
     fn has_problem(checks: &[Check], needle: &str) -> bool {
-        checks.iter().any(|c| matches!(c, Check::Problem(t) if t.contains(needle)))
+        checks
+            .iter()
+            .any(|c| matches!(c, Check::Problem(t) if t.contains(needle)))
     }
 
     /// 失敗代表檢查結果少了問題或把問題當成正常。
@@ -199,7 +209,9 @@ mod tests {
         let (_dir, layout) = job_fixture("j");
         let checks = check_job(&layout, "j");
         assert!(
-            checks.iter().any(|c| matches!(c, Check::Note(t) if t.contains("還沒 init"))),
+            checks
+                .iter()
+                .any(|c| matches!(c, Check::Note(t) if t.contains("還沒 init"))),
             "{checks:?}"
         );
         assert!(!has_problem(&checks, "密碼檔"), "{checks:?}");
@@ -216,6 +228,8 @@ mod tests {
 
         let checks = check_job(&layout, "j");
         assert!(has_problem(&checks, "密碼檔"), "{checks:?}");
-        assert!(!checks.iter().any(|c| matches!(c, Check::Note(t) if t.contains("還沒 init"))));
+        assert!(!checks
+            .iter()
+            .any(|c| matches!(c, Check::Note(t) if t.contains("還沒 init"))));
     }
 }

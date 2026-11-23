@@ -3,15 +3,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context, Result};
 
+use crate::history::TaskKind;
 use crate::job::InitParams;
-use crate::paths::{JobPaths, Layout, write_text};
+use crate::paths::{write_text, JobPaths, Layout};
 use crate::process::Cancel;
 use crate::profile::check_repository;
 use crate::report::Reporter;
-use crate::history::TaskKind;
-use crate::rustic::{RunFailed, Rustic, Status, explain_failure, first_error_line};
+use crate::rustic::{explain_failure, first_error_line, RunFailed, Rustic, Status};
 use crate::task::TaskRun;
 
 use super::portable::OFFLINE_KEYS;
@@ -128,7 +128,11 @@ fn init_inner(
     let mut site = FailureSite::new("init");
     let result = (|| {
         let args = init_args(&job.init);
-        r.info(&format!("執行：rustic -P {} init {}", rustic.profile_path().display(), args.join(" ")));
+        r.info(&format!(
+            "執行：rustic -P {} init {}",
+            rustic.profile_path().display(),
+            args.join(" ")
+        ));
         let argv: Vec<&str> = std::iter::once("init")
             .chain(args.iter().map(String::as_str))
             .collect();
@@ -179,7 +183,10 @@ pub fn adopt_repo(
         let rustic = Rustic::new(layout, name)
             .with_reporter(r.clone())
             .with_cancel(cancel);
-        r.info(&format!("執行：rustic -P {} cat config", rustic.profile_path().display()));
+        r.info(&format!(
+            "執行：rustic -P {} cat config",
+            rustic.profile_path().display()
+        ));
         let run = rustic.capture("adopt", &["cat", "config"])?;
         run.require_success("rustic cat config")?;
         Status::record_ok_forgetting(&paths, "adopt", &OFFLINE_KEYS)
@@ -285,7 +292,10 @@ struct FailureSite {
 
 impl FailureSite {
     fn new(verb: &'static str) -> Self {
-        Self { verb, recorded: false }
+        Self {
+            verb,
+            recorded: false,
+        }
     }
 }
 
@@ -299,7 +309,8 @@ fn record_failure(
     if let Err(e) = &result {
         // 不存在的 job（打錯名稱）沒有 helper.toml；記錄會替它建出 jobs/<名稱>/state/。
         if !site.recorded && layout.job(name).helper_file().is_file() {
-            if let Err(rec) = Status::record_error(&layout.job(name), site.verb, &format!("{e:#}")) {
+            if let Err(rec) = Status::record_error(&layout.job(name), site.verb, &format!("{e:#}"))
+            {
                 eprintln!("警告：無法把失敗寫入狀態檔：{rec:#}");
             }
         }
@@ -457,18 +468,22 @@ fn verify_inner(
             if let Some(msg) = repo_level_dump_failure(&run.stderr, run.log.as_deref()) {
                 bail!(msg);
             }
-            r.info(&format!("  · {snapshot_path} 不在最新快照裡（被排除規則擋掉，或建立於快照之後）"));
+            r.info(&format!(
+                "  · {snapshot_path} 不在最新快照裡（被排除規則擋掉，或建立於快照之後）"
+            ));
             unavailable += 1;
             last_failure = Some((run.stderr, run.log));
             continue;
         }
-        let local = std::fs::read(&path)
-            .with_context(|| format!("讀取 {} 失敗", path.display()))?;
+        let local =
+            std::fs::read(&path).with_context(|| format!("讀取 {} 失敗", path.display()))?;
         let (a, b) = (sha256(&run.stdout), sha256(&local));
         if a == b {
             r.info(&format!("  ✔ {snapshot_path}"));
         } else {
-            r.info(&format!("  ✘ {snapshot_path}\n      快照 {a}\n      磁碟 {b}"));
+            r.info(&format!(
+                "  ✘ {snapshot_path}\n      快照 {a}\n      磁碟 {b}"
+            ));
             mismatched.push(snapshot_path);
         }
         checked += 1;
@@ -638,7 +653,7 @@ fn strip_verbatim(path: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::report::{Discard, discard};
+    use crate::report::{discard, Discard};
 
     /// 失敗代表 remove_job 沒刪掉 profile 或 job 目錄，或回報的路徑與實際刪掉的不符。
     #[test]
@@ -648,7 +663,10 @@ mod tests {
         paths.create_dirs().unwrap();
         std::fs::write(paths.helper_file(), "").unwrap();
         let removed = remove_job(&layout, "j").unwrap();
-        assert_eq!(removed, vec![layout.rustic_profile("j"), paths.dir().to_path_buf()]);
+        assert_eq!(
+            removed,
+            vec![layout.rustic_profile("j"), paths.dir().to_path_buf()]
+        );
         assert!(!layout.rustic_profile("j").exists());
         assert!(!paths.dir().exists());
         assert!(remove_job(&layout, "j").is_err());
@@ -657,12 +675,18 @@ mod tests {
     /// 前綴沒去掉時，verify 印出的路徑和 `rustic ls` 對不上；UNC 被誤砍則路徑壞掉。
     #[test]
     fn strip_verbatim_only_touches_disk_prefixes() {
-        assert_eq!(strip_verbatim(PathBuf::from(r"\\?\D:\Abyss")), PathBuf::from(r"D:\Abyss"));
+        assert_eq!(
+            strip_verbatim(PathBuf::from(r"\\?\D:\Abyss")),
+            PathBuf::from(r"D:\Abyss")
+        );
         assert_eq!(
             strip_verbatim(PathBuf::from(r"\\?\UNC\nas\share")),
             PathBuf::from(r"\\?\UNC\nas\share")
         );
-        assert_eq!(strip_verbatim(PathBuf::from("/home/u")), PathBuf::from("/home/u"));
+        assert_eq!(
+            strip_verbatim(PathBuf::from("/home/u")),
+            PathBuf::from("/home/u")
+        );
     }
     /// init 參數一旦傳錯，repo 就得整個重建才改得回來。
     #[test]
@@ -727,11 +751,16 @@ mod tests {
     fn backup_records_precheck_failure() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("沒有這個來源");
-        let layout = layout_with_profile(dir.path(), &format!("{:?}", missing.display().to_string()));
+        let layout =
+            layout_with_profile(dir.path(), &format!("{:?}", missing.display().to_string()));
         assert!(backup_with(&layout, "j", false, None, discard()).is_err());
         let s = Status::try_load(&layout.job("j")).unwrap().unwrap();
         assert_ne!(s.last["backup"].exit_code, 0);
-        assert!(s.last["backup"].error.as_deref().unwrap().contains("來源路徑不存在"));
+        assert!(s.last["backup"]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("來源路徑不存在"));
     }
 
     /// 失敗代表找不到可比對的檔案時，verify 的失敗沒有記進 status.toml。
@@ -744,7 +773,11 @@ mod tests {
         assert!(verify_with(&layout, "j", 5, false, None, discard()).is_err());
         let s = Status::try_load(&layout.job("j")).unwrap().unwrap();
         assert_ne!(s.last["verify"].exit_code, 0);
-        assert!(s.last["verify"].error.as_deref().unwrap().contains("找不到可供比對的小檔案"));
+        assert!(s.last["verify"]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("找不到可供比對的小檔案"));
     }
 
     /// 失敗代表 profile 不存在時 verify 沒有留下紀錄。
@@ -754,7 +787,11 @@ mod tests {
         let layout = layout_with_job(dir.path());
         assert!(verify_with(&layout, "j", 5, false, None, discard()).is_err());
         let s = Status::try_load(&layout.job("j")).unwrap().unwrap();
-        assert!(s.last["verify"].error.as_deref().unwrap().contains("不存在"));
+        assert!(s.last["verify"]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("不存在"));
     }
 
     /// 失敗代表維護在第一步之前就失敗時，status.toml 的 forget 紀錄沒有錯誤。
@@ -782,18 +819,15 @@ mod tests {
     #[test]
     fn dump_failure_tells_repo_level_errors_from_missing_paths() {
         let log = Path::new("state/dump-1.log");
-        let wrong_password =
-            "[ERROR] error: C002: No suitable key found for the given password.";
+        let wrong_password = "[ERROR] error: C002: No suitable key found for the given password.";
         assert_eq!(
             repo_level_dump_failure(wrong_password, Some(log)).as_deref(),
             Some(format!("repo 密碼錯誤（rustic dump 失敗，log：{}）", log.display()).as_str())
         );
         let auth = "oauth2: cannot fetch token: \"invalid_grant\"";
-        assert!(
-            repo_level_dump_failure(auth, None)
-                .unwrap()
-                .starts_with("Google Drive 授權已失效")
-        );
+        assert!(repo_level_dump_failure(auth, None)
+            .unwrap()
+            .starts_with("Google Drive 授權已失效"));
         let missing = "[ERROR] error: path /src/a.txt not found in snapshot";
         assert_eq!(repo_level_dump_failure(missing, Some(log)), None);
     }
@@ -803,7 +837,8 @@ mod tests {
     fn preflight_failure_is_a_failed_task() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("沒有這個來源");
-        let layout = layout_with_profile(dir.path(), &format!("{:?}", missing.display().to_string()));
+        let layout =
+            layout_with_profile(dir.path(), &format!("{:?}", missing.display().to_string()));
         let err = backup_with(&layout, "j", true, None, discard()).unwrap_err();
 
         let history = crate::history::load(&layout.job("j")).unwrap();
@@ -828,10 +863,14 @@ mod tests {
         let layout = layout_with_profile(dir.path(), &format!("{:?}", src.display().to_string()));
         let _fake = crate::test_support::FakeRustic::new(&[], &["[ERROR] boom"], 1);
         let err = backup_with(&layout, "j", true, None, discard()).unwrap_err();
-        assert!(format!("{err:#}").contains("[ERROR] boom"), "錯誤本身仍要帶 stderr 尾巴");
+        assert!(
+            format!("{err:#}").contains("[ERROR] boom"),
+            "錯誤本身仍要帶 stderr 尾巴"
+        );
 
         let history = crate::history::load(&layout.job("j")).unwrap();
-        let log = std::fs::read_to_string(layout.job("j").dir().join(&history.records[0].log)).unwrap();
+        let log =
+            std::fs::read_to_string(layout.job("j").dir().join(&history.records[0].log)).unwrap();
         assert_eq!(log.matches("[ERROR] boom").count(), 1, "{log}");
         assert!(log.contains("備份 失敗（exit code 1）。"), "{log}");
         assert!(!log.contains("完整輸出："), "{log}");
@@ -874,7 +913,10 @@ mod tests {
         std::fs::write(paths.password_file(), "old\n").unwrap();
         let _fake = crate::test_support::FakeRustic::new(&["ok"], &[], 0);
         assert!(adopt_repo(&layout, "j", &src, None, discard()).is_err());
-        assert_eq!(std::fs::read_to_string(paths.password_file()).unwrap(), "old\n");
+        assert_eq!(
+            std::fs::read_to_string(paths.password_file()).unwrap(),
+            "old\n"
+        );
     }
 
     /// 失敗代表成功沿用後 status.toml 沒有 adopt 紀錄，doctor 不會在密碼檔遺失時警告。
@@ -885,7 +927,10 @@ mod tests {
         let _fake = crate::test_support::FakeRustic::new(&["ok"], &[], 0);
         adopt_repo(&layout, "j", &src, None, discard()).unwrap();
         assert!(Status::load(&layout.job("j")).last.contains_key("adopt"));
-        assert_eq!(std::fs::read_to_string(layout.job("j").password_file()).unwrap(), "secret\n");
+        assert_eq!(
+            std::fs::read_to_string(layout.job("j").password_file()).unwrap(),
+            "secret\n"
+        );
     }
 
     /// 失敗代表密碼來源不存在時還是在 job 底下留下空的密碼檔。
@@ -906,7 +951,11 @@ mod tests {
 
     fn offline_keys_left(paths: &crate::paths::JobPaths) -> Vec<String> {
         let s = Status::load(paths);
-        OFFLINE_KEYS.iter().filter(|k| s.last.contains_key(**k)).map(|k| k.to_string()).collect()
+        OFFLINE_KEYS
+            .iter()
+            .filter(|k| s.last.contains_key(**k))
+            .map(|k| k.to_string())
+            .collect()
     }
 
     /// 失敗代表產生新密碼檔後，status.toml 還留著上一份密碼的離線保存紀錄（GUI 不再提醒，
@@ -924,7 +973,10 @@ mod tests {
         seed_offline_records(&paths);
         let before = std::fs::read_to_string(paths.password_file()).unwrap();
         ensure_password_file(&paths, &Discard).unwrap();
-        assert_eq!(std::fs::read_to_string(paths.password_file()).unwrap(), before);
+        assert_eq!(
+            std::fs::read_to_string(paths.password_file()).unwrap(),
+            before
+        );
         assert_eq!(offline_keys_left(&paths).len(), 3);
     }
 

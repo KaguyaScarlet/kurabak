@@ -162,8 +162,7 @@ fn purge_expired(paths: &JobPaths) -> Result<()> {
     }
     let tmp = file.with_extension("jsonl.tmp");
     std::fs::write(&tmp, out).with_context(|| format!("寫入 {} 失敗", tmp.display()))?;
-    std::fs::rename(&tmp, &file)
-        .with_context(|| format!("取代 {} 失敗", file.display()))?;
+    std::fs::rename(&tmp, &file).with_context(|| format!("取代 {} 失敗", file.display()))?;
     Ok(())
 }
 
@@ -209,9 +208,7 @@ pub fn ensure_start(paths: &JobPaths) -> Result<String> {
                 .with_context(|| format!("寫入 {} 失敗", file.display()))?;
             Ok(now)
         }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            Ok(start(paths)?.unwrap_or(now))
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(start(paths)?.unwrap_or(now)),
         Err(e) => Err(e).with_context(|| format!("建立 {} 失敗", file.display())),
     }
 }
@@ -316,7 +313,12 @@ mod tests {
         let mid = serde_json::to_string(&rec("mid", &days_ago(10))).unwrap();
         std::fs::write(p.history_file(), format!("{old}\n{mid}\n")).unwrap();
         append(&p, &rec("new", &days_ago(0))).unwrap();
-        let ids: Vec<_> = load(&p).unwrap().records.into_iter().map(|r| r.id).collect();
+        let ids: Vec<_> = load(&p)
+            .unwrap()
+            .records
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
         assert_eq!(ids, ["mid", "new"]);
     }
 
@@ -344,7 +346,12 @@ mod tests {
         // 暫存檔路徑被目錄佔住，清理寫不進去
         std::fs::create_dir(p.history_file().with_extension("jsonl.tmp")).unwrap();
         append(&p, &rec("new", &days_ago(0))).unwrap();
-        let ids: Vec<_> = load(&p).unwrap().records.into_iter().map(|r| r.id).collect();
+        let ids: Vec<_> = load(&p)
+            .unwrap()
+            .records
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
         assert_eq!(ids, ["old", "new"]);
     }
 

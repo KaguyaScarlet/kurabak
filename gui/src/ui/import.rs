@@ -43,25 +43,28 @@ fn list_section(title: &'static str, items: Vec<String>, muted: Hsla) -> Option<
         v_flex()
             .gap_1()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-            .children(items.into_iter().map(move |t| {
-                div().pl_3().min_w_0().text_color(muted).child(t)
-            })),
+            .children(
+                items
+                    .into_iter()
+                    .map(move |t| div().pl_3().min_w_0().text_color(muted).child(t)),
+            ),
     )
 }
 
 impl ImportView {
     pub fn new(layout: Option<Layout>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let pass =
-            cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("備份包密碼"));
-        let subs = vec![cx.subscribe_in(
-            &pass,
-            window,
-            |this, _, ev: &InputEvent, window, cx| {
+        let pass = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .placeholder("備份包密碼")
+        });
+        let subs = vec![
+            cx.subscribe_in(&pass, window, |this, _, ev: &InputEvent, window, cx| {
                 if matches!(ev, InputEvent::PressEnter { .. }) {
                     this.import(window, cx);
                 }
-            },
-        )];
+            }),
+        ];
         Self {
             layout,
             file: None,
@@ -211,7 +214,12 @@ impl ImportView {
                     .disabled(self.importing)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(NavEvent::Go(Screen::Overview)))),
             )
-            .child(div().flex_shrink_0().font_weight(FontWeight::BOLD).child("匯入"))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .font_weight(FontWeight::BOLD)
+                    .child("匯入"),
+            )
             .child(
                 div()
                     .flex_1()
@@ -243,7 +251,9 @@ impl ImportView {
                             .flex_shrink_0()
                             .label("選擇檔案…")
                             .disabled(locked)
-                            .on_click(cx.listener(|this, _, window, cx| this.pick_file(window, cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.pick_file(window, cx)),
+                            ),
                     )
                     .child(file_text),
             )
@@ -270,7 +280,11 @@ impl ImportView {
                         Button::new("import")
                             .small()
                             .primary()
-                            .label(if self.importing { "解密中…" } else { "匯入" })
+                            .label(if self.importing {
+                                "解密中…"
+                            } else {
+                                "匯入"
+                            })
                             .loading(self.importing)
                             .disabled(locked)
                             .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
@@ -283,8 +297,12 @@ impl ImportView {
 
     fn result_section(&self, imp: &Imported, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
-        let (muted, warn, success, border) =
-            (theme.muted_foreground, theme.warning, theme.success, theme.border);
+        let (muted, warn, success, border) = (
+            theme.muted_foreground,
+            theme.warning,
+            theme.success,
+            theme.border,
+        );
         let name = imp.name.clone();
         let rclone = imp.rclone_temp.clone().map(|temp| {
             v_flex()
@@ -312,7 +330,9 @@ impl ImportView {
                         Button::new("open-rclone-folder")
                             .small()
                             .label("開啟所在資料夾")
-                            .on_click(cx.listener(move |this, _, _, cx| this.open_folder(&temp, cx))),
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.open_folder(&temp, cx)),
+                            ),
                     ),
                 )
         });
@@ -325,14 +345,25 @@ impl ImportView {
                     .border_1()
                     .rounded_md()
                     .border_color(success)
-                    .child(div().text_color(success).child(format!("✔ job {} 已還原", imp.name)))
+                    .child(
+                        div()
+                            .text_color(success)
+                            .child(format!("✔ job {} 已還原", imp.name)),
+                    )
                     .children(list_section(
                         "已還原",
-                        imp.restored.iter().map(|p| p.display().to_string()).collect(),
+                        imp.restored
+                            .iter()
+                            .map(|p| p.display().to_string())
+                            .collect(),
                         muted,
                     ))
                     .children(list_section("沿用既有", imp.kept.clone(), muted))
-                    .children(list_section("備份包未包含，請自行補齊", imp.missing.clone(), muted)),
+                    .children(list_section(
+                        "備份包未包含，請自行補齊",
+                        imp.missing.clone(),
+                        muted,
+                    )),
             )
             .children(rclone)
             .child(
@@ -369,7 +400,12 @@ impl Render for ImportView {
 
         let border = cx.theme().border;
         let mut body = v_flex().gap_3().p_3().max_w(rems(47.5)).child(
-            v_flex().p_3().border_1().rounded_md().border_color(border).child(self.form(cx)),
+            v_flex()
+                .p_3()
+                .border_1()
+                .rounded_md()
+                .border_color(border)
+                .child(self.form(cx)),
         );
         match &self.result {
             Some(Ok(imp)) => body = body.child(self.result_section(imp, cx)),

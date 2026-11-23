@@ -25,7 +25,9 @@ use crate::applog;
 use crate::model::helper_form::{AdvField, AdvancedForm};
 use crate::model::job::recent_when;
 use crate::model::overview::schedule_text;
-use crate::model::wizard::{Basics, Field, RepoChoice, Step, new_job, source_list, validate_basics};
+use crate::model::wizard::{
+    Basics, Field, RepoChoice, Step, new_job, source_list, validate_basics,
+};
 use crate::ui::checks::ChecksView;
 use crate::ui::error_panel::{ErrorPanel, sync_panel};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
@@ -37,11 +39,31 @@ const LABEL_W: f32 = 7.5;
 
 /// 「進階」區的欄位、標籤與說明；順序同 `WizardView::advanced` 的輸入框。
 const ADV_FIELDS: [(AdvField, &str, &str); 5] = [
-    (AdvField::ChunkSize, "chunk-size", "切塊大小，影響去重效果與索引大小"),
-    (AdvField::PackSize, "pack-size", "pack 檔的目標大小，影響上傳檔案數"),
-    (AdvField::PackGrowfactor, "pack-growfactor", "pack 大小隨 repo 成長的倍數"),
-    (AdvField::Compression, "compression", "zstd 壓縮等級（-7–22，0 為不壓縮）"),
-    (AdvField::MaxUnused, "max-unused", "例如 20%、100GiB 或 unlimited"),
+    (
+        AdvField::ChunkSize,
+        "chunk-size",
+        "切塊大小，影響去重效果與索引大小",
+    ),
+    (
+        AdvField::PackSize,
+        "pack-size",
+        "pack 檔的目標大小，影響上傳檔案數",
+    ),
+    (
+        AdvField::PackGrowfactor,
+        "pack-growfactor",
+        "pack 大小隨 repo 成長的倍數",
+    ),
+    (
+        AdvField::Compression,
+        "compression",
+        "zstd 壓縮等級（-7–22，0 為不壓縮）",
+    ),
+    (
+        AdvField::MaxUnused,
+        "max-unused",
+        "例如 20%、100GiB 或 unlimited",
+    ),
 ];
 
 fn adv_text(f: &AdvancedForm, k: AdvField) -> &str {
@@ -135,13 +157,19 @@ impl WizardView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let template = TEMPLATES.iter().position(|t| t.name == "local").unwrap_or_default();
+        let template = TEMPLATES
+            .iter()
+            .position(|t| t.name == "local")
+            .unwrap_or_default();
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("例如 d-drive"));
         let repo_path = cx.new(|cx| {
             InputState::new(window, cx).default_value(default_repo_path(&TEMPLATES[template], ""))
         });
         let remote = cx.new(|cx| SelectState::new(Vec::<String>::new(), None, window, cx));
-        let daily = Schedule { every: Every::Days(1), at: TimeOfDay { hour: 2, minute: 0 } };
+        let daily = Schedule {
+            every: Every::Days(1),
+            at: TimeOfDay { hour: 2, minute: 0 },
+        };
         let backup = cx.new(|cx| ScheduleEditor::new("b", &daily, window, cx));
         let maintain = cx.new(|cx| ScheduleEditor::new("m", &default_maintain(), window, cx));
         let advanced_defaults = template_advanced(&TEMPLATES[template]);
@@ -149,7 +177,11 @@ impl WizardView {
             let value = adv_text(&advanced_defaults, k).to_string();
             cx.new(|cx| {
                 let s = InputState::new(window, cx).default_value(value);
-                if k == AdvField::MaxUnused { s } else { s.placeholder("rustic 預設") }
+                if k == AdvField::MaxUnused {
+                    s
+                } else {
+                    s.placeholder("rustic 預設")
+                }
             })
         });
         let mut subs = vec![
@@ -233,7 +265,10 @@ impl WizardView {
     /// 讀現有 job 名稱與建議的備份時間（撞到既有 job 的時間就往後錯開，見 `suggest_backup_time`）。
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(layout) = self.layout.clone() else {
-            self.loaded = Some(Loaded { existing: vec![], skipped: vec![] });
+            self.loaded = Some(Loaded {
+                existing: vec![],
+                skipped: vec![],
+            });
             return self.set_notice("找不到資料目錄，無法建立 job", cx);
         };
         cx.spawn_in(window, async move |this, cx| {
@@ -272,7 +307,8 @@ impl WizardView {
         if !self.repo_path_edited {
             let name = self.name.read(cx).value().to_string();
             let path = default_repo_path(self.template(), &name);
-            self.repo_path.update(cx, |s, cx| s.set_value(path, window, cx));
+            self.repo_path
+                .update(cx, |s, cx| s.set_value(path, window, cx));
         }
         cx.notify();
     }
@@ -322,7 +358,12 @@ impl WizardView {
                 this.check_source(id, cx);
             }
         });
-        self.sources.push(SourceRow { id, input, checked: None, _sub: sub });
+        self.sources.push(SourceRow {
+            id,
+            input,
+            checked: None,
+            _sub: sub,
+        });
         cx.notify();
     }
 
@@ -390,7 +431,11 @@ impl WizardView {
     fn basics(&self, cx: &App) -> Basics {
         Basics {
             name: self.name.read(cx).value().to_string(),
-            sources: self.sources.iter().map(|r| r.input.read(cx).value().to_string()).collect(),
+            sources: self
+                .sources
+                .iter()
+                .map(|r| r.input.read(cx).value().to_string())
+                .collect(),
             remote: self.remote_value.clone(),
             repo_path: self.repo_path.read(cx).value().to_string(),
             repo: self.repo,
@@ -399,8 +444,17 @@ impl WizardView {
 
     fn basics_errors(&self, cx: &App) -> Vec<(Field, String)> {
         let t = self.template();
-        let existing = self.loaded.as_ref().map(|l| l.existing.as_slice()).unwrap_or_default();
-        validate_basics(&self.basics(cx), t.needs_remote(), !t.needs_remote(), existing)
+        let existing = self
+            .loaded
+            .as_ref()
+            .map(|l| l.existing.as_slice())
+            .unwrap_or_default();
+        validate_basics(
+            &self.basics(cx),
+            t.needs_remote(),
+            !t.needs_remote(),
+            existing,
+        )
     }
 
     fn schedules(&self, cx: &App) -> (Result<Schedule, String>, Result<Schedule, String>) {
@@ -501,7 +555,14 @@ impl WizardView {
         let Ok((params, max_unused)) = self.advanced_form(cx).to_params() else {
             return self.set_notice("進階參數有誤，請返回上一步修改", cx);
         };
-        let job = new_job(self.template(), &self.basics(cx), backup, maintain, params, max_unused);
+        let job = new_job(
+            self.template(),
+            &self.basics(cx),
+            backup,
+            maintain,
+            params,
+            max_unused,
+        );
         let name = job.name.clone();
         self.creating = true;
         self.create_error = None;
@@ -518,7 +579,9 @@ impl WizardView {
                     c.profile.display(),
                     c.helper.display()
                 )),
-                Err(e) => applog::line(&format!("{name}：新增 job 失敗：{}", e.replace('\n', "："))),
+                Err(e) => {
+                    applog::line(&format!("{name}：新增 job 失敗：{}", e.replace('\n', "：")))
+                }
             }
             this.update(cx, |this, cx| {
                 this.creating = false;
@@ -587,7 +650,9 @@ impl WizardView {
 
     fn start_init(&mut self, cx: &mut Context<Self>) {
         self.repo_error = None;
-        self.start_with(OpKind::Init, cx, |ops, job, cx| ops.start(job, OpKind::Init, true, cx));
+        self.start_with(OpKind::Init, cx, |ops, job, cx| {
+            ops.start(job, OpKind::Init, true, cx)
+        });
     }
 
     /// 選原本的密碼檔，交給 [`OpsState::start_adopt`]。
@@ -614,7 +679,9 @@ impl WizardView {
             };
             this.update(cx, |this, cx| {
                 this.repo_error = None;
-                this.start_with(OpKind::Adopt, cx, |ops, job, cx| ops.start_adopt(job, src, cx));
+                this.start_with(OpKind::Adopt, cx, |ops, job, cx| {
+                    ops.start_adopt(job, src, cx)
+                });
             })
             .ok();
         })
@@ -622,15 +689,22 @@ impl WizardView {
     }
 
     fn backup_now(&mut self, cx: &mut Context<Self>) {
-        let started =
-            self.start_with(OpKind::Backup, cx, |ops, job, cx| ops.start(job, OpKind::Backup, true, cx));
+        let started = self.start_with(OpKind::Backup, cx, |ops, job, cx| {
+            ops.start(job, OpKind::Backup, true, cx)
+        });
         if started {
             cx.emit(NavEvent::Go(Screen::Job(self.job.clone())));
         }
     }
 
     fn on_ops_event(&mut self, _: Entity<OpsState>, ev: &OpsEvent, cx: &mut Context<Self>) {
-        let OpsEvent::Finished { job, kind, result, aborted, .. } = ev;
+        let OpsEvent::Finished {
+            job,
+            kind,
+            result,
+            aborted,
+            ..
+        } = ev;
         if self.created.is_none() || *job != self.job {
             return;
         }
@@ -678,7 +752,11 @@ impl WizardView {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(NavEvent::Go(Screen::Overview)))),
             )
             .child(div().flex_shrink_0().font_weight(FontWeight::BOLD).child(
-                if self.created.is_some() { format!("新增 job：{}", self.job) } else { "新增 job".into() },
+                if self.created.is_some() {
+                    format!("新增 job：{}", self.job)
+                } else {
+                    "新增 job".into()
+                },
             ))
             .child(
                 div()
@@ -694,19 +772,24 @@ impl WizardView {
     fn steps_bar(&self, cx: &App) -> Div {
         let theme = cx.theme();
         let current = self.step.number();
-        h_flex().gap_3().flex_wrap().px_3().py_2().children(Step::ALL.iter().map(|s| {
-            let n = s.number();
-            let (color, weight) = if n == current {
-                (theme.foreground, FontWeight::BOLD)
-            } else {
-                (theme.muted_foreground, FontWeight::NORMAL)
-            };
-            let mark = if n < current { "✔" } else { "" };
-            div()
-                .text_color(color)
-                .font_weight(weight)
-                .child(format!("{mark}{n}. {}", s.title()))
-        }))
+        h_flex()
+            .gap_3()
+            .flex_wrap()
+            .px_3()
+            .py_2()
+            .children(Step::ALL.iter().map(|s| {
+                let n = s.number();
+                let (color, weight) = if n == current {
+                    (theme.foreground, FontWeight::BOLD)
+                } else {
+                    (theme.muted_foreground, FontWeight::NORMAL)
+                };
+                let mark = if n < current { "✔" } else { "" };
+                div()
+                    .text_color(color)
+                    .font_weight(weight)
+                    .child(format!("{mark}{n}. {}", s.title()))
+            }))
     }
 
     fn row(label: &'static str, value: impl IntoElement) -> Div {
@@ -733,8 +816,11 @@ impl WizardView {
     fn template_step(&self, cx: &mut Context<Self>) -> Div {
         let group = RadioGroup::vertical("templates")
             .children(TEMPLATES.iter().map(|t| {
-                Radio::new(SharedString::from(format!("tpl-{}", t.name)))
-                    .label(format!("{} —— {}", t.name, t.description()))
+                Radio::new(SharedString::from(format!("tpl-{}", t.name))).label(format!(
+                    "{} —— {}",
+                    t.name,
+                    t.description()
+                ))
             }))
             .selected_index(Some(self.template))
             .on_click(cx.listener(|this, ix: &usize, window, cx| {
@@ -758,7 +844,9 @@ impl WizardView {
         let list = match &self.remotes {
             None => v_flex().child(div().text_color(muted).child("查詢 rclone remote 中…")),
             Some(Ok(list)) if !list.is_empty() => v_flex().child(
-                div().w(rems(20.)).child(Select::new(&self.remote).small().placeholder("選擇 remote")),
+                div()
+                    .w(rems(20.))
+                    .child(Select::new(&self.remote).small().placeholder("選擇 remote")),
             ),
             Some(res) => {
                 let detail = res.as_ref().err().cloned();
@@ -769,7 +857,9 @@ impl WizardView {
                             .text_color(cx.theme().warning)
                             .child("找不到 rclone remote，請先執行 `rclone config` 建立"),
                     )
-                    .when_some(detail, |el, d| el.child(div().text_xs().text_color(muted).child(d)))
+                    .when_some(detail, |el, d| {
+                        el.child(div().text_xs().text_color(muted).child(d))
+                    })
             }
         };
         v_flex()
@@ -792,7 +882,8 @@ impl WizardView {
         let rows = self.sources.iter().map(|row| {
             let id = row.id;
             let value = row.input.read(cx).value().trim().to_string();
-            let missing = matches!(&row.checked, Some((v, false)) if *v == value) && !value.is_empty();
+            let missing =
+                matches!(&row.checked, Some((v, false)) if *v == value) && !value.is_empty();
             v_flex()
                 .gap_1()
                 .child(
@@ -850,7 +941,9 @@ impl WizardView {
         let name_typed = !self.name.read(cx).value().is_empty();
         let repo_typed = !self.repo_path.read(cx).value().trim().is_empty();
         let err = |f: Field, live: bool| {
-            (tried || live).then(|| errors.iter().find(|e| e.0 == f).map(|e| e.1.clone())).flatten()
+            (tried || live)
+                .then(|| errors.iter().find(|e| e.0 == f).map(|e| e.1.clone()))
+                .flatten()
         };
         let muted = cx.theme().muted_foreground;
         let t = self.template();
@@ -867,7 +960,11 @@ impl WizardView {
                 RepoChoice::Existing => 1,
             }))
             .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                this.repo = if *ix == 0 { RepoChoice::New } else { RepoChoice::Existing };
+                this.repo = if *ix == 0 {
+                    RepoChoice::New
+                } else {
+                    RepoChoice::Existing
+                };
                 cx.notify();
             }));
 
@@ -916,7 +1013,11 @@ impl WizardView {
                 .collect(),
             _ => vec![],
         };
-        let title = if backup { "備份" } else { "維護（forget + prune + check）" };
+        let title = if backup {
+            "備份"
+        } else {
+            "維護（forget + prune + check）"
+        };
         Self::card(cx)
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
             .child(editor.clone())
@@ -970,7 +1071,11 @@ impl WizardView {
         let cur = self.advanced_form(cx);
         let shown = |s: &str| {
             let s = s.trim();
-            if s.is_empty() { "rustic 預設".to_string() } else { s.to_string() }
+            if s.is_empty() {
+                "rustic 預設".to_string()
+            } else {
+                s.to_string()
+            }
         };
         let lines: Vec<Div> = ADV_FIELDS
             .iter()
@@ -997,7 +1102,11 @@ impl WizardView {
         };
         let theme = cx.theme();
         let (muted, success, link) = (theme.muted_foreground, theme.success, theme.link);
-        let name = if self.created.is_some() { self.job.clone() } else { b.name.clone() };
+        let name = if self.created.is_some() {
+            self.job.clone()
+        } else {
+            b.name.clone()
+        };
         let (profile, helper) = match &self.layout {
             Some(l) => (l.rustic_profile(&name), l.job(&name).helper_file()),
             None => (PathBuf::new(), PathBuf::new()),
@@ -1010,8 +1119,13 @@ impl WizardView {
                 "來源",
                 v_flex().children(source_list(&b.sources).into_iter().map(|s| div().child(s))),
             ))
-            .when(t.needs_remote(), |el| el.child(Self::row("rclone remote", div().child(b.remote.clone()))))
-            .child(Self::row("repo 路徑", div().child(b.repo_path.trim().to_string())))
+            .when(t.needs_remote(), |el| {
+                el.child(Self::row("rclone remote", div().child(b.remote.clone())))
+            })
+            .child(Self::row(
+                "repo 路徑",
+                div().child(b.repo_path.trim().to_string()),
+            ))
             .child(Self::row(
                 "repository",
                 div().child(match b.repo {
@@ -1025,25 +1139,34 @@ impl WizardView {
 
         let files = v_flex()
             .gap_1()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(if self.created.is_some() {
-                "已寫出"
-            } else {
-                "會寫出"
-            }))
-            .child(Self::row("rustic profile", div().child(profile.display().to_string())))
-            .child(Self::row("helper.toml", div().child(helper.display().to_string())));
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(if self.created.is_some() {
+                        "已寫出"
+                    } else {
+                        "會寫出"
+                    }),
+            )
+            .child(Self::row(
+                "rustic profile",
+                div().child(profile.display().to_string()),
+            ))
+            .child(Self::row(
+                "helper.toml",
+                div().child(helper.display().to_string()),
+            ));
 
         // 建立之後只留檔案路徑與檢查清單，「下一步」不必捲動就看得到
-        let mut card = Self::card(cx).when(self.created.is_none(), |el| el.child(summary)).child(files);
+        let mut card = Self::card(cx)
+            .when(self.created.is_none(), |el| el.child(summary))
+            .child(files);
         match &self.created {
             None => {
                 card = card
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child("按下「建立」後才會寫入這兩個檔案，不會變更遠端。已存在的檔案不會被覆寫。"),
-                    )
+                    .child(div().text_xs().text_color(muted).child(
+                        "按下「建立」後才會寫入這兩個檔案，不會變更遠端。已存在的檔案不會被覆寫。",
+                    ))
                     .child(
                         h_flex().child(
                             Button::new("create")
@@ -1066,9 +1189,14 @@ impl WizardView {
                         .underline()
                         .cursor_pointer()
                         .child(text)
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_file(path.clone(), cx)))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.open_file(path.clone(), cx)),
+                        )
                 };
-                let checking = self.checks.as_ref().is_some_and(|(v, _)| v.read(cx).running());
+                let checking = self
+                    .checks
+                    .as_ref()
+                    .is_some_and(|(v, _)| v.read(cx).running());
                 card = card
                     .child(div().text_color(success).child("✔ 已建立。兩個檔案皆附有註解，init 前請先檢閱：[init] 的參數僅能於 init 時設定。"))
                     .child(
@@ -1111,7 +1239,11 @@ impl WizardView {
                 Button::new("init")
                     .small()
                     .primary()
-                    .label(if run == Some(OpKind::Init) { "建立中…" } else { "建立 repository" })
+                    .label(if run == Some(OpKind::Init) {
+                        "建立中…"
+                    } else {
+                        "建立 repository"
+                    })
                     .loading(run == Some(OpKind::Init))
                     .disabled(busy || self.repo_done)
                     .on_click(cx.listener(|this, _, _, cx| this.start_init(cx)))
@@ -1122,7 +1254,11 @@ impl WizardView {
                 Button::new("adopt")
                     .small()
                     .primary()
-                    .label(if run == Some(OpKind::Adopt) { "確認中…" } else { "選擇原有的密碼檔…" })
+                    .label(if run == Some(OpKind::Adopt) {
+                        "確認中…"
+                    } else {
+                        "選擇原有的密碼檔…"
+                    })
                     .loading(run == Some(OpKind::Adopt))
                     .disabled(busy || self.repo_done)
                     .on_click(cx.listener(|this, _, window, cx| this.adopt(window, cx)))
@@ -1158,7 +1294,9 @@ impl WizardView {
                     "離開精靈不會中斷作業；之後可於 job 頁查看結果，並在該頁繼續進行離線保存。",
                 ))
             })
-            .when(self.repo_done, |el| el.child(div().text_color(success).child("✔ 完成")))
+            .when(self.repo_done, |el| {
+                el.child(div().text_color(success).child("✔ 完成"))
+            })
             .children(self.repo_error_view.as_ref().map(|(_, p)| p.clone()))
     }
 
@@ -1185,21 +1323,22 @@ impl WizardView {
                             })),
                     )
                     .when(!self.offline_done, |el| {
-                        el.child(
-                            Button::new("later")
-                                .small()
-                                .label("稍後處理")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.offline_done = true;
-                                    cx.notify();
-                                })),
-                        )
+                        el.child(Button::new("later").small().label("稍後處理").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.offline_done = true;
+                                cx.notify();
+                            }),
+                        ))
                     })
-                    .when(exporting, |el| el.child(div().text_color(muted).child("建立備份包中…"))),
+                    .when(exporting, |el| {
+                        el.child(div().text_color(muted).child("建立備份包中…"))
+                    }),
             );
         card = match &self.exported {
             Some(path) => card.child(
-                div().text_color(success).child(format!("✔ 已建立備份包：{}", path.display())),
+                div()
+                    .text_color(success)
+                    .child(format!("✔ 已建立備份包：{}", path.display())),
             ),
             None if self.offline_done => card.child(
                 div()
@@ -1212,7 +1351,11 @@ impl WizardView {
             return card;
         }
 
-        let backing_up = self.ops.read(cx).running(&self.job).is_some_and(|r| r.kind == OpKind::Backup);
+        let backing_up = self
+            .ops
+            .read(cx)
+            .running(&self.job)
+            .is_some_and(|r| r.kind == OpKind::Backup);
         let first = match scheduler::slot(cx, &self.job, TaskKind::Backup) {
             _ if backing_up => "首次備份已開始。".to_string(),
             Some(SlotView::Next(t)) => {
@@ -1224,28 +1367,29 @@ impl WizardView {
             ),
         };
         let job = self.job.clone();
-        card.child(div().pt_2().border_t_1().border_color(cx.theme().border).child(first))
-            .child(
-                h_flex()
-                    .gap_3()
-                    .when(!backing_up, |el| {
-                        el.child(
-                            Button::new("backup-now")
-                                .small()
-                                .primary()
-                                .label("立即備份")
-                                .on_click(cx.listener(|this, _, _, cx| this.backup_now(cx))),
-                        )
-                    })
-                    .child(
-                        Button::new("to-job")
+        card.child(
+            div()
+                .pt_2()
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .child(first),
+        )
+        .child(
+            h_flex()
+                .gap_3()
+                .when(!backing_up, |el| {
+                    el.child(
+                        Button::new("backup-now")
                             .small()
-                            .label("前往 job 頁")
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                cx.emit(NavEvent::Go(Screen::Job(job.clone())))
-                            })),
-                    ),
-            )
+                            .primary()
+                            .label("立即備份")
+                            .on_click(cx.listener(|this, _, _, cx| this.backup_now(cx))),
+                    )
+                })
+                .child(Button::new("to-job").small().label("前往 job 頁").on_click(
+                    cx.listener(move |_, _, _, cx| cx.emit(NavEvent::Go(Screen::Job(job.clone())))),
+                )),
+        )
     }
 
     /// 「上一步」「下一步」。最後一步不顯示這一列。
@@ -1281,8 +1425,18 @@ impl WizardView {
 
 impl Render for WizardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        sync_panel(&mut self.create_error_view, self.create_error.clone(), window, cx);
-        sync_panel(&mut self.repo_error_view, self.repo_error.clone(), window, cx);
+        sync_panel(
+            &mut self.create_error_view,
+            self.create_error.clone(),
+            window,
+            cx,
+        );
+        sync_panel(
+            &mut self.repo_error_view,
+            self.repo_error.clone(),
+            window,
+            cx,
+        );
 
         let content = match self.step {
             Step::Template => self.template_step(cx),
@@ -1300,11 +1454,12 @@ impl Render for WizardView {
             .gap_3()
             .p_3()
             .max_w(rems(51.25))
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!("第 {}／{} 步：{}", self.step.number(), Step::ALL.len(), self.step.title())),
-            )
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(format!(
+                "第 {}／{} 步：{}",
+                self.step.number(),
+                Step::ALL.len(),
+                self.step.title()
+            )))
             .child(content);
 
         v_flex()

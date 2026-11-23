@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::paths::{JobPaths, Layout, write_text};
+use crate::paths::{write_text, JobPaths, Layout};
 use crate::process;
 use crate::profile::Profile;
 use crate::report::{self, Reporter, Stream};
@@ -70,7 +70,10 @@ impl Run {
             None => String::new(),
         };
         Err(RunFailed {
-            headline: format!("{what} 失敗（exit code {}）。", self.status.code().unwrap_or(-1)),
+            headline: format!(
+                "{what} 失敗（exit code {}）。",
+                self.status.code().unwrap_or(-1)
+            ),
             detail: format!("{}{where_}", tail.join("\n")),
         }
         .into())
@@ -379,7 +382,10 @@ fn version_lt(found: &str, min: &str) -> bool {
         return false;
     }
     for i in 0..a.len().max(b.len()) {
-        let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
+        let (x, y) = (
+            a.get(i).copied().unwrap_or(0),
+            b.get(i).copied().unwrap_or(0),
+        );
         if x != y {
             return x < y;
         }
@@ -573,7 +579,12 @@ impl Status {
         status.last.retain(|k, _| !forget.contains(&k.as_str()));
         status.last.insert(
             verb.to_string(),
-            RunRecord { finished: now_string(), exit_code: 0, log: None, error: None },
+            RunRecord {
+                finished: now_string(),
+                exit_code: 0,
+                log: None,
+                error: None,
+            },
         );
         Self::save(paths, &status)
     }
@@ -604,8 +615,7 @@ impl Status {
         let path = Self::path(paths);
         let tmp = path.with_extension("toml.tmp");
         write_text(&tmp, &text)?;
-        std::fs::rename(&tmp, &path)
-            .with_context(|| format!("寫入 {} 失敗", path.display()))
+        std::fs::rename(&tmp, &path).with_context(|| format!("寫入 {} 失敗", path.display()))
     }
 }
 
@@ -637,14 +647,17 @@ mod tests {
     use super::*;
     use crate::history::TaskKind;
     use crate::task::TaskRun;
-    use crate::test_support::{FakeRustic, job_fixture};
+    use crate::test_support::{job_fixture, FakeRustic};
 
     /// 失敗代表只有檔名的舊紀錄（log 在 `state/`）解析到錯的位置，開不到舊 log。
     #[test]
     fn resolve_log_handles_old_and_new_records() {
         let layout = Layout::new("/r", "/r/cfg");
         let paths = layout.job("j");
-        assert_eq!(paths.resolve_log("backup-1.log"), paths.state_dir().join("backup-1.log"));
+        assert_eq!(
+            paths.resolve_log("backup-1.log"),
+            paths.state_dir().join("backup-1.log")
+        );
         assert_eq!(
             paths.resolve_log("logs/backup-1.log"),
             paths.dir().join("logs").join("backup-1.log")
@@ -659,8 +672,12 @@ mod tests {
         let cancel = process::Cancel::new();
         cancel.cancel();
         let rustic = Rustic::new(&layout, "j").with_cancel(Some(cancel));
-        assert!(process::is_aborted(&rustic.run("check", &["check"]).unwrap_err()));
-        assert!(process::is_aborted(&rustic.capture_bytes("dump", &["dump"]).unwrap_err()));
+        assert!(process::is_aborted(
+            &rustic.run("check", &["check"]).unwrap_err()
+        ));
+        assert!(process::is_aborted(
+            &rustic.capture_bytes("dump", &["dump"]).unwrap_err()
+        ));
     }
 
     /// 失敗代表任務的 rustic 輸出沒有進任務 log，或又在 state/ 多寫了一份零碎 log。
@@ -670,7 +687,10 @@ mod tests {
         let (_dir, layout) = job_fixture("j");
         let paths = layout.job("j");
         let task = TaskRun::start(&paths, TaskKind::Backup, true).unwrap();
-        let run = Rustic::new(&layout, "j").with_task(task.clone()).run("backup", &[]).unwrap();
+        let run = Rustic::new(&layout, "j")
+            .with_task(task.clone())
+            .run("backup", &[])
+            .unwrap();
         assert!(!run.ok());
         assert_eq!(run.log, Some(task.log_path()));
         let text = std::fs::read_to_string(task.log_path()).unwrap();
@@ -682,7 +702,10 @@ mod tests {
             .filter(|n| n.starts_with("backup-") && n.ends_with(".log"))
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
-        let bytes = Rustic::new(&layout, "j").with_task(task.clone()).capture_bytes("dump", &[]).unwrap();
+        let bytes = Rustic::new(&layout, "j")
+            .with_task(task.clone())
+            .capture_bytes("dump", &[])
+            .unwrap();
         assert_eq!(bytes.log, Some(task.log_path()));
     }
 
@@ -712,8 +735,14 @@ mod tests {
             let run = Rustic::new(&layout, "j").capture("snapshots", &[]).unwrap();
             let log = run.log.expect("失敗要留 log");
             assert_eq!(logs().len(), 1);
-            assert!(log.file_name().unwrap().to_string_lossy().starts_with("snapshots-"));
-            assert!(std::fs::read_to_string(log).unwrap().contains("[ERROR] boom"));
+            assert!(log
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("snapshots-"));
+            assert!(std::fs::read_to_string(log)
+                .unwrap()
+                .contains("[ERROR] boom"));
         }
     }
 

@@ -49,7 +49,11 @@ impl TaskItem {
                     TaskKind::Verify => self.summary.as_deref(),
                     _ => None,
                 };
-                format!("{}{}", detail.unwrap_or(""), if self.manual { "（手動）" } else { "" })
+                format!(
+                    "{}{}",
+                    detail.unwrap_or(""),
+                    if self.manual { "（手動）" } else { "" }
+                )
             }
             TaskState::Failed => self.failure_text().unwrap_or_default(),
             TaskState::Running => "執行中".to_string(),
@@ -174,7 +178,12 @@ pub fn load_job_items(layout: &Layout, name: &str) -> (Vec<TaskItem>, Vec<String
     (items, errors)
 }
 
-fn push_job_items(layout: &Layout, name: &str, items: &mut Vec<TaskItem>, errors: &mut Vec<String>) {
+fn push_job_items(
+    layout: &Layout,
+    name: &str,
+    items: &mut Vec<TaskItem>,
+    errors: &mut Vec<String>,
+) {
     let paths = layout.job(name);
     match task::running(&paths) {
         Ok(list) => {
@@ -347,7 +356,11 @@ mod tests {
                 r#"{{"id":"{id}","kind":"backup","started":"{started}","finished":"2026-11-09 03:05:00","result":"ok","log":"logs/{id}.log"}}"#
             )
         };
-        let body = format!("{}\n{}\n", rec("good", "2026-11-09 03:00:00"), rec("bad", "oops"));
+        let body = format!(
+            "{}\n{}\n",
+            rec("good", "2026-11-09 03:00:00"),
+            rec("bad", "oops")
+        );
         std::fs::write(p.history_file(), body).unwrap();
         let (items, errors) = load_items(&layout);
         assert_eq!(items.len(), 1);
@@ -362,7 +375,9 @@ mod tests {
     fn full_log_is_not_truncated() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("big.log");
-        let body: String = (0..20_000).map(|i| format!("03:00:00 line {i:05} {}\n", "x".repeat(20))).collect();
+        let body: String = (0..20_000)
+            .map(|i| format!("03:00:00 line {i:05} {}\n", "x".repeat(20)))
+            .collect();
         assert!(body.len() as u64 > LOG_TAIL_BYTES);
         std::fs::write(&p, &body).unwrap();
         let tail = read_log(&p).unwrap();
@@ -424,7 +439,10 @@ mod tests {
         let t = datetime(2026, 11, 9, 3, 0, 0, 0);
         let mut failed = item("photos", TaskKind::Backup, TaskState::Failed, t);
         failed.reason = Some("已達 Google Drive 每日上傳上限".into());
-        assert_eq!(failed.title(), "✘ photos 備份失敗：已達 Google Drive 每日上傳上限");
+        assert_eq!(
+            failed.title(),
+            "✘ photos 備份失敗：已達 Google Drive 每日上傳上限"
+        );
 
         let mut ok = item("photos", TaskKind::Backup, TaskState::Ok, t);
         ok.manual = true;

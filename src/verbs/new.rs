@@ -5,10 +5,10 @@
 
 use std::path::PathBuf;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 
 use crate::job::{Every, InitParams, Job, JobEdit, Schedule, TimeOfDay};
-use crate::paths::{Layout, write_text};
+use crate::paths::{write_text, Layout};
 use crate::profile::Profile;
 use crate::template::{self, Template, Vars};
 
@@ -155,7 +155,11 @@ mod tests {
             template,
             name: name.into(),
             sources,
-            remote: if template.needs_remote() { "r".into() } else { String::new() },
+            remote: if template.needs_remote() {
+                "r".into()
+            } else {
+                String::new()
+            },
             repo_path: default_repo_path(template, name),
             backup: Schedule::parse("daily 02:00").unwrap(),
             maintain: default_maintain(),
@@ -195,14 +199,20 @@ mod tests {
     fn create_job_writes_init_and_max_unused() {
         let (d, layout) = layout();
         let mut job = new_job("local", "d", vec![d.path().display().to_string()]);
-        job.init = InitParams { chunk_size: Some("4MiB".into()), ..Default::default() };
+        job.init = InitParams {
+            chunk_size: Some("4MiB".into()),
+            ..Default::default()
+        };
         job.max_unused = "10%".into();
         let created = create_job(&layout, &job).unwrap();
         let text = std::fs::read_to_string(&created.helper).unwrap();
         let parsed = Job::parse(&text, "d").unwrap();
         assert_eq!(parsed.init, job.init);
         assert_eq!(parsed.prune.max_unused, "10%");
-        assert!(text.contains("# rustic 的預設值。"), "模板註解不見了：{text}");
+        assert!(
+            text.contains("# rustic 的預設值。"),
+            "模板註解不見了：{text}"
+        );
     }
 
     /// 失敗代表不合法的 init 值會留下半套 job。

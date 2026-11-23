@@ -192,15 +192,19 @@ impl Shell {
         };
         applog::line(&format!("{job}：開啟還原畫面"));
         let view = cx.new(|cx| RestoreView::new(layout, job, window, cx));
-        let sub = cx.subscribe_in(&view, window, |this, _, ev: &RestoreEvent, window, cx| match ev {
-            RestoreEvent::Back => {
-                let Some((_, back, _)) = &this.restore else {
-                    return;
-                };
-                let screen = back.screen();
-                this.go(screen, window, cx);
-            }
-        });
+        let sub = cx.subscribe_in(
+            &view,
+            window,
+            |this, _, ev: &RestoreEvent, window, cx| match ev {
+                RestoreEvent::Back => {
+                    let Some((_, back, _)) = &this.restore else {
+                        return;
+                    };
+                    let screen = back.screen();
+                    this.go(screen, window, cx);
+                }
+            },
+        );
         self.restore = Some((view, back, sub));
         true
     }
@@ -231,7 +235,13 @@ impl Shell {
         self.settings = Some((view, sub));
     }
 
-    fn open_export(&mut self, job: String, back: Screen, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_export(
+        &mut self,
+        job: String,
+        back: Screen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (layout, ops) = (self.layout.clone(), self.ops.clone());
         let view = cx.new(|cx| ExportView::new(layout, job, back, ops, window, cx));
         let sub = cx.subscribe_in(&view, window, |this, _, ev: &NavEvent, window, cx| {
@@ -313,7 +323,13 @@ fn close_needs_confirm(_ops_running: bool, restoring: bool) -> bool {
 
 impl Render for Shell {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let view = match (&self.screen, &self.settings, &self.export, &self.wizard, &self.import) {
+        let view = match (
+            &self.screen,
+            &self.settings,
+            &self.export,
+            &self.wizard,
+            &self.import,
+        ) {
             (Screen::Settings, Some((v, _)), ..) => AnyView::from(v.clone()),
             (Screen::Export(_), _, Some((v, _)), ..) => AnyView::from(v.clone()),
             (Screen::NewJob, _, _, Some((v, _)), _) => AnyView::from(v.clone()),
@@ -363,7 +379,11 @@ fn main() {
                 return;
             }
         }
-        applog::line(if background { "GUI 啟動（背景）" } else { "GUI 啟動" });
+        applog::line(if background {
+            "GUI 啟動（背景）"
+        } else {
+            "GUI 啟動"
+        });
     }
     let application = gpui_kit::application()
         .with_quit_mode(QuitMode::Explicit)

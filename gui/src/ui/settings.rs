@@ -58,7 +58,12 @@ impl Render for SettingsView {
                     .label("← 總覽")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(NavEvent::Go(Screen::Overview)))),
             )
-            .child(div().flex_shrink_0().font_weight(FontWeight::BOLD).child("設定"));
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .font_weight(FontWeight::BOLD)
+                    .child("設定"),
+            );
 
         let row = h_flex()
             .gap_3()
@@ -82,10 +87,14 @@ impl Render for SettingsView {
             .gap_3()
             .items_center()
             .child(div().child("深色模式"))
-            .child(Switch::new("dark-mode").checked(dark).on_click(move |v, _, cx| {
-                let v = *v;
-                this.update(cx, |t, cx| t.toggle_dark(v, cx));
-            }));
+            .child(
+                Switch::new("dark-mode")
+                    .checked(dark)
+                    .on_click(move |v, _, cx| {
+                        let v = *v;
+                        this.update(cx, |t, cx| t.toggle_dark(v, cx));
+                    }),
+            );
 
         v_flex()
             .size_full()

@@ -124,9 +124,18 @@ mod tests {
     /// （右鍵應只顯示選單）；或選單的「開啟」「結束」對應錯。
     #[::core::prelude::v1::test]
     fn left_click_up_opens_and_menu_items_map() {
-        assert_eq!(icon_action(&click(MouseButton::Left, MouseButtonState::Up)), Some(Action::Open));
-        assert_eq!(icon_action(&click(MouseButton::Left, MouseButtonState::Down)), None);
-        assert_eq!(icon_action(&click(MouseButton::Right, MouseButtonState::Up)), None);
+        assert_eq!(
+            icon_action(&click(MouseButton::Left, MouseButtonState::Up)),
+            Some(Action::Open)
+        );
+        assert_eq!(
+            icon_action(&click(MouseButton::Left, MouseButtonState::Down)),
+            None
+        );
+        assert_eq!(
+            icon_action(&click(MouseButton::Right, MouseButtonState::Up)),
+            None
+        );
 
         assert_eq!(menu_action(&MenuId::new(OPEN_ID)), Some(Action::Open));
         assert_eq!(menu_action(&MenuId::new(QUIT_ID)), Some(Action::Quit));

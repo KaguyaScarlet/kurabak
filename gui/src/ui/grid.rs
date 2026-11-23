@@ -75,7 +75,10 @@ pub fn backup_grid<V: EventEmitter<NavEvent>>(
             None => cell.into_any_element(),
         }
     });
-    h_flex().gap(rems(CELL_GAP)).flex_shrink_0().children(cells.collect::<Vec<_>>())
+    h_flex()
+        .gap(rems(CELL_GAP))
+        .flex_shrink_0()
+        .children(cells.collect::<Vec<_>>())
 }
 
 fn tip_body(title: &str, lines: &[Line], cx: &App) -> Div {
@@ -83,17 +86,20 @@ fn tip_body(title: &str, lines: &[Line], cx: &App) -> Div {
         .py_1()
         .gap_0p5()
         .child(div().font_weight(FontWeight::BOLD).child(title.to_string()))
-        .children(
-            lines
-                .iter()
-                .map(|l| div().text_color(tone_color(l.tone, cx)).child(l.text.clone())),
-        )
+        .children(lines.iter().map(|l| {
+            div()
+                .text_color(tone_color(l.tone, cx))
+                .child(l.text.clone())
+        }))
 }
 
 /// 圖例：成功、失敗、未執行、無排程。
 pub fn legend(cx: &App) -> Div {
     let item = |cell, label: &'static str| {
-        h_flex().gap_1().child(swatch(cell, 0.625, 0.8125, cx)).child(label)
+        h_flex()
+            .gap_1()
+            .child(swatch(cell, 0.625, 0.8125, cx))
+            .child(label)
     };
     h_flex()
         .gap_4()

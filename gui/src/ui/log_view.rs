@@ -89,7 +89,11 @@ impl LogView {
         }
         let follow = matches!(self.log, Some(Ok(_))) && self.at_bottom();
         self.lines = match &log {
-            Ok(t) => t.lines.iter().map(|l| SharedString::from(l.clone())).collect(),
+            Ok(t) => t
+                .lines
+                .iter()
+                .map(|l| SharedString::from(l.clone()))
+                .collect(),
             Err(_) => vec![],
         };
         self.log = Some(log);
@@ -98,8 +102,8 @@ impl LogView {
             Jump::Bottom => self.scroll.scroll_to_bottom(),
             Jump::FirstError => {
                 let visible = visible_lines(&self.lines, &self.query, self.only_errors);
-                self.pending_item = first_error(&self.lines, &visible)
-                    .map(|ix| ix.saturating_sub(CONTEXT_LINES));
+                self.pending_item =
+                    first_error(&self.lines, &visible).map(|ix| ix.saturating_sub(CONTEXT_LINES));
             }
             Jump::Keep => {
                 if follow {
@@ -125,7 +129,13 @@ impl Render for LogView {
         }
         let theme = cx.theme();
         let message = |text: SharedString, color: Hsla| {
-            vec![div().px_2().text_color(color).child(text).into_any_element()]
+            vec![
+                div()
+                    .px_2()
+                    .text_color(color)
+                    .child(text)
+                    .into_any_element(),
+            ]
         };
         let (query, only_errors) = (self.query.as_str(), self.only_errors);
         let visible = visible_lines(&self.lines, query, only_errors);
@@ -168,10 +178,15 @@ impl Render for LogView {
             // 不得移到捲動容器上方：讀到 log 的那一幀容器會被往下推，捲到錯誤行的位置會差一行
             //（見上方 pending_item）
             .when(truncated, |col| {
-                col.child(div().text_xs().text_color(theme.muted_foreground).child(format!(
-                    "（log 過長，僅顯示最後 {} KiB；完整內容請開啟上方的檔案）",
-                    LOG_TAIL_BYTES / 1024
-                )))
+                col.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(format!(
+                            "（log 過長，僅顯示最後 {} KiB；完整內容請開啟上方的檔案）",
+                            LOG_TAIL_BYTES / 1024
+                        )),
+                )
             })
     }
 }
@@ -182,7 +197,13 @@ impl Render for LogView {
 /// 每行各自一個選取參與者，以 `document_order` = 行號排序。不得改為所有行共用一個
 /// `TextSelectionHandle`：gpui-base 0.9 以 handle 的 entity id 為鍵登記參與者並快取
 /// 複製文字（`text_selection.rs` 的 `register_quietly`、`update_runs`），共用時只剩最後畫的那一行。
-fn line_element(ix: usize, text: &SharedString, query: &str, danger: Hsla, mark: Hsla) -> AnyElement {
+fn line_element(
+    ix: usize,
+    text: &SharedString,
+    query: &str,
+    danger: Hsla,
+    mark: Hsla,
+) -> AnyElement {
     let ranges = match_ranges(text, query);
     let marks = (!ranges.is_empty()).then(|| {
         let style = HighlightStyle {
@@ -195,17 +216,19 @@ fn line_element(ix: usize, text: &SharedString, query: &str, danger: Hsla, mark:
             .left_0()
             .w_full()
             .text_color(transparent_black())
-            .child(StyledText::new(text.clone()).with_highlights(ranges.into_iter().map(|r| (r, style))))
+            .child(
+                StyledText::new(text.clone())
+                    .with_highlights(ranges.into_iter().map(|r| (r, style))),
+            )
     });
     let err = is_error_line(text);
     div()
         .px_2()
         .when(err, |d| d.bg(danger.opacity(0.12)).text_color(danger))
         .child(
-            div()
-                .relative()
-                .children(marks)
-                .child(SelectableText::new(("log-line", ix), text.clone()).document_order(ix as u64)),
+            div().relative().children(marks).child(
+                SelectableText::new(("log-line", ix), text.clone()).document_order(ix as u64),
+            ),
         )
         .into_any_element()
 }
@@ -273,14 +296,19 @@ mod tests {
     use super::*;
 
     fn lines(v: &[&str]) -> Vec<SharedString> {
-        v.iter().map(|s| SharedString::from(s.to_string())).collect()
+        v.iter()
+            .map(|s| SharedString::from(s.to_string()))
+            .collect()
     }
 
     /// 失敗代表搜尋漏掉大小寫不同的符合、中文關鍵字標錯位置（位元組範圍切在字元中間會 panic），
     /// 或重疊、空白的關鍵字被當成符合。
     #[::core::prelude::v1::test]
     fn match_ranges_case_insensitive_and_utf8() {
-        assert_eq!(match_ranges("03:00 [ERROR] error", "Error"), vec![7..12, 14..19]);
+        assert_eq!(
+            match_ranges("03:00 [ERROR] error", "Error"),
+            vec![7..12, 14..19]
+        );
         let line = "03:00 備份失敗：備份來源不存在";
         let r = match_ranges(line, " 備份 ");
         assert_eq!(r.len(), 2);

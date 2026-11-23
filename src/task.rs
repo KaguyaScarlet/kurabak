@@ -79,7 +79,11 @@ impl TaskRun {
             .unwrap_or_default();
         let mut n = 1;
         let (id, log_file) = loop {
-            let id = if n == 1 { base.clone() } else { format!("{base}-{n}") };
+            let id = if n == 1 {
+                base.clone()
+            } else {
+                format!("{base}-{n}")
+            };
             if used.contains(&id) {
                 n += 1;
                 continue;
@@ -88,9 +92,7 @@ impl TaskRun {
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(f) => break (id, f),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
-                Err(e) => {
-                    return Err(e).with_context(|| format!("建立 {} 失敗", path.display()))
-                }
+                Err(e) => return Err(e).with_context(|| format!("建立 {} 失敗", path.display())),
             }
         };
         let log_rel = format!("logs/{id}.log");
@@ -389,7 +391,8 @@ pub fn running(paths: &JobPaths) -> Result<Vec<RunningTask>> {
             // log 最後一次寫入最接近中斷的時間；.json 的修改時間是任務開始時間
             let log_path = paths.dir().join(&t.log);
             let finished = mtime_string(&log_path).unwrap_or_else(|| {
-                mtime_string(&path).unwrap_or_else(|| jiff::Zoned::now().strftime(TIME_FORMAT).to_string())
+                mtime_string(&path)
+                    .unwrap_or_else(|| jiff::Zoned::now().strftime(TIME_FORMAT).to_string())
             });
             let rec = TaskRecord {
                 id: t.id.clone(),
@@ -406,7 +409,10 @@ pub fn running(paths: &JobPaths) -> Result<Vec<RunningTask>> {
                 summary: None,
             };
             history::append(paths, &rec)?;
-            if let Ok(mut f) = OpenOptions::new().append(true).open(paths.dir().join(&t.log)) {
+            if let Ok(mut f) = OpenOptions::new()
+                .append(true)
+                .open(paths.dir().join(&t.log))
+            {
                 let _ = writeln!(f, "{} ✘ 異常中斷", stamp_now());
             }
         }
@@ -565,11 +571,12 @@ mod tests {
         let rec = t.finish(&Err(anyhow!(msg))).unwrap();
         assert_eq!(rec.result, TaskResult::Failed);
         assert_eq!(rec.error.as_deref(), Some("備份 失敗（exit code 1）。"));
-        assert_eq!(
-            rec.reason.as_deref(),
-            crate::rustic::explain_failure(msg)
-        );
-        assert!(history::load(&p).unwrap().records.iter().any(|r| r.id == rec.id));
+        assert_eq!(rec.reason.as_deref(), crate::rustic::explain_failure(msg));
+        assert!(history::load(&p)
+            .unwrap()
+            .records
+            .iter()
+            .any(|r| r.id == rec.id));
     }
 
     /// 失敗代表使用者在 GUI 按「中止」的作業被記成失敗，會出現在「僅顯示失敗」並發失敗通知。
@@ -653,7 +660,12 @@ mod tests {
         std::fs::write(&log, "03:00:00 開始備份 j\n").unwrap();
         let base = SystemTime::now() - Duration::from_secs(86_400);
         let set = |path: &std::path::Path, t: SystemTime| {
-            File::options().write(true).open(path).unwrap().set_modified(t).unwrap();
+            File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(t)
+                .unwrap();
         };
         set(&json, base);
         set(&log, base + Duration::from_secs(2 * 3600));
@@ -720,10 +732,19 @@ mod tests {
             stop.store(true, std::sync::atomic::Ordering::SeqCst);
         });
         let h = history::load(&p).unwrap();
-        let bad: Vec<_> = h.records.iter().filter(|r| r.result != TaskResult::Ok).collect();
+        let bad: Vec<_> = h
+            .records
+            .iter()
+            .filter(|r| r.result != TaskResult::Ok)
+            .collect();
         let ids: Vec<&str> = h.records.iter().map(|r| r.id.as_str()).collect();
         let uniq = ids.iter().collect::<std::collections::HashSet<_>>().len();
-        assert!(bad.is_empty(), "{:?} dup-ids={}", bad.iter().map(|r| &r.id).collect::<Vec<_>>(), ids.len() - uniq);
+        assert!(
+            bad.is_empty(),
+            "{:?} dup-ids={}",
+            bad.iter().map(|r| &r.id).collect::<Vec<_>>(),
+            ids.len() - uniq
+        );
     }
 
     /// 失敗代表 log 無限累積，或清理時刪了執行中任務的 log。
@@ -745,7 +766,10 @@ mod tests {
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names.iter().filter(|n| n.ends_with(".log")).count(), LOG_KEEP);
+        assert_eq!(
+            names.iter().filter(|n| n.ends_with(".log")).count(),
+            LOG_KEEP
+        );
         assert!(names.contains(&"notes.txt".to_string()));
         assert!(p.dir().join(live.log_rel()).exists());
         assert!(p.dir().join(other.log_rel()).exists());

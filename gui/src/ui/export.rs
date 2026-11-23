@@ -60,11 +60,19 @@ impl ExportView {
         cx: &mut Context<Self>,
     ) -> Self {
         let masked = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(placeholder))
+            cx.new(|cx| {
+                InputState::new(window, cx)
+                    .masked(true)
+                    .placeholder(placeholder)
+            })
         };
         let pass = masked("備份包密碼", window, cx);
         let confirm = masked("再輸入一次", window, cx);
-        let on_enter = |this: &mut Self, _: &Entity<InputState>, ev: &InputEvent, window: &mut Window, cx: &mut Context<Self>| {
+        let on_enter = |this: &mut Self,
+                        _: &Entity<InputState>,
+                        ev: &InputEvent,
+                        window: &mut Window,
+                        cx: &mut Context<Self>| {
             if matches!(ev, InputEvent::PressEnter { .. }) {
                 this.create(window, cx);
             }
@@ -72,7 +80,9 @@ impl ExportView {
         let subs = vec![
             cx.observe(&ops, |_, _, cx| cx.notify()),
             cx.subscribe_in(&ops, window, |this, _, ev: &OpsEvent, window, cx| {
-                let OpsEvent::Finished { job, kind, result, .. } = ev;
+                let OpsEvent::Finished {
+                    job, kind, result, ..
+                } = ev;
                 if *job != this.job || *kind != OpKind::Export {
                     return;
                 }
@@ -198,7 +208,9 @@ impl ExportView {
         self.form_error = None;
         self.result = None;
         let job = self.job.clone();
-        let res = self.ops.update(cx, |ops, cx| ops.start_export(job, dir, passphrase, cx));
+        let res = self
+            .ops
+            .update(cx, |ops, cx| ops.start_export(job, dir, passphrase, cx));
         if let Err(e) = res {
             fail(self, &format!("未開始：{e}"), cx);
         }
@@ -225,9 +237,7 @@ impl ExportView {
                     .flex_shrink_0()
                     .small()
                     .label("← 返回")
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(NavEvent::Go(back.clone()))
-                    })),
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(NavEvent::Go(back.clone())))),
             )
             .child(
                 div()
@@ -294,11 +304,7 @@ impl ExportView {
                         .border_1()
                         .rounded_md()
                         .border_color(cx.theme().success)
-                        .child(
-                            div()
-                                .text_color(cx.theme().success)
-                                .child("✔ 已建立備份包"),
-                        )
+                        .child(div().text_color(cx.theme().success).child("✔ 已建立備份包"))
                         .child(div().child(path.display().to_string()))
                         .child(
                             h_flex().child(
@@ -383,7 +389,11 @@ impl Render for ExportView {
                         Button::new("create")
                             .small()
                             .primary()
-                            .label(if exporting { "加密中…" } else { "建立備份包" })
+                            .label(if exporting {
+                                "加密中…"
+                            } else {
+                                "建立備份包"
+                            })
                             .loading(exporting)
                             .disabled(exporting || !matches!(self.plan, Some(Ok(_))))
                             .on_click(cx.listener(|this, _, window, cx| this.create(window, cx))),

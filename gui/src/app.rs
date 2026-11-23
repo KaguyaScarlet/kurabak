@@ -11,15 +11,15 @@ use smol::channel::Sender;
 use crate::Shell;
 use crate::applog;
 use crate::autostart;
+use crate::instance::Primary;
 use crate::notify;
-use crate::ui::{Back, Screen};
-use crate::ui::ops::OpsEvent;
 use crate::settings::{self, Settings};
 use crate::theme;
-use crate::instance::Primary;
 use crate::tray::{self, Tray};
+use crate::ui::ops::OpsEvent;
 use crate::ui::ops::OpsState;
 use crate::ui::scheduler::Scheduler;
+use crate::ui::{Back, Screen};
 
 pub struct AppState {
     pub layout: Option<Layout>,
@@ -123,7 +123,10 @@ pub fn set_autostart(enabled: bool, cx: &mut App) -> Result<(), String> {
         return Err("找不到資料目錄，無法儲存設定".to_string());
     };
     let old = state.settings.clone();
-    let new = Settings { autostart: enabled, ..old.clone() };
+    let new = Settings {
+        autostart: enabled,
+        ..old.clone()
+    };
     if let Err(e) = autostart::apply(enabled) {
         let msg = format!("無法設定登入時啟動：{e:#}");
         applog::line(&msg);
@@ -140,7 +143,10 @@ pub fn set_autostart(enabled: bool, cx: &mut App) -> Result<(), String> {
     let state = cx.global_mut::<AppState>();
     state.settings = new;
     state.autostart_error = None;
-    applog::line(&format!("登入時啟動：{}", if enabled { "開啟" } else { "關閉" }));
+    applog::line(&format!(
+        "登入時啟動：{}",
+        if enabled { "開啟" } else { "關閉" }
+    ));
     Ok(())
 }
 
@@ -181,8 +187,10 @@ pub fn install_tray(cx: &mut App) {
 pub fn install_notifications(cx: &mut App) {
     let (tx, rx) = smol::channel::unbounded::<Screen>();
     let ops = cx.global::<AppState>().ops.clone();
-    cx.subscribe(&ops, move |_, ev: &OpsEvent, cx| notify_failure(ev, &tx, cx))
-        .detach();
+    cx.subscribe(&ops, move |_, ev: &OpsEvent, cx| {
+        notify_failure(ev, &tx, cx)
+    })
+    .detach();
     cx.spawn(async move |cx| {
         while let Ok(screen) = rx.recv().await {
             applog::line("點擊通知：開啟主視窗");
@@ -193,7 +201,13 @@ pub fn install_notifications(cx: &mut App) {
 }
 
 fn notify_failure(ev: &OpsEvent, tx: &Sender<Screen>, cx: &mut App) {
-    let OpsEvent::Finished { job, kind, result, started, aborted } = ev;
+    let OpsEvent::Finished {
+        job,
+        kind,
+        result,
+        started,
+        aborted,
+    } = ev;
     // 使用者中止的作業（「中止」或「中止並結束」）會以 Err 結束；不為它發通知。
     if *aborted || rustic_helper::process::is_closed() {
         return;
@@ -202,10 +216,14 @@ fn notify_failure(ev: &OpsEvent, tx: &Sender<Screen>, cx: &mut App) {
         return;
     };
     let records = match &cx.global::<AppState>().layout {
-        Some(layout) => history::load(&layout.job(job)).map(|h| h.records).unwrap_or_else(|e| {
-            applog::line(&format!("{job}：通知：歷程讀取失敗，點擊通知只開啟總覽：{e:#}"));
-            vec![]
-        }),
+        Some(layout) => history::load(&layout.job(job))
+            .map(|h| h.records)
+            .unwrap_or_else(|e| {
+                applog::line(&format!(
+                    "{job}：通知：歷程讀取失敗，點擊通知只開啟總覽：{e:#}"
+                ));
+                vec![]
+            }),
         None => vec![],
     };
     let rec = notify::failed_task(&records, task_kind, *started);
@@ -282,7 +300,10 @@ pub fn show_main_window(cx: &mut App) {
         return;
     }
     if let Some(main) = cx.global::<AppState>().main.clone()
-        && main.handle.update(cx, |_, window, _| window.activate_window()).is_ok()
+        && main
+            .handle
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
     {
         cx.activate(true);
         return;
@@ -295,7 +316,9 @@ pub fn show_main_window(cx: &mut App) {
         }),
         ..Default::default()
     };
-    match gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Shell::new(window, cx))) {
+    match gpui_kit::open_window(options, cx, |window, cx| {
+        cx.new(|cx| Shell::new(window, cx))
+    }) {
         Ok((handle, shell)) => {
             cx.global_mut::<AppState>().main = Some(MainWindow {
                 handle,

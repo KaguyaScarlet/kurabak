@@ -55,7 +55,11 @@ pub fn build_tree(sources: &[String], ls_json: &[u8]) -> anyhow::Result<Snapshot
         let best = roots
             .iter()
             .enumerate()
-            .filter(|(_, r)| r.is_empty() || p.strip_prefix(r.as_str()).is_some_and(|x| x.starts_with('/')))
+            .filter(|(_, r)| {
+                r.is_empty()
+                    || p.strip_prefix(r.as_str())
+                        .is_some_and(|x| x.starts_with('/'))
+            })
             .max_by_key(|(_, r)| r.len());
         if let Some((i, _)) = best {
             builders[i].insert(p);
@@ -75,7 +79,9 @@ pub fn build_tree(sources: &[String], ls_json: &[u8]) -> anyhow::Result<Snapshot
 pub fn filter_tree(t: &SnapshotTree, query: &str) -> SnapshotTree {
     let q = query.to_lowercase();
     if q.is_empty() {
-        return SnapshotTree { roots: t.roots.iter().map(clone_node).collect() };
+        return SnapshotTree {
+            roots: t.roots.iter().map(clone_node).collect(),
+        };
     }
     SnapshotTree {
         roots: t.roots.iter().filter_map(|n| filter_node(n, &q)).collect(),
@@ -108,11 +114,15 @@ pub struct RestoreSummary {
 
 /// 解析 dry-run stderr 的 `Files:` 行。
 pub fn parse_restore_summary(stderr: &str) -> Option<RestoreSummary> {
-    let line = stderr.lines().find_map(|l| l.trim_start().strip_prefix("Files:"))?;
+    let line = stderr
+        .lines()
+        .find_map(|l| l.trim_start().strip_prefix("Files:"))?;
     let (mut to_restore, mut to_modify, mut additional) = (None, None, None);
     for part in line.split(',') {
         let mut it = part.split_whitespace();
-        let Some(n) = it.next().and_then(|n| n.parse::<u64>().ok()) else { continue };
+        let Some(n) = it.next().and_then(|n| n.parse::<u64>().ok()) else {
+            continue;
+        };
         match it.collect::<Vec<_>>().join(" ").as_str() {
             "to restore" => to_restore = Some(n),
             "to modify" => to_modify = Some(n),
@@ -137,7 +147,11 @@ fn clone_node(n: &Node) -> Node {
 }
 
 fn filter_node(n: &Node, q: &str) -> Option<Node> {
-    let children: Vec<Node> = n.children.iter().filter_map(|c| filter_node(c, q)).collect();
+    let children: Vec<Node> = n
+        .children
+        .iter()
+        .filter_map(|c| filter_node(c, q))
+        .collect();
     if children.is_empty() && !n.tree_path.to_lowercase().contains(q) {
         return None;
     }
@@ -168,7 +182,11 @@ impl Builder {
         let mut index = HashMap::new();
         index.insert(tree_path.clone(), 0);
         Builder {
-            slots: vec![Slot { name, tree_path, children: Vec::new() }],
+            slots: vec![Slot {
+                name,
+                tree_path,
+                children: Vec::new(),
+            }],
             index,
             root_listed: false,
         }
@@ -182,7 +200,11 @@ impl Builder {
         let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
         let parent = self.insert(parent);
         let i = self.slots.len();
-        self.slots.push(Slot { name: name.to_string(), tree_path: path.to_string(), children: Vec::new() });
+        self.slots.push(Slot {
+            name: name.to_string(),
+            tree_path: path.to_string(),
+            children: Vec::new(),
+        });
         self.slots[parent].children.push(i);
         self.index.insert(path.to_string(), i);
         i
@@ -193,7 +215,12 @@ impl Builder {
         fn take(slots: &mut [Option<Slot>], i: usize) -> Node {
             let s = slots[i].take().expect("每個節點只有一個父節點");
             let children: Vec<Node> = s.children.iter().map(|&c| take(slots, c)).collect();
-            Node { name: s.name, tree_path: s.tree_path, is_dir: !children.is_empty(), children }
+            Node {
+                name: s.name,
+                tree_path: s.tree_path,
+                is_dir: !children.is_empty(),
+                children,
+            }
         }
         let mut root = take(&mut slots, 0);
         // 有列出、底下卻沒有東西的根節點是單一檔案來源（空資料夾同樣會被當成檔案，見 Node::is_dir）
@@ -216,10 +243,16 @@ mod tests {
     fn windows_paths_round_trip() {
         assert_eq!(to_tree_form(r"D:\"), "D");
         assert_eq!(to_tree_form(r"D:\Abyss"), "D/Abyss");
-        assert_eq!(to_snapshot_path("D/Abyss/Avalon.kdbx", true), r"D:\Abyss\Avalon.kdbx");
+        assert_eq!(
+            to_snapshot_path("D/Abyss/Avalon.kdbx", true),
+            r"D:\Abyss\Avalon.kdbx"
+        );
         assert_eq!(to_snapshot_path("D", true), r"D:\");
         assert_eq!(to_tree_form("/private/tmp/src"), "private/tmp/src");
-        assert_eq!(to_snapshot_path("private/tmp/src/a", false), "/private/tmp/src/a");
+        assert_eq!(
+            to_snapshot_path("private/tmp/src/a", false),
+            "/private/tmp/src/a"
+        );
     }
 
     /// 失敗代表多來源快照只顯示第一個來源。
@@ -257,7 +290,10 @@ mod tests {
         assert_eq!(names(&root.children), ["d", "g.txt"]);
         assert!(root.children[0].is_dir);
         assert!(!root.children[1].is_dir);
-        assert_eq!(root.children[0].children[0].tree_path, "private/tmp/src/d/f.txt");
+        assert_eq!(
+            root.children[0].children[0].tree_path,
+            "private/tmp/src/d/f.txt"
+        );
     }
 
     /// 失敗代表搜尋區分大小寫，或結果漏掉祖先／帶入無關節點。
@@ -281,8 +317,14 @@ mod tests {
     /// 失敗代表還原資料夾時內容散進使用者選的資料夾。
     #[test]
     fn restore_target_appends_folder_name() {
-        assert_eq!(restore_target(Path::new("/dl"), "文件", true), Path::new("/dl/文件"));
-        assert_eq!(restore_target(Path::new("/dl"), "a.txt", false), Path::new("/dl"));
+        assert_eq!(
+            restore_target(Path::new("/dl"), "文件", true),
+            Path::new("/dl/文件")
+        );
+        assert_eq!(
+            restore_target(Path::new("/dl"), "a.txt", false),
+            Path::new("/dl")
+        );
     }
 
     /// 失敗代表還原整個來源時，目的地資料夾名稱是 `D:\` 或空字串，內容散進使用者選的資料夾。

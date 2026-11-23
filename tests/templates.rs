@@ -5,7 +5,7 @@
 //! 是 CI 紅燈而不是使用者的事。
 
 use rustic_helper::paths::Layout;
-use rustic_helper::template::{TEMPLATES, Template, Vars};
+use rustic_helper::template::{Template, Vars, TEMPLATES};
 use rustic_rs::RusticConfig;
 
 fn render(t: &Template) -> String {
@@ -76,6 +76,10 @@ fn sources_are_not_placed_in_the_backup_section() {
 fn templates_have_no_bom() {
     for t in TEMPLATES {
         assert!(!t.rustic.starts_with('\u{feff}'), "模板 {} 有 BOM", t.name);
-        assert!(!t.helper.starts_with('\u{feff}'), "模板 {} 的 helper 有 BOM", t.name);
+        assert!(
+            !t.helper.starts_with('\u{feff}'),
+            "模板 {} 的 helper 有 BOM",
+            t.name
+        );
     }
 }

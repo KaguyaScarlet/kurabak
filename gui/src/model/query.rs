@@ -28,7 +28,9 @@ impl SnapshotInfo {
 
     /// 快照 `paths` 是 `X:...` 形式即為 Windows 快照。
     pub fn is_windows(&self) -> bool {
-        self.paths.first().is_some_and(|p| p.as_bytes().get(1) == Some(&b':'))
+        self.paths
+            .first()
+            .is_some_and(|p| p.as_bytes().get(1) == Some(&b':'))
     }
 
     /// 本地時區的 `YYYY-MM-DD HH:MM`；解析不了時原樣回傳。
@@ -106,7 +108,10 @@ pub fn ls(layout: &Layout, job: &str, snapshot_id: &str) -> Result<Vec<u8>> {
         applog::line(&format!("{job}：{msg}"));
         bail!(msg);
     }
-    applog::line(&format!("{job}：rustic ls 完成，{} bytes", out.stdout.len()));
+    applog::line(&format!(
+        "{job}：rustic ls 完成，{} bytes",
+        out.stdout.len()
+    ));
     Ok(out.stdout)
 }
 
@@ -118,7 +123,12 @@ pub fn restore_dry_run(
     target: &Path,
 ) -> Result<RestoreSummary> {
     let target = path_arg(target)?;
-    let run = capture(layout, job, "restore", &["restore", "--dry-run", source, target])?;
+    let run = capture(
+        layout,
+        job,
+        "restore",
+        &["restore", "--dry-run", source, target],
+    )?;
     // rustic 0.11.4 的 `Files:` 摘要行在 stdout 與 stderr 都可能出現，兩者一起找
     let text = format!("{}\n{}", run.stdout, run.stderr);
     match parse_restore_summary(&text) {
@@ -269,7 +279,12 @@ mod tests {
             return;
         }
         let layout = Layout::discover().unwrap();
-        let job = layout.job_names().unwrap().into_iter().next().expect("沒有任何 job");
+        let job = layout
+            .job_names()
+            .unwrap()
+            .into_iter()
+            .next()
+            .expect("沒有任何 job");
 
         let snaps = snapshots(&layout, &job).unwrap();
         assert!(!snaps.is_empty());
@@ -290,7 +305,11 @@ mod tests {
             .or_else(|| root.children.iter().find(|c| !c.is_dir))
             .expect("快照裡沒有檔案");
         let source = |tree_path: &str| {
-            format!("{}:{}", snap.id, to_snapshot_path(tree_path, snap.is_windows()))
+            format!(
+                "{}:{}",
+                snap.id,
+                to_snapshot_path(tree_path, snap.is_windows())
+            )
         };
 
         let dest = tempfile::tempdir().unwrap();
@@ -306,7 +325,11 @@ mod tests {
         let s = restore_dry_run(&layout, &job, &source(&file.tree_path), &target).unwrap();
         assert_eq!((s.to_restore, s.to_modify), (0, 1));
 
-        let folder = &root.children.iter().find(|c| c.is_dir).expect("快照裡沒有資料夾");
+        let folder = &root
+            .children
+            .iter()
+            .find(|c| c.is_dir)
+            .expect("快照裡沒有資料夾");
         let target = restore_target(dest.path(), &folder.name, true);
         restore(&layout, &job, &source(&folder.tree_path), &target).unwrap();
         assert!(dest.path().join(&folder.name).is_dir());
@@ -330,14 +353,20 @@ mod tests {
             .collect();
         std::fs::write(bad.path().join(format!("{job}.toml")), profile.join("\n")).unwrap();
         let bad_layout = Layout::new(bad.path().join("root"), bad.path());
-        let err = format!("{:#}", snapshots(&bad_layout, &job).err().expect("密碼錯了卻成功"));
+        let err = format!(
+            "{:#}",
+            snapshots(&bad_layout, &job).err().expect("密碼錯了卻成功")
+        );
         assert_eq!(
             rustic_helper::rustic::explain_failure(&err),
             Some("repo 密碼錯誤"),
             "{err}"
         );
         let profile = bad_layout.rustic_profile(&job);
-        assert!(err.contains(&format!("-P {} snapshots --json", profile.display())), "{err}");
+        assert!(
+            err.contains(&format!("-P {} snapshots --json", profile.display())),
+            "{err}"
+        );
         assert!(err.contains("log："), "{err}");
     }
 }

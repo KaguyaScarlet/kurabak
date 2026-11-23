@@ -5,9 +5,9 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, anyhow, bail};
-use jiff::Span;
+use anyhow::{anyhow, bail, Context, Result};
 use jiff::civil::{Date, DateTime};
+use jiff::Span;
 use serde::Deserialize;
 
 /// `helper.toml` 的內容。
@@ -335,7 +335,11 @@ impl Job {
             }
         }
 
-        if let Some(m) = edit.max_unused.as_ref().filter(|m| **m != old.prune.max_unused) {
+        if let Some(m) = edit
+            .max_unused
+            .as_ref()
+            .filter(|m| **m != old.prune.max_unused)
+        {
             set(table(root, "prune")?, "max-unused", Some(string_value(m)));
         }
 
@@ -349,10 +353,18 @@ impl Job {
                 set(t, "pack-size", str_value(&new.pack_size));
             }
             if new.pack_growfactor != old.init.pack_growfactor {
-                set(t, "pack-growfactor", new.pack_growfactor.map(|n| i64::from(n).into()));
+                set(
+                    t,
+                    "pack-growfactor",
+                    new.pack_growfactor.map(|n| i64::from(n).into()),
+                );
             }
             if new.compression != old.init.compression {
-                set(t, "compression", new.compression.map(|n| i64::from(n).into()));
+                set(
+                    t,
+                    "compression",
+                    new.compression.map(|n| i64::from(n).into()),
+                );
             }
         }
 
@@ -533,7 +545,10 @@ chunk-size = "2MiB"
     fn max_unused_defaults_to_20_percent_and_can_be_overridden() {
         assert_eq!(Job::parse(MINIMAL, "d").unwrap().prune.max_unused, "20%");
         let text = format!("{MINIMAL}\n[prune]\nmax-unused = 'unlimited'\n");
-        assert_eq!(Job::parse(&text, "d").unwrap().prune.max_unused, "unlimited");
+        assert_eq!(
+            Job::parse(&text, "d").unwrap().prune.max_unused,
+            "unlimited"
+        );
     }
 
     /// 失敗代表百分比寫錯要等到排程維護的 prune 才失敗。
@@ -549,7 +564,10 @@ chunk-size = "2MiB"
     fn rejects_unknown_field() {
         let text = MINIMAL.replace("chunk-size", "chunck-size");
         let err = Job::parse(&text, "d-drive").unwrap_err().to_string();
-        assert!(err.contains("chunck-size"), "錯誤訊息沒指出打錯的 key：{err}");
+        assert!(
+            err.contains("chunck-size"),
+            "錯誤訊息沒指出打錯的 key：{err}"
+        );
     }
 
     /// 手改時最容易犯的錯：新的頂層 key 加在 table 標頭之後。
@@ -557,7 +575,10 @@ chunk-size = "2MiB"
     fn unknown_field_after_a_table_header_says_which_table() {
         let text = MINIMAL.replace("[init]\n", "[init]\nlog-level = \"info\"\n");
         let err = Job::parse(&text, "d-drive").unwrap_err().to_string();
-        assert!(err.contains("[init]"), "錯誤訊息沒指出這個 key 落在哪個 table：{err}");
+        assert!(
+            err.contains("[init]"),
+            "錯誤訊息沒指出這個 key 落在哪個 table：{err}"
+        );
     }
 
     #[test]
@@ -574,10 +595,7 @@ chunk-size = "2MiB"
         }
         assert_eq!(
             TimeOfDay::parse("02:00").unwrap(),
-            TimeOfDay {
-                hour: 2,
-                minute: 0
-            }
+            TimeOfDay { hour: 2, minute: 0 }
         );
     }
 
@@ -700,7 +718,10 @@ chunk-size = "2MiB"
             ..Default::default()
         };
         let out = Job::apply_edit(&text, "d", &edit).unwrap();
-        assert!(out.contains("# 說明\nmax-unused = 'unlimited' # 行尾\n"), "{out}");
+        assert!(
+            out.contains("# 說明\nmax-unused = 'unlimited' # 行尾\n"),
+            "{out}"
+        );
     }
 
     /// 失敗代表沒有 [prune] 的舊檔改不了 max-unused，或新增的 table 讀不回來。
@@ -731,7 +752,10 @@ chunk-size = "2MiB"
         };
         let out = Job::apply_edit(&text, "d", &edit).unwrap();
         assert_eq!(Job::parse(&out, "d").unwrap().init, set);
-        assert!(out.contains("chunk-size = '4MiB'\ncompression = 5\n"), "{out}");
+        assert!(
+            out.contains("chunk-size = '4MiB'\ncompression = 5\n"),
+            "{out}"
+        );
 
         let cleared = JobEdit {
             init: Some(InitParams::default()),
@@ -824,8 +848,20 @@ chunk-size = "2MiB"
     fn max_unused_check_agrees_with_rustic() {
         use std::str::FromStr;
         for s in [
-            "20%", "0%", "unlimited", "100GiB", "100GB", "5 MiB", "1024", "20.5%", "abc", "100GX",
-            "", "%", "unlimitedd", "-5%",
+            "20%",
+            "0%",
+            "unlimited",
+            "100GiB",
+            "100GB",
+            "5 MiB",
+            "1024",
+            "20.5%",
+            "abc",
+            "100GX",
+            "",
+            "%",
+            "unlimitedd",
+            "-5%",
         ] {
             let ours = check_max_unused(s).is_ok();
             let rustic = rustic_core::LimitOption::from_str(s).is_ok();

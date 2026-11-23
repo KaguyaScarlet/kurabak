@@ -40,14 +40,23 @@ pub fn load_page(layout: &Layout, name: &str, now: DateTime) -> JobPage {
         .map(|p| {
             let sources = p.sources();
             Settings {
-                sources: if sources.is_empty() { "未設定".to_string() } else { sources.join("、") },
+                sources: if sources.is_empty() {
+                    "未設定".to_string()
+                } else {
+                    sources.join("、")
+                },
                 repository: p.repository().unwrap_or("未設定").to_string(),
                 keep: keep_text(&p.keep_rules()),
                 bwlimit: p.env("RCLONE_BWLIMIT").unwrap_or("無").to_string(),
             }
         })
         .map_err(|e| format!("{e:#}"));
-    JobPage { row, recent, settings, task_errors }
+    JobPage {
+        row,
+        recent,
+        settings,
+        task_errors,
+    }
 }
 
 /// `[forget]` 的 `keep-*`（[`rustic_helper::profile::Profile::keep_rules`]）轉成畫面用字，
@@ -68,7 +77,11 @@ pub fn keep_text(rules: &[(String, i64)]) -> String {
             format!("{label} {n}")
         })
         .collect();
-    if parts.is_empty() { "未設定".to_string() } else { parts.join("、") }
+    if parts.is_empty() {
+        "未設定".to_string()
+    } else {
+        parts.join("、")
+    }
 }
 
 /// 概況的「空間用量」。
@@ -82,7 +95,10 @@ pub enum UsageText {
 }
 
 /// `querying`：此 job 的空間用量查詢正在執行。`result` 是 [`crate::ui::ops::OpsState::usage`]。
-pub fn usage_text(querying: bool, result: Option<&Result<(RepoUsage, DateTime), String>>) -> UsageText {
+pub fn usage_text(
+    querying: bool,
+    result: Option<&Result<(RepoUsage, DateTime), String>>,
+) -> UsageText {
     if querying {
         return UsageText::Querying;
     }
@@ -118,7 +134,11 @@ pub fn remove_confirmed(name: &str, typed: &str) -> bool {
 
 /// 最近任務列的時間：今天 → `今天 14:40`；其他 → `11/7 03:00`。
 pub fn recent_when(t: DateTime, now: DateTime) -> String {
-    let day = if t.date() == now.date() { "今天".to_string() } else { month_day(t.date()) };
+    let day = if t.date() == now.date() {
+        "今天".to_string()
+    } else {
+        month_day(t.date())
+    };
     format!("{day} {}", t.strftime("%H:%M"))
 }
 
@@ -141,7 +161,10 @@ mod tests {
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
         .collect();
-        assert_eq!(keep_text(&rules), "最近 3、每小時 24、每日 14、每週 8、每月 12、每年 5");
+        assert_eq!(
+            keep_text(&rules),
+            "最近 3、每小時 24、每日 14、每週 8、每月 12、每年 5"
+        );
         assert_eq!(keep_text(&rules[2..5]), "每日 14、每週 8、每月 12");
         assert_eq!(keep_text(&[]), "未設定");
     }
@@ -151,12 +174,24 @@ mod tests {
     #[::core::prelude::v1::test]
     fn usage_states() {
         let at = datetime(2026, 11, 10, 14, 42, 0, 0);
-        let ok = Ok((RepoUsage { bytes: 2 * 1024 * 1024 * 1024 * 1024, snapshots: 45 }, at));
+        let ok = Ok((
+            RepoUsage {
+                bytes: 2 * 1024 * 1024 * 1024 * 1024,
+                snapshots: 45,
+            },
+            at,
+        ));
         assert_eq!(usage_text(false, None), UsageText::NotQueried);
         assert_eq!(usage_text(true, Some(&ok)), UsageText::Querying);
-        assert_eq!(usage_text(false, Some(&ok)), UsageText::Done("2.0 TB，45 個快照（14:42 查詢）".into()));
+        assert_eq!(
+            usage_text(false, Some(&ok)),
+            UsageText::Done("2.0 TB，45 個快照（14:42 查詢）".into())
+        );
         let err = Err("無法連線\n詳細".to_string());
-        assert_eq!(usage_text(false, Some(&err)), UsageText::Failed("無法連線\n詳細".into()));
+        assert_eq!(
+            usage_text(false, Some(&err)),
+            UsageText::Failed("無法連線\n詳細".into())
+        );
     }
 
     /// 失敗代表離線保存列沒區分「從沒保存」與各種來源，或匯入、手動標記被說成是 export。
@@ -191,7 +226,13 @@ mod tests {
     #[::core::prelude::v1::test]
     fn recent_time_text() {
         let now = datetime(2026, 11, 10, 15, 0, 0, 0);
-        assert_eq!(recent_when(datetime(2026, 11, 10, 14, 40, 0, 0), now), "今天 14:40");
-        assert_eq!(recent_when(datetime(2026, 11, 7, 3, 0, 0, 0), now), "11/7 03:00");
+        assert_eq!(
+            recent_when(datetime(2026, 11, 10, 14, 40, 0, 0), now),
+            "今天 14:40"
+        );
+        assert_eq!(
+            recent_when(datetime(2026, 11, 7, 3, 0, 0, 0), now),
+            "11/7 03:00"
+        );
     }
 }

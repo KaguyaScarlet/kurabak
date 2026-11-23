@@ -102,7 +102,10 @@ impl ScheduleEditor {
 impl Render for ScheduleEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let key = self.key;
-        let freq_ix = Freq::ALL.iter().position(|f| *f == self.freq).unwrap_or_default();
+        let freq_ix = Freq::ALL
+            .iter()
+            .position(|f| *f == self.freq)
+            .unwrap_or_default();
         let freq = RadioGroup::horizontal(SharedString::from(format!("freq-{key}")))
             .children(Freq::ALL.iter().map(|f| {
                 Radio::new(SharedString::from(format!("freq-{key}-{f:?}"))).label(f.label())
@@ -119,7 +122,10 @@ impl Render for ScheduleEditor {
         let detail: Option<Div> = match self.freq {
             Freq::Daily => None,
             Freq::EveryNDays => Some(
-                h_flex().gap_2().child("每幾天（1–365）").child(small_input(&self.n_days)),
+                h_flex()
+                    .gap_2()
+                    .child("每幾天（1–365）")
+                    .child(small_input(&self.n_days)),
             ),
             Freq::Weekly => Some(h_flex().gap_3().flex_wrap().children((0..7).map(|d| {
                 Checkbox::new(SharedString::from(format!("wd-{key}-{d}")))
@@ -131,7 +137,10 @@ impl Render for ScheduleEditor {
                     }))
             }))),
             Freq::Monthly => Some(
-                h_flex().gap_2().child("每月幾號（1–28）").child(small_input(&self.month_day)),
+                h_flex()
+                    .gap_2()
+                    .child("每月幾號（1–28）")
+                    .child(small_input(&self.month_day)),
             ),
         };
         let result = self.form(cx).to_schedule();

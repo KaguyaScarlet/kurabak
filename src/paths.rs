@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{anyhow, Context, Result};
 
 /// 覆寫工作根目錄（預設見 [`default_root`]）。
 pub const ROOT_ENV: &str = "RUSTIC_HELPER_ROOT";
@@ -80,8 +80,8 @@ impl Layout {
             return Ok(Vec::new());
         }
         let mut names = Vec::new();
-        for entry in std::fs::read_dir(&dir)
-            .with_context(|| format!("讀取 {} 失敗", dir.display()))?
+        for entry in
+            std::fs::read_dir(&dir).with_context(|| format!("讀取 {} 失敗", dir.display()))?
         {
             let entry = entry?;
             if !entry.file_type()?.is_dir() {
