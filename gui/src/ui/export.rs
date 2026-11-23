@@ -1,10 +1,9 @@
-//! 離線保存畫面（phase 2 §4.3）：把 job 的設定與 repo 密碼加密打包成 `.tar.age`。
-//! 加密在 [`OpsState::start_export`] 的作業執行緒上跑，離開這個畫面也不會中斷或丟掉結果。
+//! 離線保存畫面（phase 2 §4.3）：把 job 的設定與 repo 密碼打包成 `.zip`。
+//! 打包在 [`OpsState::start_export`] 的作業執行緒上跑，離開這個畫面也不會中斷或丟掉結果。
 
 use std::path::PathBuf;
 
 use gpui_kit::component::button::*;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -12,7 +11,6 @@ use rustic_helper::paths::Layout;
 use rustic_helper::verbs::portable::{ExportPlan, export_plan};
 
 use crate::applog;
-use crate::model::secret::new_passphrase;
 use crate::ui::error_panel::{ErrorPanel, sync_panel};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
 use crate::ui::{NavEvent, Screen};
@@ -28,8 +26,6 @@ pub struct ExportView {
     /// None：讀取中；Err 是錯誤全文
     plan: Option<Result<ExportPlan, String>>,
     dir: Option<PathBuf>,
-    pass: Entity<InputState>,
-    confirm: Entity<InputState>,
     /// 選資料夾、開啟資料夾失敗的原因
     notice: Option<SharedString>,
     /// 按「建立備份包」時沒通過檢查或沒能開始的原因
@@ -44,9 +40,9 @@ pub struct ExportView {
 /// 「將打包」清單下的警告。
 fn warning_text(has_rclone: bool) -> &'static str {
     if has_rclone {
-        "備份包內含 repo 密碼與 rclone 的 OAuth token，取得備份包即可存取整個目的地。"
+        "備份包未加密，內含 repo 密碼與 rclone 的 OAuth token，取得備份包即可存取整個目的地，請妥善保管。"
     } else {
-        "備份包內含 repo 密碼，取得備份包即可存取整個目的地。"
+        "備份包未加密，內含 repo 密碼，取得備份包即可存取整個目的地，請妥善保管。"
     }
 }
 
@@ -59,27 +55,9 @@ impl ExportView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let masked = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| {
-                InputState::new(window, cx)
-                    .masked(true)
-                    .placeholder(placeholder)
-            })
-        };
-        let pass = masked("備份包密碼", window, cx);
-        let confirm = masked("再輸入一次", window, cx);
-        let on_enter = |this: &mut Self,
-                        _: &Entity<InputState>,
-                        ev: &InputEvent,
-                        window: &mut Window,
-                        cx: &mut Context<Self>| {
-            if matches!(ev, InputEvent::PressEnter { .. }) {
-                this.create(window, cx);
-            }
-        };
         let subs = vec![
             cx.observe(&ops, |_, _, cx| cx.notify()),
-            cx.subscribe_in(&ops, window, |this, _, ev: &OpsEvent, window, cx| {
+            cx.subscribe_in(&ops, window, |this, _, ev: &OpsEvent, _, cx| {
                 let OpsEvent::Finished {
                     job, kind, result, ..
                 } = ev;
@@ -93,15 +71,8 @@ impl ExportView {
                     },
                     Err(e) => Err(e.clone()),
                 });
-                if matches!(this.result, Some(Ok(_))) {
-                    for input in [&this.pass, &this.confirm] {
-                        input.update(cx, |s, cx| s.set_value("", window, cx));
-                    }
-                }
                 cx.notify();
             }),
-            cx.subscribe_in(&pass, window, on_enter),
-            cx.subscribe_in(&confirm, window, on_enter),
         ];
         let mut this = Self {
             layout,
@@ -110,8 +81,6 @@ impl ExportView {
             ops,
             plan: None,
             dir: None,
-            pass,
-            confirm,
             notice: None,
             form_error: None,
             result: None,
@@ -200,17 +169,12 @@ impl ExportView {
         let Some(dir) = self.dir.clone() else {
             return fail(self, "請先選擇資料夾", cx);
         };
-        let (a, b) = (self.pass.read(cx).value(), self.confirm.read(cx).value());
-        let passphrase = match new_passphrase(&a, &b) {
-            Ok(p) => p,
-            Err(e) => return fail(self, e, cx),
-        };
         self.form_error = None;
         self.result = None;
         let job = self.job.clone();
         let res = self
             .ops
-            .update(cx, |ops, cx| ops.start_export(job, dir, passphrase, cx));
+            .update(cx, |ops, cx| ops.start_export(job, dir, cx));
         if let Err(e) = res {
             fail(self, &format!("未開始：{e}"), cx);
         }
@@ -347,16 +311,6 @@ impl Render for ExportView {
             Some(d) => div().min_w_0().truncate().child(d.display().to_string()),
             None => div().text_color(muted).child("尚未選擇"),
         };
-        let field = |label: &'static str, input: &Entity<InputState>| {
-            h_flex()
-                .gap_3()
-                .child(div().w(rems(6.)).flex_shrink_0().child(label))
-                .child(
-                    div()
-                        .w(rems(20.))
-                        .child(Input::new(input).mask_toggle().disabled(exporting)),
-                )
-        };
 
         let form = v_flex()
             .gap_3()
@@ -374,14 +328,6 @@ impl Render for ExportView {
                     )
                     .child(dir_text),
             )
-            .child(field("備份包密碼", &self.pass))
-            .child(field("再輸入一次", &self.confirm))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(muted)
-                    .child("此密碼不會儲存於任何位置；遺失密碼將無法解密備份包。"),
-            )
             .child(
                 h_flex()
                     .gap_3()
@@ -390,7 +336,7 @@ impl Render for ExportView {
                             .small()
                             .primary()
                             .label(if exporting {
-                                "加密中…"
+                                "打包中…"
                             } else {
                                 "建立備份包"
                             })

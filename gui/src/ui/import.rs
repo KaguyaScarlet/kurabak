@@ -1,15 +1,14 @@
-//! 匯入畫面（phase 2 §4.5）：從 `.tar.age` 備份包還原一個 job。
-//! 解密（scrypt）在背景執行；執行期間不能返回，結果在更新畫面之前先寫進 gui.log。
+//! 匯入畫面（phase 2 §4.5）：從 `.zip` 備份包還原一個 job。
+//! 還原在背景執行；執行期間不能返回，結果在更新畫面之前先寫進 gui.log。
 
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::button::*;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rustic_helper::paths::Layout;
-use rustic_helper::verbs::portable::{Imported, import_from, is_wrong_passphrase};
+use rustic_helper::verbs::portable::{Imported, import_from};
 
 use crate::applog;
 use crate::ui::checks::ChecksView;
@@ -21,17 +20,15 @@ impl EventEmitter<NavEvent> for ImportView {}
 pub struct ImportView {
     layout: Option<Layout>,
     file: Option<PathBuf>,
-    pass: Entity<InputState>,
     importing: bool,
     /// 選檔案、開啟資料夾失敗的原因
     notice: Option<SharedString>,
-    /// 按「匯入」時沒通過檢查的原因，或「密碼錯誤」
+    /// 按「匯入」時沒通過檢查的原因
     form_error: Option<SharedString>,
-    /// 成功的結果；匯入失敗（密碼錯誤以外）時是錯誤全文
+    /// 成功的結果；匯入失敗時是錯誤全文
     result: Option<Result<Imported, String>>,
     error_view: Option<(String, Entity<ErrorPanel>)>,
     checks: Option<(Entity<ChecksView>, Subscription)>,
-    _subs: Vec<Subscription>,
 }
 
 /// 「已還原」等清單的一節；`items` 為空時不顯示。
@@ -52,30 +49,16 @@ fn list_section(title: &'static str, items: Vec<String>, muted: Hsla) -> Option<
 }
 
 impl ImportView {
-    pub fn new(layout: Option<Layout>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let pass = cx.new(|cx| {
-            InputState::new(window, cx)
-                .masked(true)
-                .placeholder("備份包密碼")
-        });
-        let subs = vec![
-            cx.subscribe_in(&pass, window, |this, _, ev: &InputEvent, window, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
-                    this.import(window, cx);
-                }
-            }),
-        ];
+    pub fn new(layout: Option<Layout>) -> Self {
         Self {
             layout,
             file: None,
-            pass,
             importing: false,
             notice: None,
             form_error: None,
             result: None,
             error_view: None,
             checks: None,
-            _subs: subs,
         }
     }
 
@@ -94,7 +77,7 @@ impl ImportView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("選擇備份包（.tar.age）".into()),
+            prompt: Some("選擇備份包（.zip）".into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let res = picked.await;
@@ -131,10 +114,6 @@ impl ImportView {
         let Some(file) = self.file.clone() else {
             return fail(self, "請先選擇備份包", cx);
         };
-        let passphrase = self.pass.read(cx).value().to_string();
-        if passphrase.is_empty() {
-            return fail(self, "請輸入備份包密碼", cx);
-        }
         self.importing = true;
         self.form_error = None;
         self.result = None;
@@ -143,7 +122,7 @@ impl ImportView {
             let res = cx
                 .background_spawn({
                     let file = file.clone();
-                    async move { import_from(&layout, &file, &passphrase) }
+                    async move { import_from(&layout, &file) }
                 })
                 .await;
             let file_text = file.display().to_string();
@@ -156,21 +135,16 @@ impl ImportView {
                     ));
                     Ok(imp)
                 }
-                Err(e) if is_wrong_passphrase(&e) => {
-                    applog::line(&format!("匯入 {file_text}：密碼錯誤"));
-                    Err(None)
-                }
                 Err(e) => {
                     let e = format!("{e:#}");
                     applog::line(&format!("匯入 {file_text} 失敗：{}", e.replace('\n', "：")));
-                    Err(Some(e))
+                    Err(e)
                 }
             };
-            this.update_in(cx, |this, window, cx| {
+            this.update(cx, |this, cx| {
                 this.importing = false;
                 match res {
                     Ok(imp) => {
-                        this.pass.update(cx, |s, cx| s.set_value("", window, cx));
                         if let Some(layout) = this.layout.clone() {
                             let name = imp.name.clone();
                             let view = cx.new(|cx| ChecksView::new(layout, name, cx));
@@ -179,11 +153,7 @@ impl ImportView {
                         }
                         this.result = Some(Ok(imp));
                     }
-                    Err(None) => {
-                        this.pass.update(cx, |s, cx| s.set_value("", window, cx));
-                        this.form_error = Some("密碼錯誤".into());
-                    }
-                    Err(Some(e)) => this.result = Some(Err(e)),
+                    Err(e) => this.result = Some(Err(e)),
                 }
                 cx.notify();
             })
@@ -258,16 +228,6 @@ impl ImportView {
                     .child(file_text),
             )
             .child(
-                h_flex()
-                    .gap_3()
-                    .child(div().w(rems(6.)).flex_shrink_0().child("備份包密碼"))
-                    .child(
-                        div()
-                            .w(rems(20.))
-                            .child(Input::new(&self.pass).mask_toggle().disabled(locked)),
-                    ),
-            )
-            .child(
                 div()
                     .text_xs()
                     .text_color(muted)
@@ -281,7 +241,7 @@ impl ImportView {
                             .small()
                             .primary()
                             .label(if self.importing {
-                                "解密中…"
+                                "匯入中…"
                             } else {
                                 "匯入"
                             })

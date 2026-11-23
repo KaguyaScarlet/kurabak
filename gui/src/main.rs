@@ -262,7 +262,7 @@ impl Shell {
     }
 
     fn open_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.new(|cx| ImportView::new(self.layout.clone(), window, cx));
+        let view = cx.new(|_| ImportView::new(self.layout.clone()));
         let sub = cx.subscribe_in(&view, window, |this, _, ev: &NavEvent, window, cx| {
             let NavEvent::Go(screen) = ev;
             this.go(screen.clone(), window, cx);

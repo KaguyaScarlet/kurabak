@@ -98,17 +98,15 @@ pub fn spawn_remove(layout: Layout, job: String) -> std::io::Result<Receiver<OpE
 }
 
 /// 建立離線保存的備份包：[`export_to`]，備份包路徑寫進 gui.log 並以 [`OpEvent::Exported`] 送出。
-/// 不得把 `passphrase` 寫進 log 或錯誤訊息。
 pub fn spawn_export(
     layout: Layout,
     job: String,
     dir: PathBuf,
-    passphrase: String,
 ) -> std::io::Result<Receiver<OpEvent>> {
     let name = job.clone();
     spawn_with(name, OpKind::Export, move |tx, _| {
         applog::line(&format!("{job}：備份包目的資料夾 {}", dir.display()));
-        let path = export_to(&layout, &job, &dir, &passphrase)?;
+        let path = export_to(&layout, &job, &dir)?;
         applog::line(&format!("{job}：已建立備份包 {}", path.display()));
         let _ = tx.try_send(OpEvent::Exported(path));
         Ok(())

@@ -330,14 +330,13 @@ impl OpsState {
         })
     }
 
-    /// 把 job 的設定與 repo 密碼加密打包到 `dir`。`passphrase` 只交給作業執行緒，不留在這裡。
+    /// 把 job 的設定與 repo 密碼打包成 zip 放到 `dir`。
     /// 結束時送出 kind 為 [`OpKind::Export`] 的 [`OpsEvent::Finished`]，成功時備份包路徑
     /// 由 [`Self::exported`] 取得。
     pub fn start_export(
         &mut self,
         job: String,
         dir: PathBuf,
-        passphrase: String,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let Some(layout) = self.layout.clone() else {
@@ -346,7 +345,7 @@ impl OpsState {
         let started = jiff::Zoned::now().datetime();
         self.ops.start_export(&job, started).map_err(String::from)?;
         cx.notify();
-        let rx = match actions::spawn_export(layout, job.clone(), dir, passphrase) {
+        let rx = match actions::spawn_export(layout, job.clone(), dir) {
             Ok(rx) => rx,
             Err(e) => {
                 let msg = format!("無法建立執行緒：{e}");
@@ -632,10 +631,10 @@ mod tests {
         assert!(ops.start_export("j", at).is_err());
 
         let ok = ops
-            .finish_export("j", Ok(PathBuf::from("/x/a.tar.age")))
+            .finish_export("j", Ok(PathBuf::from("/x/a.zip")))
             .unwrap();
         assert_eq!(ok, finished("j", OpKind::Export, at, Ok(()), false));
-        assert_eq!(ops.exported.get("j"), Some(&PathBuf::from("/x/a.tar.age")));
+        assert_eq!(ops.exported.get("j"), Some(&PathBuf::from("/x/a.zip")));
         assert_eq!(ops.finish_export("j", Ok(PathBuf::new())), None);
 
         ops.start_export("j", at).unwrap();
@@ -724,7 +723,7 @@ mod tests {
         ops.apply("j", OpEvent::Done(Err("刪不掉".into())), at);
         assert_eq!(ops.failures("j").len(), 1);
         ops.start_export("j", at).unwrap();
-        ops.finish_export("j", Ok(PathBuf::from("/x/a.tar.age")));
+        ops.finish_export("j", Ok(PathBuf::from("/x/a.zip")));
         ops.start("j", OpKind::Remove, at).unwrap();
         ops.apply("j", OpEvent::Done(Ok(())), at);
         assert!(ops.failures("j").is_empty());

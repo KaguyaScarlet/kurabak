@@ -1,10 +1,10 @@
-//! `export` / `import`：把離線保存必要的檔案加密打包（DESIGN.md §4）。
+//! `export` / `import`：把離線保存必要的檔案打包成 zip（DESIGN.md §4）。
 //!
 //! 手動複製這些檔案的風險不是「檔案在兩個目錄」，是「以為備份了但少一個，
 //! 要到還原那天才發現」。所以 export 除了打包還要驗證完整性。
 
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -15,14 +15,14 @@ use crate::rustic::Status;
 
 use super::{load_job, load_profile};
 
-/// tar 裡的檔名（`<job>/` 之後的部分），import 靠它辨識每個成員。
+/// zip 裡的檔名（`<job>/` 之後的部分），import 靠它辨識每個成員。
 const NAME_HELPER: &str = "helper.toml";
 const NAME_PROFILE: &str = "rustic-profile.toml";
 const NAME_PASSWORD: &str = "repo-password.txt";
 const NAME_RCLONE: &str = "rclone.conf";
 const DIR_IGLOBS: &str = "iglobs/";
 
-/// 打包清單：`members` 是（tar 內檔名, 來源路徑），`has_rclone` 表示含 rclone 設定（OAuth token）。
+/// 打包清單：`members` 是（zip 內檔名, 來源路徑），`has_rclone` 表示含 rclone 設定（OAuth token）。
 pub struct ExportPlan {
     pub members: Vec<(String, PathBuf)>,
     pub has_rclone: bool,
@@ -97,11 +97,11 @@ pub fn export_plan(layout: &Layout, name: &str) -> Result<ExportPlan> {
     })
 }
 
-/// 打包並加密寫到 `dir`，回傳備份包路徑。`passphrase` 原樣使用，不 trim。
+/// 打包成 zip 寫到 `dir`，回傳備份包路徑。
 ///
 /// `dir` 落在這個 job 的本機 repository 底下時拒絕。成功後記錄 `export`；
 /// 記錄失敗時回 Err，訊息說明備份包已寫到哪裡。
-pub fn export_to(layout: &Layout, name: &str, dir: &Path, passphrase: &str) -> Result<PathBuf> {
+pub fn export_to(layout: &Layout, name: &str, dir: &Path) -> Result<PathBuf> {
     let plan = export_plan(layout, name)?;
     let profile = load_profile(layout, name)?;
     if let Some(repo) = local_repository(&profile) {
@@ -118,15 +118,15 @@ pub fn export_to(layout: &Layout, name: &str, dir: &Path, passphrase: &str) -> R
         .into_iter()
         .map(|(n, p)| (format!("{name}/{n}"), p))
         .collect();
-    let tarball = build_tar(&members)?;
-    let encrypted = encrypt(&tarball, passphrase)?;
+    let now = jiff::Zoned::now();
+    let archive = build_zip(&members, &now)?;
 
     std::fs::create_dir_all(dir).with_context(|| format!("建立 {} 失敗", dir.display()))?;
     let dest = dir.join(format!(
-        "rustic-helper-{name}-{}.tar.age",
-        jiff::Zoned::now().strftime("%Y%m%d-%H%M%S")
+        "rustic-helper-{name}-{}.zip",
+        now.strftime("%Y%m%d-%H%M%S")
     ));
-    std::fs::write(&dest, encrypted).with_context(|| format!("寫入 {} 失敗", dest.display()))?;
+    std::fs::write(&dest, archive).with_context(|| format!("寫入 {} 失敗", dest.display()))?;
 
     Status::record_ok(&layout.job(name), "export")
         .with_context(|| format!("備份包已寫到 {}，但記錄到狀態檔失敗", dest.display()))?;
@@ -203,39 +203,22 @@ pub struct Imported {
     pub rclone_target: String,
 }
 
-/// 備份包解不開：密碼錯誤。用 [`is_wrong_passphrase`] 辨認。
-#[derive(Debug)]
-struct WrongPassphrase(age::DecryptError);
-
-impl std::fmt::Display for WrongPassphrase {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("解密失敗（密碼錯誤？）")
-    }
-}
-
-impl std::error::Error for WrongPassphrase {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.0)
-    }
-}
-
-/// 密碼錯誤（age 解不開）時為 true。
-pub fn is_wrong_passphrase(e: &anyhow::Error) -> bool {
-    e.chain().any(|c| c.is::<WrongPassphrase>())
-}
-
-/// 解開備份包並還原成 job。`passphrase` 原樣使用，不 trim；既有的 profile、helper.toml、
-/// 密碼檔一律不覆寫。成功後記錄 `import`。
-pub fn import_from(layout: &Layout, file: &Path, passphrase: &str) -> Result<Imported> {
-    let encrypted = std::fs::read(file).with_context(|| format!("讀取 {} 失敗", file.display()))?;
-    let tarball = decrypt(&encrypted, passphrase)?;
+/// 解開備份包並還原成 job。既有的 profile、helper.toml、密碼檔一律不覆寫。
+/// 成功後記錄 `import`。
+pub fn import_from(layout: &Layout, file: &Path) -> Result<Imported> {
+    let bytes = std::fs::read(file).with_context(|| format!("讀取 {} 失敗", file.display()))?;
+    let mut archive =
+        zip::ZipArchive::new(Cursor::new(bytes)).context("備份包損毀或不是 zip 檔")?;
 
     let mut entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut name: Option<String> = None;
-    let mut archive = tar::Archive::new(std::io::Cursor::new(tarball));
-    for entry in archive.entries()? {
-        let mut entry = entry?;
-        let path = entry.path()?.to_string_lossy().replace('\\', "/");
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        // 使用者自行重新壓縮時，檔案總管會加入目錄項目
+        if entry.is_dir() {
+            continue;
+        }
+        let path = entry.name()?.replace('\\', "/");
         let (job, member) = path
             .split_once('/')
             .ok_or_else(|| anyhow!("備份包成員 {path:?} 不在 job 目錄底下"))?;
@@ -341,64 +324,34 @@ fn has_remote_section(conf: &str, remote: &str) -> bool {
     conf.lines().any(|l| l.trim() == wanted)
 }
 
-fn build_tar(members: &[(String, PathBuf)]) -> Result<Vec<u8>> {
-    let mut builder = tar::Builder::new(Vec::new());
+/// 不壓縮（stored）：成員都是幾 KB 的文字檔，且省下壓縮演算法的依賴。
+fn build_zip(members: &[(String, PathBuf)], now: &jiff::Zoned) -> Result<Vec<u8>> {
+    let mut options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    if let Ok(t) = zip::DateTime::from_date_and_time(
+        now.year() as u16,
+        now.month() as u8,
+        now.day() as u8,
+        now.hour() as u8,
+        now.minute() as u8,
+        now.second() as u8,
+    ) {
+        options = options.last_modified_time(t);
+    }
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, path) in members {
-        builder
-            .append_path_with_name(path, name)
+        let bytes = std::fs::read(path).with_context(|| format!("讀取 {} 失敗", path.display()))?;
+        writer
+            .start_file(name, options)
+            .and_then(|()| writer.write_all(&bytes).map_err(Into::into))
             .with_context(|| format!("打包 {} 失敗", path.display()))?;
     }
-    builder.into_inner().context("產生 tar 失敗")
-}
-
-fn encrypt(plaintext: &[u8], passphrase: &str) -> Result<Vec<u8>> {
-    let recipient =
-        age::scrypt::Recipient::new(age::secrecy::SecretString::from(passphrase.to_string()));
-    let encryptor =
-        age::Encryptor::with_recipients([&recipient as &dyn age::Recipient].into_iter())
-            .context("建立加密器失敗")?;
-    let mut out = Vec::new();
-    let mut writer = encryptor.wrap_output(&mut out)?;
-    writer.write_all(plaintext)?;
-    writer.finish()?;
-    Ok(out)
-}
-
-fn decrypt(ciphertext: &[u8], passphrase: &str) -> Result<Vec<u8>> {
-    let identity =
-        age::scrypt::Identity::new(age::secrecy::SecretString::from(passphrase.to_string()));
-    let decryptor = age::Decryptor::new(ciphertext).context("這不是一個 age 加密檔")?;
-    let mut reader = decryptor
-        .decrypt([&identity as &dyn age::Identity].into_iter())
-        .map_err(|e| match e {
-            age::DecryptError::DecryptionFailed => {
-                anyhow::Error::new(WrongPassphrase(age::DecryptError::DecryptionFailed))
-            }
-            other => anyhow::Error::new(other).context("備份包損毀或不是用密碼加密的"),
-        })?;
-    let mut out = Vec::new();
-    reader.read_to_end(&mut out)?;
-    Ok(out)
+    Ok(writer.finish().context("產生 zip 失敗")?.into_inner())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// 解不開的備份包等於沒有備份，這一條 round-trip 是 export 唯一的保證。
-    #[test]
-    fn encrypt_decrypt_round_trip() {
-        let data = b"repo password: hunter2".to_vec();
-        let encrypted = encrypt(&data, "correct horse").unwrap();
-        assert_ne!(encrypted, data, "輸出不可以是明文");
-        assert_eq!(decrypt(&encrypted, "correct horse").unwrap(), data);
-    }
-
-    #[test]
-    fn wrong_passphrase_fails() {
-        let encrypted = encrypt(b"secret", "right").unwrap();
-        assert!(decrypt(&encrypted, "wrong").is_err());
-    }
 
     /// 只有節名完全相符才算數：`[gdrive-old]` 不能被當成 `[gdrive]`。
     #[test]
@@ -410,20 +363,25 @@ mod tests {
         assert!(!has_remote_section(conf, "onedrive"));
     }
 
+    /// 失敗代表 zip 內的成員名稱或內容被改寫，import 認不出成員。
     #[test]
-    fn tar_round_trip_preserves_names() {
+    fn zip_round_trip_preserves_names() {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("a.txt");
         std::fs::write(&f, b"hello").unwrap();
-        let tarball = build_tar(&[("d-drive/helper.toml".to_string(), f)]).unwrap();
+        let bytes = build_zip(
+            &[("d-drive/helper.toml".to_string(), f)],
+            &jiff::Zoned::now(),
+        )
+        .unwrap();
 
-        let mut archive = tar::Archive::new(std::io::Cursor::new(tarball));
-        let entries: Vec<String> = archive
-            .entries()
-            .unwrap()
-            .map(|e| e.unwrap().path().unwrap().display().to_string())
-            .collect();
-        assert_eq!(entries, vec!["d-drive/helper.toml"]);
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+        assert_eq!(archive.len(), 1);
+        let mut entry = archive.by_index(0).unwrap();
+        assert_eq!(entry.name().unwrap(), "d-drive/helper.toml");
+        let mut content = String::new();
+        entry.read_to_string(&mut content).unwrap();
+        assert_eq!(content, "hello");
     }
 
     /// 讓 `export_plan` 通過的完整 local job：helper、profile、密碼檔都在，repository 指向 `repo`。
@@ -456,17 +414,14 @@ mod tests {
         (a, src, b, dst)
     }
 
-    /// 失敗代表含空白或中文的密碼在打包或解包時被改寫，GUI 打的包解不開。
+    /// 還原不了的備份包等於沒有備份，這一條 round-trip 是 export 唯一的保證。
     #[test]
-    fn export_import_round_trip_keeps_passphrase_verbatim() {
+    fn export_import_round_trip() {
         let (a, src, _b, dst) = two_layouts();
         local_job(&src, "j", &a.path().join("repo"));
-        let out_dir = a.path().join("out");
-        let pass = " 正體 密碼 ";
-        let file = export_to(&src, "j", &out_dir, pass).unwrap();
-        let e = import_from(&dst, &file, pass.trim()).unwrap_err();
-        assert!(is_wrong_passphrase(&e));
-        let imp = import_from(&dst, &file, pass).unwrap();
+        let file = export_to(&src, "j", &a.path().join("out")).unwrap();
+        assert_eq!(file.extension().and_then(|e| e.to_str()), Some("zip"));
+        let imp = import_from(&dst, &file).unwrap();
         assert_eq!(imp.name, "j");
         assert_eq!(
             std::fs::read(dst.job("j").password_file()).unwrap(),
@@ -474,13 +429,44 @@ mod tests {
         );
     }
 
+    /// 失敗代表使用者用檔案總管重新壓縮過的備份包（含目錄項目）被當成成員不在 job 目錄底下而拒絕。
+    #[test]
+    fn import_skips_directory_entries() {
+        let (a, src, _b, dst) = two_layouts();
+        local_job(&src, "j", &a.path().join("repo"));
+        let file = export_to(&src, "j", &a.path().join("out")).unwrap();
+
+        let mut orig = zip::ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+        let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        w.add_directory("j/", opts).unwrap();
+        for i in 0..orig.len() {
+            w.raw_copy_file(orig.by_index(i).unwrap()).unwrap();
+        }
+        let repacked = a.path().join("repacked.zip");
+        std::fs::write(&repacked, w.finish().unwrap().into_inner()).unwrap();
+
+        assert_eq!(import_from(&dst, &repacked).unwrap().name, "j");
+    }
+
+    /// 失敗代表不是 zip 的檔案沒有給出可讀的錯誤。
+    #[test]
+    fn import_rejects_non_zip() {
+        let (a, _src, _b, dst) = two_layouts();
+        let f = a.path().join("x.zip");
+        std::fs::write(&f, b"not a zip").unwrap();
+        let e = import_from(&dst, &f).unwrap_err();
+        assert!(format!("{e:#}").contains("不是 zip"), "{e:#}");
+    }
+
     /// 失敗代表匯入的 job 被當成「還沒離線保存」，或 export 沒有留下紀錄。
     #[test]
     fn export_and_import_are_recorded() {
         let (a, src, _b, dst) = two_layouts();
         local_job(&src, "j", &a.path().join("repo"));
-        let file = export_to(&src, "j", &a.path().join("out"), "p").unwrap();
-        import_from(&dst, &file, "p").unwrap();
+        let file = export_to(&src, "j", &a.path().join("out")).unwrap();
+        import_from(&dst, &file).unwrap();
         assert_eq!(
             last_exported(&Status::load(&src.job("j"))).map(|x| x.1),
             Some(ExportSource::Export)
@@ -498,9 +484,9 @@ mod tests {
         let repo_dir = a.path().join("repo");
         std::fs::create_dir_all(&repo_dir).unwrap();
         local_job(&src, "j", &repo_dir);
-        assert!(export_to(&src, "j", &repo_dir.join("offline"), "p").is_err());
+        assert!(export_to(&src, "j", &repo_dir.join("offline")).is_err());
         assert!(!repo_dir.join("offline").exists());
-        assert!(export_to(&src, "j", &a.path().join("elsewhere"), "p").is_ok());
+        assert!(export_to(&src, "j", &a.path().join("elsewhere")).is_ok());
     }
 
     /// 失敗代表匯入蓋掉了既有 job 的密碼檔。
@@ -508,39 +494,14 @@ mod tests {
     fn import_refuses_existing_job() {
         let (a, src, _b, dst) = two_layouts();
         local_job(&src, "j", &a.path().join("repo"));
-        let file = export_to(&src, "j", &a.path().join("out"), "p").unwrap();
+        let file = export_to(&src, "j", &a.path().join("out")).unwrap();
         std::fs::create_dir_all(dst.job("j").secrets_dir()).unwrap();
         std::fs::write(dst.job("j").password_file(), "mine").unwrap();
-        assert!(import_from(&dst, &file, "p").is_err());
+        assert!(import_from(&dst, &file).is_err());
         assert_eq!(
             std::fs::read_to_string(dst.job("j").password_file()).unwrap(),
             "mine"
         );
-    }
-
-    /// 失敗代表用公鑰加密的檔案被當成密碼錯誤，GUI 會一直要求重打密碼。
-    #[test]
-    fn x25519_file_is_not_wrong_passphrase() {
-        let id = age::x25519::Identity::generate();
-        let recipient = id.to_public();
-        let enc = age::Encryptor::with_recipients([&recipient as &dyn age::Recipient].into_iter())
-            .unwrap();
-        let mut out = Vec::new();
-        let mut w = enc.wrap_output(&mut out).unwrap();
-        w.write_all(b"x").unwrap();
-        w.finish().unwrap();
-        let e = decrypt(&out, "p").unwrap_err();
-        assert!(!is_wrong_passphrase(&e), "{e:#}");
-    }
-
-    /// 失敗代表標頭損毀的備份包被當成密碼錯誤，GUI 會一直要求重打密碼。
-    #[test]
-    fn corrupted_header_mac_is_not_wrong_passphrase() {
-        let mut enc = encrypt(b"x", "p").unwrap();
-        let start = enc.windows(4).position(|w| w == b"--- ").unwrap() + 4;
-        enc[start] = if enc[start] == b'A' { b'B' } else { b'A' };
-        let e = decrypt(&enc, "p").unwrap_err();
-        assert!(!is_wrong_passphrase(&e), "{e:#}");
     }
 
     /// 失敗代表 list 把離線保存的紀錄當成執行紀錄顯示。

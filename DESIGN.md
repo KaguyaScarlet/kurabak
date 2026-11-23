@@ -180,7 +180,7 @@ rustic.exe                          ← PATH 上任何位置
 
 離線保存（`verbs::portable`）負責把它們打包並**驗證完整性**（密碼檔在不在、`rclone.conf` 裡真的有 profile 指名的那個 remote）。手動複製的風險不是「檔案在兩個目錄」，是「以為備份了但少一個，要到還原那天才發現」。
 
-**export 產物的安全要求**：裡面同時有 repo 密碼與 Drive 的 OAuth refresh token，等於整個 Drive 的鑰匙。必須加密（離線保存強制要求密碼，不提供明文選項），而且**不能存進同一個 Drive**。
+**export 產物的安全要求**：裡面同時有 repo 密碼與 Drive 的 OAuth refresh token，等於整個 Drive 的鑰匙。備份包是未加密的 zip（不壓縮），用任何解壓工具都打得開；保管責任交給使用者（加密隨身碟、密碼管理器），畫面上明確警告。**不能存進同一個 Drive**。
 
 ---
 
@@ -282,7 +282,7 @@ max-unused = '20%'
 | 維護 | `run::maintain_with` | forget + prune + check |
 | verify | `run::verify_with` | 還原演練：還原一小塊並逐檔比對 SHA256 |
 | 檢查設定 | `doctor::check_job` | 見 §9 |
-| 離線保存／匯入 | `portable::export_to`／`import_from` | 加密打包／還原備份設定 |
+| 離線保存／匯入 | `portable::export_to`／`import_from` | 打包成 zip／還原備份設定 |
 | 移除 job | `run::remove_job` | 含 `%APPDATA%` 那份 profile，不動遠端資料 |
 
 其餘 rustic 操作（`snapshots`、`ls`、`restore`…）直接用 `rustic -P <job>`，不經本工具轉發。

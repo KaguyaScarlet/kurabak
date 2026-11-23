@@ -5,7 +5,6 @@ pub mod job;
 pub mod overview;
 pub mod progress;
 pub mod query;
-pub mod secret;
 pub mod snapshot;
 pub mod tasks;
 pub mod wizard;
