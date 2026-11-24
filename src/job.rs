@@ -151,7 +151,7 @@ impl Every {
             Self::Days(n) if !(1..=365).contains(n) => bail!("每 {n} 天超出範圍（1–365）"),
             Self::Weekdays(d) if d.is_empty() => bail!("每週至少要選一天"),
             Self::MonthDay(d) if !(1..=28).contains(d) => bail!("每月 {d} 號超出範圍（1–28）"),
-            _ => Ok(()),
+            Self::Days(_) | Self::Weekdays(_) | Self::MonthDay(_) => Ok(()),
         }
     }
 }
@@ -219,7 +219,7 @@ impl Schedule {
             if matches && cand > after {
                 return match &self.every {
                     Every::Days(n) => at(day.saturating_add(Span::new().days(i64::from(*n) - 1))),
-                    _ => cand,
+                    Every::Weekdays(_) | Every::MonthDay(_) => cand,
                 };
             }
             day = day.saturating_add(Span::new().days(1));

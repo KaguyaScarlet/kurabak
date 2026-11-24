@@ -204,7 +204,7 @@ fn record_reason(r: &TaskRecord) -> String {
         .unwrap_or_else(|| {
             match r.result {
                 TaskResult::Crashed => "異常中斷",
-                _ => "失敗",
+                TaskResult::Ok | TaskResult::Failed | TaskResult::Cancelled => "失敗",
             }
             .to_string()
         })

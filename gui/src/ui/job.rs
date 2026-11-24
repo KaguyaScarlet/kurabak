@@ -1017,7 +1017,7 @@ impl JobView {
                 .hover(|s| s.underline())
                 .on_click(cx.listener(Self::go(self.tasks_screen(Some(id)))))
                 .into_any_element(),
-            _ => maint_el.into_any_element(),
+            Some(MaintLink::Job) | None => maint_el.into_any_element(),
         };
 
         let schedule = |raw: Option<&str>| match raw {

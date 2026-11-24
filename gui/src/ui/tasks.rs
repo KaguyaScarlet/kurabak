@@ -817,7 +817,9 @@ impl TasksView {
         };
         let (result_label, result) = match it.kind {
             TaskKind::Verify => ("結果", it.summary.clone()),
-            _ => ("新增資料", it.added.clone()),
+            TaskKind::Init | TaskKind::Backup | TaskKind::Maintain => {
+                ("新增資料", it.added.clone())
+            }
         };
         let muted = theme.muted_foreground;
         let pair = |label: &'static str, value: String, color: Hsla| {

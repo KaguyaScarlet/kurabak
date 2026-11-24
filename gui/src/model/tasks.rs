@@ -47,7 +47,7 @@ impl TaskItem {
                 let detail = match self.kind {
                     TaskKind::Backup => self.added.as_deref(),
                     TaskKind::Verify => self.summary.as_deref(),
-                    _ => None,
+                    TaskKind::Init | TaskKind::Maintain => None,
                 };
                 format!(
                     "{}{}",

@@ -430,7 +430,7 @@ pub fn refresh(cx: &mut App) {
 pub fn run_now_label(cx: &App, job: &str, kind: TaskKind, idle: &'static str) -> &'static str {
     match slot(cx, job, kind) {
         Some(SlotView::Waiting { .. }) => "排程等待中",
-        _ => idle,
+        Some(SlotView::Next(_) | SlotView::NotInitialized | SlotView::Unreadable(_)) | None => idle,
     }
 }
 

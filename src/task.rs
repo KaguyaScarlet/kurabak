@@ -264,7 +264,7 @@ impl TaskRun {
         match res {
             TaskResult::Ok => self.line(&format!("✔ {label}完成")),
             TaskResult::Cancelled => self.line(&format!("✘ {label}已中止")),
-            _ => {
+            TaskResult::Failed | TaskResult::Crashed => {
                 let why = reason.as_deref().or(error.as_deref()).unwrap_or("");
                 self.line(&format!("✘ {label}失敗：{why}"));
             }
