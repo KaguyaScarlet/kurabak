@@ -309,8 +309,7 @@ fn record_failure(
     if let Err(e) = &result {
         // 不存在的 job（打錯名稱）沒有 helper.toml；記錄會替它建出 jobs/<名稱>/state/。
         if !site.recorded && layout.job(name).helper_file().is_file() {
-            if let Err(rec) = Status::record_error(&layout.job(name), site.verb, &format!("{e:#}"))
-            {
+            if let Err(rec) = Status::record_error(&layout.job(name), site.verb, e) {
                 eprintln!("警告：無法把失敗寫入狀態檔：{rec:#}");
             }
         }
@@ -654,6 +653,7 @@ fn strip_verbatim(path: PathBuf) -> PathBuf {
 mod tests {
     use super::*;
     use crate::report::{discard, Discard};
+    use crate::rustic::explain_error;
 
     /// 失敗代表 remove_job 沒刪掉 profile 或 job 目錄，或回報的路徑與實際刪掉的不符。
     #[test]
@@ -847,7 +847,7 @@ mod tests {
         assert_eq!(rec.kind, TaskKind::Backup);
         assert_eq!(rec.result, crate::history::TaskResult::Failed);
         assert!(rec.manual);
-        assert_eq!(rec.reason.as_deref(), explain_failure(&format!("{err:#}")));
+        assert_eq!(rec.reason.as_deref(), explain_error(&err));
         assert!(rec.reason.is_some());
         let log = std::fs::read_to_string(layout.job("j").dir().join(&rec.log)).unwrap();
         assert!(log.contains("以下來源路徑不存在"), "{log}");

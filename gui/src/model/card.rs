@@ -14,7 +14,7 @@ const MAINTAIN_VERBS: [&str; 3] = ["forget", "prune", "check"];
 pub struct Outcome {
     pub finished: DateTime,
     pub ok: bool,
-    /// 失敗時的一句話：error 欄位 → explain_failure(log 內容) → first_error_line(log 內容) → "失敗（exit code N）"
+    /// 失敗時的一句話：reason＋error 欄位 → explain_failure(log 內容) → first_error_line(log 內容) → "失敗（exit code N）"
     pub reason: Option<String>,
     pub log: Option<PathBuf>,
 }
@@ -36,9 +36,10 @@ fn outcome(paths: Option<&JobPaths>, verb: &str, rec: &RunRecord) -> Result<Outc
 
 fn failure_reason(rec: &RunRecord, log: Option<&std::path::Path>) -> String {
     if let Some(e) = &rec.error {
-        return explain_failure(e)
-            .map(|s| format!("{s}：{e}"))
-            .unwrap_or(e.clone());
+        return match &rec.reason {
+            Some(s) => format!("{s}：{e}"),
+            None => e.clone(),
+        };
     }
     if let Some(text) = log.and_then(|p| std::fs::read_to_string(p).ok()) {
         if let Some(s) = explain_failure(&text) {
@@ -116,6 +117,7 @@ mod tests {
 finished = "2026-11-06 03:00:00"
 exit-code = -1
 error = "以下來源路徑不存在：D:\\x"
+reason = "備份來源不存在（請確認磁碟已連接）"
 
 [last.check]
 finished = "2026-11-06 04:00:00"

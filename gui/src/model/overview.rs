@@ -710,6 +710,7 @@ mod tests {
                 exit_code: 0,
                 log: None,
                 error: None,
+                reason: None,
             },
         );
         assert_eq!(
@@ -1058,6 +1059,7 @@ mod tests {
                     exit_code: *exit_code,
                     log: None,
                     error: None,
+                    reason: None,
                 },
             );
         }

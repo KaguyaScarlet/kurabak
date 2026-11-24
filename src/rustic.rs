@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::paths::{write_text, JobPaths, Layout};
 use crate::process;
-use crate::profile::Profile;
+use crate::profile::{Profile, SourcesMissing};
 use crate::report::{self, Reporter, Stream};
 use crate::task::TaskRun;
 
@@ -100,10 +100,39 @@ impl std::error::Error for RunFailed {}
 impl RunFailed {
     /// `e` 由 [`RunFailed`] 造成時，回傳不含 stderr 尾巴的錯誤全文（外層的 context 仍保留）。
     pub fn headline_of(e: &anyhow::Error) -> Option<String> {
-        let rf = e.chain().find_map(|c| c.downcast_ref::<RunFailed>())?;
-        let full = format!("{e:#}");
-        let cut = full.rfind(&rf.detail)?;
-        Some(full[..cut].trim_end().to_string())
+        let mut parts = Vec::new();
+        for c in e.chain() {
+            if let Some(rf) = c.downcast_ref::<RunFailed>() {
+                parts.push(rf.headline.clone());
+                // 與 anyhow 的 `{:#}` 相同的分隔字串
+                return Some(parts.join(": "));
+            }
+            parts.push(c.to_string());
+        }
+        None
+    }
+}
+
+/// rustic 執行檔無法啟動。
+#[derive(Debug)]
+pub struct SpawnFailed {
+    exe: PathBuf,
+    source: std::io::Error,
+}
+
+impl std::fmt::Display for SpawnFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "啟動 {} 失敗。設定 {RUSTIC_EXE_ENV} 或把 rustic 放進 PATH。",
+            self.exe.display()
+        )
+    }
+}
+
+impl std::error::Error for SpawnFailed {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
     }
 }
 
@@ -247,11 +276,9 @@ impl Rustic {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
-        let mut child = cmd.spawn().with_context(|| {
-            format!(
-                "啟動 {} 失敗。設定 {RUSTIC_EXE_ENV} 或把 rustic 放進 PATH。",
-                self.exe.display()
-            )
+        let mut child = cmd.spawn().map_err(|source| SpawnFailed {
+            exe: self.exe.clone(),
+            source,
         })?;
         let guard = process::register(&child, self.cancel.as_ref());
 
@@ -426,19 +453,31 @@ fn contains_any(lower: &str, markers: &[&str]) -> bool {
     markers.iter().any(|m| lower.contains(m))
 }
 
-/// 把 stderr 翻成一句白話；認不出來時回傳 `None`，由呼叫端顯示 [`first_error_line`]。
+/// 把錯誤翻成一句白話：本工具自己的錯誤依型別辨認，其餘交給 [`explain_failure`]
+/// 比對錯誤全文裡 rustic、rclone 的輸出。
+pub fn explain_error(e: &anyhow::Error) -> Option<&'static str> {
+    for c in e.chain() {
+        if c.is::<SourcesMissing>() {
+            return Some("備份來源不存在（請確認磁碟已連接）");
+        }
+        if let Some(s) = c.downcast_ref::<SpawnFailed>() {
+            if s.source.kind() == std::io::ErrorKind::NotFound {
+                return Some(
+                    "找不到 rustic：未安裝或不在 PATH 中（亦可設定 RUSTIC_HELPER_RUSTIC_EXE）",
+                );
+            }
+        }
+    }
+    explain_failure(&format!("{e:#}"))
+}
+
+/// 把 rustic、rclone 的輸出翻成一句白話；認不出來時回傳 `None`，由呼叫端顯示 [`first_error_line`]。
 pub fn explain_failure(stderr: &str) -> Option<&'static str> {
     let lower = stderr.to_lowercase();
     if lower.contains("rclone version")
         && (lower.contains("no such file") || lower.contains("cannot find"))
     {
         return Some("找不到 rclone：未安裝或不在 PATH 中");
-    }
-    if stderr.contains("啟動 ") && stderr.contains(RUSTIC_EXE_ENV) {
-        return Some("找不到 rustic：未安裝或不在 PATH 中（亦可設定 RUSTIC_HELPER_RUSTIC_EXE）");
-    }
-    if stderr.contains("以下來源路徑不存在") {
-        return Some("備份來源不存在（請確認磁碟已連接）");
     }
     if contains_any(&lower, WRONG_PASSWORD) {
         return Some("repo 密碼錯誤");
@@ -514,6 +553,9 @@ pub struct RunRecord {
     pub log: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// `error` 的白話說明（[`explain_error`]）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 impl Status {
@@ -550,12 +592,14 @@ impl Status {
                 exit_code: run.status.code().unwrap_or(-1),
                 log: run.log.as_ref().map(|p| relative_log(paths, p)),
                 error: None,
+                reason: None,
             },
         )
     }
 
     /// 記錄 rustic 執行前就失敗的一次執行，只保留訊息第一行。
-    pub fn record_error(paths: &JobPaths, verb: &str, message: &str) -> Result<()> {
+    pub fn record_error(paths: &JobPaths, verb: &str, e: &anyhow::Error) -> Result<()> {
+        let message = format!("{e:#}");
         Self::store(
             paths,
             verb,
@@ -564,6 +608,7 @@ impl Status {
                 exit_code: -1,
                 log: None,
                 error: Some(message.lines().next().unwrap_or_default().to_string()),
+                reason: explain_error(e).map(str::to_string),
             },
         )
     }
@@ -584,6 +629,7 @@ impl Status {
                 exit_code: 0,
                 log: None,
                 error: None,
+                reason: None,
             },
         );
         Self::save(paths, &status)
@@ -764,11 +810,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let layout = Layout::new(dir.path(), dir.path().join("cfg"));
         let paths = layout.job("j");
-        Status::record_error(&paths, "backup", "以下來源路徑不存在：\"D:\\\\\"\n第二行").unwrap();
+        Status::record_error(
+            &paths,
+            "backup",
+            &SourcesMissing(vec!["D:\\".into()]).into(),
+        )
+        .unwrap();
         let s = Status::try_load(&paths).unwrap().unwrap();
         let r = &s.last["backup"];
         assert_eq!(r.exit_code, -1);
         assert_eq!(r.error.as_deref(), Some("以下來源路徑不存在：\"D:\\\\\""));
+        assert_eq!(
+            r.reason.as_deref(),
+            Some("備份來源不存在（請確認磁碟已連接）")
+        );
         let old = "[last.backup]\nfinished = \"2026-11-01 03:00:00\"\nexit-code = 0\n";
         let parsed: Status = toml::from_str(old).unwrap();
         assert!(parsed.last["backup"].error.is_none());
@@ -780,7 +835,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let layout = Layout::new(dir.path(), dir.path().join("cfg"));
         let paths = layout.job("j");
-        Status::record_error(&paths, "backup", "第一次").unwrap();
+        Status::record_error(&paths, "backup", &anyhow!("第一次")).unwrap();
         Status::record_ok(&paths, "backup").unwrap();
         let s = Status::try_load(&paths).unwrap().unwrap();
         assert_eq!(s.last["backup"].exit_code, 0);
@@ -800,6 +855,35 @@ mod tests {
         assert!(!version_lt("1.0.0", "0.11.4"));
         // 看不懂的版本字串不該觸發警告。
         assert!(!version_lt("nightly", "0.11.4"));
+    }
+
+    /// 失敗代表本工具自己的錯誤包了外層 context 後就認不出來，或執行檔存在卻無法啟動
+    /// （例如沒有執行權限）也被說成找不到 rustic。
+    #[test]
+    fn explain_error_by_type() {
+        let missing: anyhow::Error = SourcesMissing(vec!["D:\\".into()]).into();
+        assert_eq!(
+            explain_error(&missing.context("備份前檢查")),
+            Some("備份來源不存在（請確認磁碟已連接）")
+        );
+        let spawn = |kind| -> anyhow::Error {
+            SpawnFailed {
+                exe: "rustic".into(),
+                source: std::io::Error::from(kind),
+            }
+            .into()
+        };
+        assert!(explain_error(&spawn(std::io::ErrorKind::NotFound))
+            .unwrap()
+            .starts_with("找不到 rustic"));
+        assert_eq!(
+            explain_error(&spawn(std::io::ErrorKind::PermissionDenied)),
+            None
+        );
+        assert_eq!(
+            explain_error(&anyhow!("Fatal: wrong password").context("讀取快照")),
+            Some("repo 密碼錯誤")
+        );
     }
 
     /// 失敗代表使用者看到的是 rustic 的原文而不是一句話。
@@ -832,6 +916,8 @@ mod tests {
             Some("Google Drive 授權已失效，請執行 rclone config reconnect")
         );
         assert_eq!(explain_failure("something new"), None);
+        // 本工具自己的訊息不靠文字辨認
+        assert_eq!(explain_failure("以下來源路徑不存在：\"D:\\\\\""), None);
         assert_eq!(
             first_error_line("[INFO] x\n\u{1b}[31merror:\u{1b}[0m boom\nmore").as_deref(),
             Some("boom")

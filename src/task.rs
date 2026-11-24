@@ -247,7 +247,7 @@ impl TaskRun {
                 let full = format!("{e:#}");
                 let first = full.lines().next().unwrap_or("").to_string();
                 // 錯誤內容只帶 rustic stderr 的最後幾行，認得出的訊息可能只在 log 前段
-                let reason = crate::rustic::explain_failure(&full)
+                let reason = crate::rustic::explain_error(e)
                     .or_else(|| {
                         let log = std::fs::read(self.log_path()).ok()?;
                         crate::rustic::explain_failure(&String::from_utf8_lossy(&log))

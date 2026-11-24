@@ -353,15 +353,13 @@ mod tests {
             .collect();
         std::fs::write(bad.path().join(format!("{job}.toml")), profile.join("\n")).unwrap();
         let bad_layout = Layout::new(bad.path().join("root"), bad.path());
-        let err = format!(
-            "{:#}",
-            snapshots(&bad_layout, &job).err().expect("密碼錯了卻成功")
-        );
+        let err = snapshots(&bad_layout, &job).err().expect("密碼錯了卻成功");
         assert_eq!(
-            rustic_helper::rustic::explain_failure(&err),
+            rustic_helper::rustic::explain_error(&err),
             Some("repo 密碼錯誤"),
             "{err}"
         );
+        let err = format!("{err:#}");
         let profile = bad_layout.rustic_profile(&job);
         assert!(
             err.contains(&format!("-P {} snapshots --json", profile.display())),

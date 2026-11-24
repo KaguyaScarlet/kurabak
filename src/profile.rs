@@ -201,14 +201,26 @@ impl Profile {
         let missing: Vec<String> = sources
             .into_iter()
             .filter(|s| !Path::new(s).exists())
-            .map(|s| format!("{s:?}"))
             .collect();
         if !missing.is_empty() {
-            bail!("以下來源路徑不存在：{}", missing.join("、"));
+            return Err(SourcesMissing(missing).into());
         }
         Ok(())
     }
 }
+
+/// [`Profile::check_sources_exist`] 找到不存在的來源路徑。
+#[derive(Debug)]
+pub struct SourcesMissing(pub Vec<String>);
+
+impl std::fmt::Display for SourcesMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let quoted: Vec<String> = self.0.iter().map(|s| format!("{s:?}")).collect();
+        write!(f, "以下來源路徑不存在：{}", quoted.join("、"))
+    }
+}
+
+impl std::error::Error for SourcesMissing {}
 
 /// 兩個路徑字串是否指向同一處。只正規化分隔字元與大小寫（Windows 路徑不分大小寫）。
 fn same_path(a: &str, b: &Path) -> bool {

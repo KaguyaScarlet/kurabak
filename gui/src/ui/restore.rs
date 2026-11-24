@@ -13,7 +13,7 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rustic_helper::paths::Layout;
-use rustic_helper::rustic::explain_failure;
+use rustic_helper::rustic::explain_error;
 
 use crate::applog;
 use crate::model::query::{self, SnapshotInfo, human_size};
@@ -37,12 +37,9 @@ struct Failure {
 
 impl Failure {
     fn new(what: &str, err: &anyhow::Error) -> Self {
-        let detail = format!("{err:#}");
-        applog::line(&format!("{what}：{detail}"));
-        Failure {
-            text: failure_text(what, &detail),
-            panel: None,
-        }
+        let text = failure_text(what, err);
+        applog::line(&format!("{what}：{err:#}"));
+        Failure { text, panel: None }
     }
 
     fn panel(&mut self, window: &mut Window, cx: &mut App) -> Entity<ErrorPanel> {
@@ -53,8 +50,9 @@ impl Failure {
 }
 
 /// 能翻成白話時，第一行是「{what}：白話」，空一行後接完整內容；否則直接「{what}：完整內容」。
-fn failure_text(what: &str, detail: &str) -> String {
-    match explain_failure(detail) {
+fn failure_text(what: &str, err: &anyhow::Error) -> String {
+    let detail = format!("{err:#}");
+    match explain_error(err) {
         Some(reason) => format!("{what}：{reason}\n\n{detail}"),
         None => format!("{what}：{detail}"),
     }
@@ -734,9 +732,12 @@ mod tests {
     #[::core::prelude::v1::test]
     fn failure_text_keeps_reason_and_detail() {
         let detail = "rustic snapshots 失敗\nFatal: wrong password";
-        let t = failure_text("讀取快照清單失敗", detail);
+        let t = failure_text("讀取快照清單失敗", &anyhow::anyhow!(detail));
         assert_eq!(t, format!("讀取快照清單失敗：repo 密碼錯誤\n\n{detail}"));
-        assert_eq!(failure_text("還原失敗", "x 壞了"), "還原失敗：x 壞了");
+        assert_eq!(
+            failure_text("還原失敗", &anyhow::anyhow!("x 壞了")),
+            "還原失敗：x 壞了"
+        );
     }
 
     /// 失敗代表選取項目換不回樹狀路徑或資料夾判斷，還原會指到錯的路徑或把資料夾內容攤開。
