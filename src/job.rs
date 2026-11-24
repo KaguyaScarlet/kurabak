@@ -461,11 +461,8 @@ impl JobFile {
             .with_context(|| format!("{} 有問題", self.path.display()))?;
         // toml_edit 0.25 輸出一律用 LF（見 edit_works_on_crlf_text），CRLF 的檔案沒改值時也要視為沒變
         if text != current.replace("\r\n", "\n") {
-            // 排程器隨時會重讀這個檔：先寫暫存檔再 rename，讀的一方只會看到完整的舊檔或新檔。
-            let tmp = self.path.with_extension("toml.tmp");
-            crate::paths::write_text(&tmp, &text)?;
-            std::fs::rename(&tmp, &self.path)
-                .with_context(|| format!("寫入 {} 失敗", self.path.display()))?;
+            // 排程器隨時會重讀這個檔
+            crate::paths::replace_text(&self.path, &text)?;
         }
         Self::load(&self.path, &self.job.name)
     }

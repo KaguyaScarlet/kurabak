@@ -160,10 +160,7 @@ fn purge_expired(paths: &JobPaths) -> Result<()> {
         out.push_str(&serde_json::to_string(r).context("序列化任務紀錄失敗")?);
         out.push('\n');
     }
-    let tmp = file.with_extension("jsonl.tmp");
-    std::fs::write(&tmp, out).with_context(|| format!("寫入 {} 失敗", tmp.display()))?;
-    std::fs::rename(&tmp, &file).with_context(|| format!("取代 {} 失敗", file.display()))?;
-    Ok(())
+    crate::paths::replace_text(&file, &out)
 }
 
 /// 「現在 − [`KEEP_DAYS`] 天」，格式與 `finished` 相同，可直接以字串比較先後。
@@ -259,6 +256,35 @@ mod tests {
         p
     }
 
+    /// 持有期間 history.jsonl 仍可附加，但無法以 rename 取代（清理會失敗）。
+    #[cfg(windows)]
+    fn block_replace(p: &JobPaths) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_SHARE_READ | FILE_SHARE_WRITE，不含 FILE_SHARE_DELETE：取代目標需要 DELETE 權限
+        OpenOptions::new()
+            .read(true)
+            .share_mode(0x1 | 0x2)
+            .open(p.history_file())
+            .unwrap()
+    }
+
+    /// 持有期間 history.jsonl 仍可附加，但無法以 rename 取代（清理會失敗）。
+    #[cfg(unix)]
+    fn block_replace(p: &JobPaths) -> impl Drop {
+        use std::os::unix::fs::PermissionsExt;
+        struct ReadOnlyDir(std::path::PathBuf);
+        impl Drop for ReadOnlyDir {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+        // 目錄唯讀後無法再建立鎖檔
+        std::fs::write(p.history_lock(), "").unwrap();
+        let dir = p.state_dir();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        ReadOnlyDir(dir)
+    }
+
     /// 失敗代表兩個行程同時寫歷程時會互相覆蓋或交錯成壞行。
     #[test]
     fn concurrent_appends_stay_whole() {
@@ -343,9 +369,9 @@ mod tests {
         let p = job(&dir);
         let old = serde_json::to_string(&rec("old", &days_ago(400))).unwrap();
         std::fs::write(p.history_file(), format!("{old}\n")).unwrap();
-        // 暫存檔路徑被目錄佔住，清理寫不進去
-        std::fs::create_dir(p.history_file().with_extension("jsonl.tmp")).unwrap();
+        let block = block_replace(&p);
         append(&p, &rec("new", &days_ago(0))).unwrap();
+        drop(block);
         let ids: Vec<_> = load(&p)
             .unwrap()
             .records

@@ -116,11 +116,11 @@ impl TaskRun {
             manual,
         };
         let json_path = running_dir.join(format!("{id}.json"));
-        std::fs::write(
+        // GUI 隨時會讀這個檔
+        crate::paths::replace_text(
             &json_path,
-            serde_json::to_string(&marker).context("序列化執行中標記失敗")?,
-        )
-        .with_context(|| format!("寫入 {} 失敗", json_path.display()))?;
+            &serde_json::to_string(&marker).context("序列化執行中標記失敗")?,
+        )?;
 
         let job = paths
             .dir()

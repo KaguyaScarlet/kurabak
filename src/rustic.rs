@@ -11,7 +11,7 @@ use std::sync::Arc;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::paths::{write_text, JobPaths, Layout};
+use crate::paths::{replace_text, write_text, JobPaths, Layout};
 use crate::process;
 use crate::profile::{Profile, SourcesMissing};
 use crate::report::{self, Reporter, Stream};
@@ -655,13 +655,8 @@ impl Status {
     fn save(paths: &JobPaths, status: &Status) -> Result<()> {
         std::fs::create_dir_all(paths.state_dir())?;
         let text = toml::to_string_pretty(&status)?;
-        // GUI 會在任何時刻讀這個檔：先寫暫存檔再 rename，讀的一方只會看到完整的舊檔或新檔。
-        // Windows 上 std::fs::rename 會覆寫既有檔案（MoveFileExW + MOVEFILE_REPLACE_EXISTING，
-        // 見 std::fs::rename 文件）。
-        let path = Self::path(paths);
-        let tmp = path.with_extension("toml.tmp");
-        write_text(&tmp, &text)?;
-        std::fs::rename(&tmp, &path).with_context(|| format!("寫入 {} 失敗", path.display()))
+        // GUI 會在任何時刻讀這個檔
+        replace_text(&Self::path(paths), &text)
     }
 }
 

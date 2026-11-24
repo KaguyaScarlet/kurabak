@@ -202,6 +202,24 @@ pub fn write_text(path: &Path, text: &str) -> Result<()> {
         .with_context(|| format!("寫入 {} 失敗", path.display()))
 }
 
+/// 以 `text` 取代 `path` 的內容：同目錄暫存檔寫入並 `sync_all` 後再 rename。
+/// 讀的一方只會看到完整的舊檔或新檔，斷電也不會留下空檔。行尾規則同 [`write_text`]。
+pub fn replace_text(path: &Path, text: &str) -> Result<()> {
+    use std::io::Write as _;
+    let dir = path
+        .parent()
+        .ok_or_else(|| anyhow!("{} 沒有上層目錄", path.display()))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)
+        .with_context(|| format!("在 {} 建立暫存檔失敗", dir.display()))?;
+    tmp.write_all(text.replace("\r\n", "\n").as_bytes())
+        .and_then(|()| tmp.as_file().sync_all())
+        .with_context(|| format!("寫入 {} 的暫存檔失敗", path.display()))?;
+    tmp.persist(path)
+        .map_err(|e| e.error)
+        .with_context(|| format!("寫入 {} 失敗", path.display()))?;
+    Ok(())
+}
+
 /// rclone 設定檔的預設位置。
 pub fn rclone_config_path() -> Option<PathBuf> {
     if let Some(v) = std::env::var_os("RCLONE_CONFIG") {
@@ -236,6 +254,21 @@ fn default_rustic_config_dir() -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 失敗代表取代既有檔案後內容不對、行尾沒有轉成 LF，或暫存檔留在目錄裡。
+    #[test]
+    fn replace_text_overwrites_and_leaves_no_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("status.toml");
+        replace_text(&path, "a = 1\r\n").unwrap();
+        replace_text(&path, "b = 2\r\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "b = 2\n");
+        let names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("status.toml")]);
+    }
 
     /// 若有人把 job 目錄的結構改成別的形狀，這個測試會失敗。
     #[test]
