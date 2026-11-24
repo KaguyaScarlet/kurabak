@@ -28,3 +28,11 @@ GUI 上使用者看得到的文字（標籤、按鈕、提示、錯誤訊息、�
 
 - 引號統一用「」。
 - 只寫進 `gui.log` 的訊息不受此限。
+
+## Rust
+
+撰寫或修改 Rust 程式碼時遵循 @RUST.md（原文照錄自 acking-you/agent-kit 的
+`prompts/language-guides/rust/2026-11-09-RUST.md`，本專案的規則與上方開發原則優先）。
+
+- rustic 輸出的路徑（如 `ls --json`）以執行平台的分隔符組成，Windows 上是 `\`；
+  解析前先正規化，並以 `\` 分隔的輸入撰寫測試，因為 macOS 上的整合測試看不出差異。
