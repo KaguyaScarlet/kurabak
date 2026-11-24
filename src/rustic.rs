@@ -297,8 +297,10 @@ impl Rustic {
                     if let Some(t) = &task {
                         t.rustic_line(&line);
                     }
-                    collected.push_str(&line);
-                    collected.push('\n');
+                    if !is_progress_line(&line) {
+                        collected.push_str(&line);
+                        collected.push('\n');
+                    }
                 }
                 collected
             })
@@ -319,8 +321,10 @@ impl Rustic {
                     if let Some(t) = &task {
                         t.rustic_line(&line);
                     }
-                    collected.push_str(&line);
-                    collected.push('\n');
+                    if !is_progress_line(&line) {
+                        collected.push_str(&line);
+                        collected.push('\n');
+                    }
                 }
                 collected
             })
@@ -451,6 +455,11 @@ const QUOTA: &[&str] = &[
 
 fn contains_any(lower: &str, markers: &[&str]) -> bool {
     markers.iter().any(|m| lower.contains(m))
+}
+
+/// `--json-progress` 的進度行。備份期間每秒一行，只即時轉發，不收集進 [`Run`]、不寫進任務 log。
+pub fn is_progress_line(line: &str) -> bool {
+    line.contains(r#"{"message_type":"status""#)
 }
 
 /// 把錯誤翻成一句白話：本工具自己的錯誤依型別辨認，其餘交給 [`explain_failure`]
@@ -719,6 +728,18 @@ mod tests {
         assert!(process::is_aborted(
             &rustic.capture_bytes("dump", &["dump"]).unwrap_err()
         ));
+    }
+
+    /// 失敗代表備份的進度行被收集進 stderr（長時間備份時記憶體隨時間無限增長），
+    /// 或其他行（略過檔案的警告）跟著被丟掉。
+    #[test]
+    fn progress_lines_are_not_collected() {
+        let status = r#"{"message_type":"status","percent_done":0.5}"#;
+        let warn = "[WARN] ignoring error for a.txt: permission denied";
+        let _fake = FakeRustic::new(&[], &[status, warn, status], 0);
+        let (_dir, layout) = job_fixture("j");
+        let run = Rustic::new(&layout, "j").run("backup", &[]).unwrap();
+        assert_eq!(run.stderr, format!("{warn}\n"));
     }
 
     /// 失敗代表任務的 rustic 輸出沒有進任務 log，或又在 state/ 多寫了一份零碎 log。

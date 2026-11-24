@@ -184,7 +184,7 @@ impl TaskRun {
 
     /// rustic 子行程的一行。`--json-progress` 的進度行不寫入 log。
     pub fn rustic_line(&self, line: &str) {
-        if line.contains(r#"{"message_type":"status""#) {
+        if crate::rustic::is_progress_line(line) {
             return;
         }
         self.collect_stats(line);
