@@ -50,7 +50,8 @@ fn write_script(
         body.push_str(&format!("echo {l}\r\n"));
     }
     for l in stderr {
-        body.push_str(&format!("echo {l} 1>&2\r\n"));
+        // 重導向寫在前面：`echo x 1>&2` 會把 `1>&2` 前的空格一起印出
+        body.push_str(&format!(">&2 echo {l}\r\n"));
     }
     body.push_str(&format!("exit /b {exit_code}\r\n"));
     let path = dir.join("rustic.cmd");
