@@ -1,7 +1,7 @@
 //! 快照內容：`rustic ls --json` 的路徑轉換、目錄樹、搜尋與還原目的地。
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 /// ls 的樹狀形式：`/` 分隔、無頭尾分隔符、磁碟代號無冒號（`D:\Abyss` → `D/Abyss`）。
 pub fn to_tree_form(p: &str) -> String {
@@ -42,8 +42,23 @@ pub struct Node {
     pub is_dir: bool,
 }
 
+/// ls 的路徑由 rustic_core 以 `PathBuf::join` 組成（rustic_core 0.13.0 `blob/tree.rs` 的
+/// `NodeStreamer`），分隔符是執行 rustic 的平台的 [`MAIN_SEPARATOR`]，Windows 上為 `\`。
 pub fn build_tree(sources: &[String], ls_json: &[u8]) -> anyhow::Result<SnapshotTree> {
-    let paths: Vec<String> = serde_json::from_slice(ls_json)?;
+    build_tree_with_sep(sources, ls_json, MAIN_SEPARATOR)
+}
+
+fn build_tree_with_sep(
+    sources: &[String],
+    ls_json: &[u8],
+    sep: char,
+) -> anyhow::Result<SnapshotTree> {
+    let mut paths: Vec<String> = serde_json::from_slice(ls_json)?;
+    if sep != '/' {
+        for p in &mut paths {
+            *p = p.replace(sep, "/");
+        }
+    }
     let roots: Vec<String> = sources.iter().map(|s| to_tree_form(s)).collect();
     let mut builders: Vec<Builder> = sources
         .iter()
@@ -264,6 +279,21 @@ mod tests {
         assert_eq!(t.roots[0].name, r"D:\");
         assert_eq!(t.roots[0].children[0].name, "Abyss");
         assert_eq!(t.roots[1].children[0].tree_path, "E/shared/b.txt");
+    }
+
+    /// 失敗代表 Windows 上 ls 輸出的 `\` 路徑沒有轉換，整顆磁碟的快照只顯示 `D:\`
+    /// 而底下沒有任何項目，或資料夾來源的快照被當成沒有檔案。
+    #[test]
+    fn build_tree_accepts_backslash_ls_paths() {
+        let ls = br#"["D","D\\Abyss","D\\Abyss\\a.txt","E","E\\shared","E\\shared\\b.txt"]"#;
+        let t = build_tree_with_sep(&[r"D:\".into(), r"E:\shared".into()], ls, '\\').unwrap();
+        assert!(!t.is_empty());
+        assert_eq!(names(&t.roots[0].children), ["Abyss"]);
+        assert_eq!(
+            t.roots[0].children[0].children[0].tree_path,
+            "D/Abyss/a.txt"
+        );
+        assert_eq!(names(&t.roots[1].children), ["b.txt"]);
     }
 
     /// 失敗代表來源是單一檔案的快照被顯示成「這個快照沒有任何檔案」，
