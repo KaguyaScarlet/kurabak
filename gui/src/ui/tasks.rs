@@ -815,11 +815,10 @@ impl TasksView {
             Some(Err(e)) => (e.clone(), theme.danger),
             None => ("—".to_string(), theme.muted_foreground),
         };
-        let (result_label, result) = match it.kind {
-            TaskKind::Verify => ("結果", it.summary.clone()),
-            TaskKind::Init | TaskKind::Backup | TaskKind::Maintain => {
-                ("新增資料", it.added.clone())
-            }
+        let result = match it.kind {
+            TaskKind::Verify => Some(("結果", it.summary.clone())),
+            TaskKind::Backup => Some(("新增資料", it.added.clone())),
+            TaskKind::Init | TaskKind::Maintain => None,
         };
         let muted = theme.muted_foreground;
         let pair = |label: &'static str, value: String, color: Hsla| {
@@ -859,7 +858,9 @@ impl TasksView {
                     .gap_4()
                     .items_start()
                     .child(pair("來源", source, source_color))
-                    .child(pair(result_label, result.unwrap_or_else(|| "—".into()), fg)),
+                    .children(
+                        result.map(|(label, v)| pair(label, v.unwrap_or_else(|| "—".into()), fg)),
+                    ),
             );
         let can_retry = is_failure(it.state);
         // 任務紀錄不知道是哪個程式啟動的；同一個 job 正在跑同種的 GUI 作業，就當成是它。
