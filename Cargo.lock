@@ -8569,6 +8569,7 @@ dependencies = [
  "anyhow",
  "bytesize",
  "directories",
+ "dunce",
  "getrandom 0.3.4",
  "jiff",
  "rustic-rs",

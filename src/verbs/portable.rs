@@ -148,7 +148,7 @@ fn normalize(path: &Path) -> PathBuf {
     let mut rest: Vec<std::ffi::OsString> = Vec::new();
     let mut cur = path.to_path_buf();
     loop {
-        if let Ok(real) = std::fs::canonicalize(&cur) {
+        if let Ok(real) = dunce::canonicalize(&cur) {
             return rest.iter().rev().fold(real, |acc, c| acc.join(c));
         }
         match (cur.file_name().map(|n| n.to_os_string()), cur.parent()) {

@@ -634,19 +634,8 @@ fn sample_files(sources: &[String], want: usize, max_size: u64) -> Vec<PathBuf> 
 /// 區分大小寫（blob/tree.rs 的 `Tree::node_from_path`）。profile 寫 `D:\abyss`、
 /// 磁碟上是 `D:\Abyss` 時，不先換掉就一個檔案都取不到。
 fn canonical_source(source: &str) -> PathBuf {
-    match std::fs::canonicalize(source) {
-        Ok(p) => strip_verbatim(p),
-        Err(_) => PathBuf::from(source),
-    }
-}
-
-/// `std::fs::canonicalize` 在 Windows 上回傳 `\\?\D:\…`，去掉前綴讓輸出與快照路徑同形。
-fn strip_verbatim(path: PathBuf) -> PathBuf {
-    let s = path.to_string_lossy().into_owned();
-    match s.strip_prefix(r"\\?\") {
-        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
-        _ => path,
-    }
+    // dunce 去掉 Windows 的 `\\?\` 前綴，輸出才與快照路徑同形
+    dunce::canonicalize(source).unwrap_or_else(|_| PathBuf::from(source))
 }
 
 #[cfg(test)]
@@ -672,22 +661,6 @@ mod tests {
         assert!(remove_job(&layout, "j").is_err());
     }
 
-    /// 前綴沒去掉時，verify 印出的路徑和 `rustic ls` 對不上；UNC 被誤砍則路徑壞掉。
-    #[test]
-    fn strip_verbatim_only_touches_disk_prefixes() {
-        assert_eq!(
-            strip_verbatim(PathBuf::from(r"\\?\D:\Abyss")),
-            PathBuf::from(r"D:\Abyss")
-        );
-        assert_eq!(
-            strip_verbatim(PathBuf::from(r"\\?\UNC\nas\share")),
-            PathBuf::from(r"\\?\UNC\nas\share")
-        );
-        assert_eq!(
-            strip_verbatim(PathBuf::from("/home/u")),
-            PathBuf::from("/home/u")
-        );
-    }
     /// init 參數一旦傳錯，repo 就得整個重建才改得回來。
     #[test]
     fn init_args_map_every_field_to_its_rustic_flag() {

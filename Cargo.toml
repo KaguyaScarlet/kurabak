@@ -26,6 +26,7 @@ toml_edit = "0.25"
 bytesize = "2"
 zip = { version = "9", default-features = false }
 tempfile = "3"
+dunce = "1"
 
 [target.'cfg(windows)'.dependencies]
 # 0.61 的 rust-version 為 1.71
