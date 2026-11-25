@@ -155,7 +155,7 @@ fn op_kind(kind: TaskKind) -> OpKind {
 }
 
 fn now() -> DateTime {
-    jiff::Zoned::now().datetime()
+    jiff::ZonedDateTime::now().datetime()
 }
 
 /// `helper.toml` 的修改時間（本機時間）；任一步讀不到時 None。
@@ -165,7 +165,10 @@ fn helper_mtime(paths: &rustic_helper::paths::JobPaths) -> Option<DateTime> {
         .modified()
         .ok()?;
     let ts = jiff::Timestamp::try_from(modified).ok()?;
-    Some(ts.to_zoned(jiff::tz::TimeZone::system()).datetime())
+    Some(
+        ts.to_zoned_datetime(jiff::tz::TimeZone::system())
+            .datetime(),
+    )
 }
 
 /// 一次 tick 在背景讀到的資料。

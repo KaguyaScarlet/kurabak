@@ -111,7 +111,7 @@ fn jump_for(state: TaskState) -> Jump {
 }
 
 fn now() -> DateTime {
-    jiff::Zoned::now().datetime()
+    jiff::ZonedDateTime::now().datetime()
 }
 
 /// 一個 job 的備份來源；讀不到 rustic profile 時是錯誤訊息。

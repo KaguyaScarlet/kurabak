@@ -37,7 +37,7 @@ impl SnapshotInfo {
     pub fn local_time(&self) -> String {
         match self.time.parse::<jiff::Timestamp>() {
             Ok(t) => t
-                .to_zoned(jiff::tz::TimeZone::system())
+                .to_zoned_datetime(jiff::tz::TimeZone::system())
                 .strftime("%Y-%m-%d %H:%M")
                 .to_string(),
             Err(_) => self.time.clone(),

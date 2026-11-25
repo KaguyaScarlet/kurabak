@@ -57,7 +57,7 @@ pub struct Overview {
 }
 
 fn now() -> DateTime {
-    jiff::Zoned::now().datetime()
+    jiff::ZonedDateTime::now().datetime()
 }
 
 /// 「下次備份」欄的語氣、短文字，以及放在 tooltip 的完整說明（[`slot_text`]）。

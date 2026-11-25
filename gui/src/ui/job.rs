@@ -123,7 +123,7 @@ impl EditState {
 }
 
 fn now() -> DateTime {
-    jiff::Zoned::now().datetime()
+    jiff::ZonedDateTime::now().datetime()
 }
 
 /// 頁面上方錯誤面板的內容，每項一句；`history_file` 用來指出無法解析的歷程在哪裡。

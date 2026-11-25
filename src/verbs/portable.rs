@@ -118,7 +118,7 @@ pub fn export_to(layout: &Layout, name: &str, dir: &Path) -> Result<PathBuf> {
         .into_iter()
         .map(|(n, p)| (format!("{name}/{n}"), p))
         .collect();
-    let now = jiff::Zoned::now();
+    let now = jiff::ZonedDateTime::now();
     let archive = build_zip(&members, &now)?;
 
     std::fs::create_dir_all(dir).with_context(|| format!("建立 {} 失敗", dir.display()))?;
@@ -325,7 +325,7 @@ fn has_remote_section(conf: &str, remote: &str) -> bool {
 }
 
 /// 不壓縮（stored）：成員都是幾 KB 的文字檔，且省下壓縮演算法的依賴。
-fn build_zip(members: &[(String, PathBuf)], now: &jiff::Zoned) -> Result<Vec<u8>> {
+fn build_zip(members: &[(String, PathBuf)], now: &jiff::ZonedDateTime) -> Result<Vec<u8>> {
     let mut options =
         zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     if let Ok(t) = zip::DateTime::from_date_and_time(
@@ -371,7 +371,7 @@ mod tests {
         std::fs::write(&f, b"hello").unwrap();
         let bytes = build_zip(
             &[("d-drive/helper.toml".to_string(), f)],
-            &jiff::Zoned::now(),
+            &jiff::ZonedDateTime::now(),
         )
         .unwrap();
 

@@ -342,7 +342,7 @@ impl OpsState {
         let Some(layout) = self.layout.clone() else {
             return Err("找不到資料目錄，無法執行".into());
         };
-        let started = jiff::Zoned::now().datetime();
+        let started = jiff::ZonedDateTime::now().datetime();
         self.ops.start_export(&job, started).map_err(String::from)?;
         cx.notify();
         let rx = match actions::spawn_export(layout, job.clone(), dir) {
@@ -422,7 +422,7 @@ impl OpsState {
         let Some(layout) = self.layout.clone() else {
             return Err("找不到資料目錄，無法執行".into());
         };
-        let started = jiff::Zoned::now().datetime();
+        let started = jiff::ZonedDateTime::now().datetime();
         let cancel = self.ops.start(&job, kind, started).map_err(String::from)?;
         cx.notify();
         let rx = match spawn(layout, job.clone(), cancel) {
@@ -457,7 +457,7 @@ impl OpsState {
     }
 
     fn on_event(&mut self, job: &str, ev: OpEvent, cx: &mut Context<Self>) {
-        let at = jiff::Zoned::now().datetime();
+        let at = jiff::ZonedDateTime::now().datetime();
         if let Some(ev) = self.ops.apply(job, ev, at) {
             cx.emit(ev);
         }

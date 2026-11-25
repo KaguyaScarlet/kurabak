@@ -56,7 +56,9 @@ pub struct TaskRun {
 }
 
 fn stamp_now() -> String {
-    jiff::Zoned::now().strftime(CLOCK_FORMAT).to_string()
+    jiff::ZonedDateTime::now()
+        .strftime(CLOCK_FORMAT)
+        .to_string()
 }
 
 impl TaskRun {
@@ -69,7 +71,7 @@ impl TaskRun {
         std::fs::create_dir_all(&running_dir)
             .with_context(|| format!("建立目錄 {} 失敗", running_dir.display()))?;
 
-        let now = jiff::Zoned::now();
+        let now = jiff::ZonedDateTime::now();
         let base = format!("{}-{}", kind.as_str(), now.strftime(ID_TIME_FORMAT));
         // id 不得重複：log 被清理後檔名會空出來，但歷程裡還有同 id 的紀錄，
         // 且 running() 若剛好鎖到舊任務已被刪除的鎖檔，會把同 id 的新任務標記當殘留，記一筆異常中斷。
@@ -276,7 +278,7 @@ impl TaskRun {
                 id: self.id.clone(),
                 kind: self.kind,
                 started: self.started.clone(),
-                finished: jiff::Zoned::now().strftime(TIME_FORMAT).to_string(),
+                finished: jiff::ZonedDateTime::now().strftime(TIME_FORMAT).to_string(),
                 result: res,
                 reason,
                 error,
@@ -392,7 +394,7 @@ pub fn running(paths: &JobPaths) -> Result<Vec<RunningTask>> {
             let log_path = paths.dir().join(&t.log);
             let finished = mtime_string(&log_path).unwrap_or_else(|| {
                 mtime_string(&path)
-                    .unwrap_or_else(|| jiff::Zoned::now().strftime(TIME_FORMAT).to_string())
+                    .unwrap_or_else(|| jiff::ZonedDateTime::now().strftime(TIME_FORMAT).to_string())
             });
             let rec = TaskRecord {
                 id: t.id.clone(),
@@ -435,7 +437,7 @@ fn mtime_string(path: &std::path::Path) -> Option<String> {
     let t = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
     let zoned = jiff::Timestamp::try_from(t)
         .ok()?
-        .to_zoned(jiff::tz::TimeZone::system());
+        .to_zoned_datetime(jiff::tz::TimeZone::system());
     Some(zoned.strftime(TIME_FORMAT).to_string())
 }
 

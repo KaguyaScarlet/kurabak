@@ -165,7 +165,7 @@ fn purge_expired(paths: &JobPaths) -> Result<()> {
 
 /// 「現在 − [`KEEP_DAYS`] 天」，格式與 `finished` 相同，可直接以字串比較先後。
 fn cutoff_string() -> Result<String> {
-    let t = jiff::Zoned::now()
+    let t = jiff::ZonedDateTime::now()
         .checked_sub(Span::new().days(KEEP_DAYS))
         .context("計算歷程保留期限失敗")?;
     Ok(t.strftime(TIME_FORMAT).to_string())
@@ -197,7 +197,7 @@ pub fn ensure_start(paths: &JobPaths) -> Result<String> {
     std::fs::create_dir_all(paths.state_dir())
         .with_context(|| format!("建立目錄 {} 失敗", paths.state_dir().display()))?;
     let file = paths.history_start_file();
-    let now = jiff::Zoned::now().strftime(TIME_FORMAT).to_string();
+    let now = jiff::ZonedDateTime::now().strftime(TIME_FORMAT).to_string();
     // create_new：兩個行程同時初始化時，只有一個寫得進去，另一個讀回對方寫的值。
     match OpenOptions::new().write(true).create_new(true).open(&file) {
         Ok(mut f) => {
@@ -243,7 +243,7 @@ mod tests {
     }
 
     fn days_ago(n: i64) -> String {
-        jiff::Zoned::now()
+        jiff::ZonedDateTime::now()
             .checked_sub(Span::new().days(n))
             .unwrap()
             .strftime(TIME_FORMAT)

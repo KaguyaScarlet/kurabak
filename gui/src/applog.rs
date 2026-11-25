@@ -35,7 +35,7 @@ pub fn line(text: &str) {
     else {
         return;
     };
-    let now = jiff::Zoned::now().strftime("%Y-%m-%d %H:%M:%S");
+    let now = jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S");
     let _ = writeln!(f, "{now} {text}");
 }
 

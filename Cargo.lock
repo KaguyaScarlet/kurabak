@@ -2058,37 +2058,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "defmt"
-version = "1.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2953bfe4f93bbd20cc71198842756f77d161884c99ebbabc41d80231ded88d1"
-dependencies = [
- "bitflags 1.3.2",
- "defmt-macros",
-]
-
-[[package]]
-name = "defmt-macros"
-version = "1.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bad9c72e7ca2137e0dc3813245a0d282fd6daad32fd800af018306a9169b5fe8"
-dependencies = [
- "defmt-parser",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "defmt-parser"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10d60334b3b2e7c9d91ef8150abfb6fa4c1c39ebbcf4a81c2e346aad939fee3e"
-dependencies = [
- "thiserror 2.0.20",
-]
-
-[[package]]
 name = "deltae"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4982,13 +4951,12 @@ dependencies = [
 
 [[package]]
 name = "jiff"
-version = "0.2.35"
+version = "0.2.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "668b7183bd07af9a4885f5c35b0cc5c83c4607a913c16b7e17291832910d2dcc"
+checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
 dependencies = [
- "defmt",
- "jiff-core 0.1.0",
- "jiff-static 0.2.35",
+ "jiff-core 0.1.8",
+ "jiff-static 0.2.46",
  "jiff-tzdb-platform 0.1.3",
  "js-sys",
  "log",
@@ -5019,11 +4987,10 @@ dependencies = [
 
 [[package]]
 name = "jiff-core"
-version = "0.1.0"
+version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7feca88439efe53da3754500c1851dedf3cb36c524dd5cf8225cc0794de95d09"
+checksum = "e599b80292e597019b8b3e392de3f4bea2959ddfb8c7dff60e035e9e311a2c1b"
 dependencies = [
- "defmt",
  "log",
 ]
 
@@ -5038,11 +5005,11 @@ dependencies = [
 
 [[package]]
 name = "jiff-static"
-version = "0.2.35"
+version = "0.2.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3a69dcb3a21cfb32ce1cd056169337ca284af0766dd766e7878819b251a49204"
+checksum = "c7b1af7547d47354bc438d797e3854601bde8f8d185780c5ba4ab27afa54f1ba"
 dependencies = [
- "jiff-core 0.1.0",
+ "jiff-core 0.1.8",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -6595,7 +6562,7 @@ dependencies = [
  "bytes",
  "futures",
  "http",
- "jiff 0.2.35",
+ "jiff 0.2.46",
  "log",
  "md-5 0.11.0",
  "percent-encoding",
@@ -8595,7 +8562,7 @@ dependencies = [
  "hex",
  "hmac 0.13.0",
  "http",
- "jiff 0.2.35",
+ "jiff 0.2.46",
  "log",
  "mea",
  "percent-encoding",
@@ -8948,7 +8915,7 @@ dependencies = [
  "directories",
  "dunce",
  "getrandom 0.3.4",
- "jiff 0.2.35",
+ "jiff 1.0.3",
  "rustic-rs",
  "rustic_core",
  "serde",
@@ -8969,7 +8936,7 @@ dependencies = [
  "embed-resource",
  "gethostname",
  "gpui-kit",
- "jiff 0.2.35",
+ "jiff 1.0.3",
  "png 0.18.1",
  "rustic-helper",
  "serde",
@@ -9016,7 +8983,7 @@ dependencies = [
  "jaq-core",
  "jaq-json",
  "jaq-std",
- "jiff 0.2.35",
+ "jiff 0.2.46",
  "libc",
  "log",
  "log4rs",
@@ -9058,7 +9025,7 @@ dependencies = [
  "derive_setters",
  "displaydoc",
  "hex",
- "jiff 0.2.35",
+ "jiff 0.2.46",
  "log",
  "opendal",
  "rand 0.10.2",
@@ -9111,7 +9078,7 @@ dependencies = [
  "ignore",
  "integer-sqrt",
  "itertools 0.15.0",
- "jiff 0.2.35",
+ "jiff 0.2.46",
  "log",
  "nix 0.31.3",
  "pariter",
@@ -9621,7 +9588,7 @@ dependencies = [
  "hex",
  "indexmap 1.9.3",
  "indexmap 2.14.2",
- "jiff 0.2.35",
+ "jiff 0.2.46",
  "schemars 0.9.0",
  "schemars 1.2.2",
  "serde_core",
@@ -12954,7 +12921,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "indexmap 2.14.2",
- "jiff 0.2.35",
+ "jiff 0.2.46",
  "memchr",
  "typed-path 0.12.3",
  "zopfli",

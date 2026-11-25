@@ -147,7 +147,7 @@ pub struct WizardView {
 }
 
 fn now() -> DateTime {
-    jiff::Zoned::now().datetime()
+    jiff::ZonedDateTime::now().datetime()
 }
 
 impl WizardView {
