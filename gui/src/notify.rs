@@ -1,4 +1,7 @@
-//! 系統通知：本程式執行的備份、維護失敗（設計 §3.3），以及第一次關閉主視窗的提示（設計 §3.1）。
+//! 通知：本程式執行的備份、維護失敗（設計 §3.3），以及第一次關閉主視窗的提示（設計 §3.1）。
+//! 失敗通知送往每個已啟用的管道：Windows 通知一律送，[`telegram`] 有設定才送。
+
+pub mod telegram;
 
 use jiff::civil::DateTime;
 use rustic_helper::history::{TaskKind, TaskRecord};
@@ -11,14 +14,17 @@ pub const CLOSE_HINT_BODY: &str = "排程將照常執行。如需結束程式，
 /// 與 lib 的 `history::TIME_FORMAT` 相同（lib 未公開）。
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 
-/// 只有備份、維護、init 失敗要通知；verify、空間用量、沿用、移除、離線保存不通知（後三者是
-/// 使用者當下按的，失敗顯示在提示列）。回傳該操作寫進歷程的任務種類。
+/// 只有備份、維護失敗要通知。回傳該操作寫進歷程的任務種類。
 pub fn notified_kind(kind: OpKind) -> Option<TaskKind> {
     match kind {
         OpKind::Backup => Some(TaskKind::Backup),
         OpKind::Maintain => Some(TaskKind::Maintain),
-        OpKind::Init => Some(TaskKind::Init),
-        OpKind::Verify | OpKind::Usage | OpKind::Adopt | OpKind::Remove | OpKind::Export => None,
+        OpKind::Init
+        | OpKind::Verify
+        | OpKind::Usage
+        | OpKind::Adopt
+        | OpKind::Remove
+        | OpKind::Export => None,
     }
 }
 
@@ -219,11 +225,12 @@ mod tests {
         );
     }
 
-    /// 失敗代表 verify 或空間用量失敗也會發通知，或備份、維護失敗不通知。
+    /// 失敗代表 init、verify 等失敗也會發通知，或備份、維護失敗不通知。
     #[::core::prelude::v1::test]
     fn only_backup_and_maintain_notify() {
         assert_eq!(notified_kind(OpKind::Backup), Some(TaskKind::Backup));
         assert_eq!(notified_kind(OpKind::Maintain), Some(TaskKind::Maintain));
+        assert_eq!(notified_kind(OpKind::Init), None);
         assert_eq!(notified_kind(OpKind::Verify), None);
         assert_eq!(notified_kind(OpKind::Usage), None);
         assert_eq!(notified_kind(OpKind::Adopt), None);

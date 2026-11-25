@@ -1,6 +1,7 @@
-//! 設定畫面：登入時啟動、深色模式。
+//! 設定畫面：登入時啟動、深色模式、Telegram 通知。
 
 use gpui_kit::component::button::*;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -8,6 +9,8 @@ use gpui_kit::*;
 
 use crate::app::{self, AppState};
 use crate::autostart;
+use crate::notify::telegram;
+use crate::settings::Telegram;
 use crate::ui::{NavEvent, Screen};
 
 impl EventEmitter<NavEvent> for SettingsView {}
@@ -15,11 +18,79 @@ impl EventEmitter<NavEvent> for SettingsView {}
 pub struct SettingsView {
     /// 這次切換開關失敗的原因
     error: Option<String>,
+    tg_token: Entity<InputState>,
+    tg_chat: Entity<InputState>,
+    /// 最近一次儲存或測試的結果：Ok 為成功訊息，Err 為失敗原因
+    tg_status: Option<Result<String, String>>,
+    tg_testing: bool,
 }
 
 impl SettingsView {
-    pub fn new(_window: &mut Window, _cx: &mut Context<Self>) -> Self {
-        Self { error: None }
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let tg = cx.global::<AppState>().settings.telegram.clone();
+        let tg_token = cx.new(|cx| {
+            InputState::new(window, cx)
+                .masked(true)
+                .default_value(tg.bot_token)
+        });
+        let tg_chat = cx.new(|cx| InputState::new(window, cx).default_value(tg.chat_id));
+        Self {
+            error: None,
+            tg_token,
+            tg_chat,
+            tg_status: None,
+            tg_testing: false,
+        }
+    }
+
+    fn telegram_input(&self, cx: &App) -> Telegram {
+        Telegram {
+            bot_token: self.tg_token.read(cx).value().trim().to_string(),
+            chat_id: self.tg_chat.read(cx).value().trim().to_string(),
+        }
+    }
+
+    fn save_telegram(&mut self, cx: &mut Context<Self>) {
+        let tg = self.telegram_input(cx);
+        let saved = if tg.enabled() {
+            "已儲存，備份或維護失敗時將傳送 Telegram 訊息"
+        } else {
+            "已儲存，Bot Token 或 Chat ID 未填寫，將不傳送 Telegram 訊息"
+        };
+        self.tg_status = Some(app::set_telegram(tg, cx).map(|()| saved.to_string()));
+        cx.notify();
+    }
+
+    /// 以輸入框目前的值傳送，不需先儲存。
+    fn test_telegram(&mut self, cx: &mut Context<Self>) {
+        let tg = self.telegram_input(cx);
+        if !tg.enabled() {
+            self.tg_status = Some(Err("請填寫 Bot Token 與 Chat ID".to_string()));
+            cx.notify();
+            return;
+        }
+        self.tg_testing = true;
+        self.tg_status = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_spawn(async move {
+                    let text =
+                        telegram::message("rustic-helper 測試訊息", "Telegram 通知設定正確。");
+                    telegram::send(&tg, &text)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.tg_testing = false;
+                this.tg_status = Some(
+                    res.map(|()| "測試訊息已送出".to_string())
+                        .map_err(|e| format!("測試訊息傳送失敗：{e:#}")),
+                );
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn toggle(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -96,6 +167,56 @@ impl Render for SettingsView {
                     }),
             );
 
+        let field = |label: &'static str, input: Input| {
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(div().w(rems(6.)).flex_shrink_0().child(label))
+                .child(div().w(rems(28.)).child(input))
+        };
+        let telegram_section = v_flex()
+            .gap_2()
+            .pt_3()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Telegram 通知"),
+            )
+            .child(div().text_color(muted).child(
+                "備份或維護失敗時，除 Windows 通知外另傳送 Telegram 訊息。兩欄皆留空即停用。",
+            ))
+            .child(field("Bot Token", Input::new(&self.tg_token).mask_toggle()))
+            .child(field("Chat ID", Input::new(&self.tg_chat)))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        Button::new("tg-save")
+                            .small()
+                            .primary()
+                            .label("儲存")
+                            .on_click(cx.listener(|t, _, _, cx| t.save_telegram(cx))),
+                    )
+                    .child(
+                        Button::new("tg-test")
+                            .small()
+                            .label(if self.tg_testing {
+                                "傳送中…"
+                            } else {
+                                "傳送測試訊息"
+                            })
+                            .disabled(self.tg_testing)
+                            .on_click(cx.listener(|t, _, _, cx| t.test_telegram(cx))),
+                    )
+                    .when_some(self.tg_status.clone(), |r, s| match s {
+                        Ok(m) => r.child(div().text_color(muted).child(m)),
+                        Err(e) => r.child(div().text_color(danger).child(e)),
+                    }),
+            );
+
         v_flex()
             .size_full()
             .bg(cx.theme().background)
@@ -108,6 +229,7 @@ impl Render for SettingsView {
                     .gap_3()
                     .child(row)
                     .child(dark_row)
+                    .child(telegram_section)
                     .when_some(load_error, |v, e| {
                         v.child(
                             div()

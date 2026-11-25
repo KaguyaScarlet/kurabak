@@ -16,6 +16,8 @@ pub struct Settings {
     pub close_hint_shown: bool,
     /// 使用深色主題。
     pub dark_mode: bool,
+    /// 備份、維護失敗時另送 Telegram 訊息。
+    pub telegram: Telegram,
 }
 
 impl Default for Settings {
@@ -24,7 +26,22 @@ impl Default for Settings {
             autostart: true,
             close_hint_shown: false,
             dark_mode: false,
+            telegram: Telegram::default(),
         }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(default)]
+pub struct Telegram {
+    pub bot_token: String,
+    pub chat_id: String,
+}
+
+impl Telegram {
+    /// 兩欄都填了才送。
+    pub fn enabled(&self) -> bool {
+        !self.bot_token.trim().is_empty() && !self.chat_id.trim().is_empty()
     }
 }
 
@@ -57,7 +74,7 @@ pub fn save(root: &Path, s: &Settings) -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
-    /// 失敗代表第一次使用時登入時啟動沒有預設開啟，或設定存不回去。
+    /// 失敗代表第一次使用時登入時啟動沒有預設開啟、未填 Telegram 卻視為啟用，或設定存不回去。
     #[::core::prelude::v1::test]
     fn settings_default_and_round_trip() {
         let dir = tempfile::tempdir().unwrap();
@@ -66,13 +83,19 @@ mod tests {
             autostart: true,
             close_hint_shown: false,
             dark_mode: false,
+            telegram: Telegram::default(),
         };
         assert_eq!(load(root).unwrap(), default);
+        assert!(!default.telegram.enabled());
 
         let changed = Settings {
             autostart: false,
             close_hint_shown: true,
             dark_mode: true,
+            telegram: Telegram {
+                bot_token: "123:abc".into(),
+                chat_id: "-100".into(),
+            },
         };
         save(root, &changed).unwrap();
         assert_eq!(load(root).unwrap(), changed);
@@ -85,7 +108,8 @@ mod tests {
             Settings {
                 autostart: true,
                 close_hint_shown: true,
-                dark_mode: false
+                dark_mode: false,
+                telegram: Telegram::default(),
             }
         );
 

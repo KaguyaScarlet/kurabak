@@ -13,7 +13,7 @@ use crate::applog;
 use crate::autostart;
 use crate::instance::Primary;
 use crate::notify;
-use crate::settings::{self, Settings};
+use crate::settings::{self, Settings, Telegram};
 use crate::theme;
 use crate::tray::{self, Tray};
 use crate::ui::ops::OpsEvent;
@@ -169,6 +169,24 @@ pub fn set_dark_mode(dark: bool, cx: &mut App) -> Result<(), String> {
     })
 }
 
+/// 設定畫面儲存 Telegram 設定：立即生效；存檔失敗（或設定檔讀不到而不寫回）時本次執行仍有效，
+/// 原因回傳給畫面顯示。
+pub fn set_telegram(telegram: Telegram, cx: &mut App) -> Result<(), String> {
+    let state = cx.global_mut::<AppState>();
+    state.settings.telegram = telegram;
+    if state.settings_error.is_some() {
+        return Err("設定檔無法讀取，本次設定將不會保存".to_string());
+    }
+    let Some(root) = state.layout.as_ref().map(|l| l.root().to_path_buf()) else {
+        return Err("找不到資料目錄，本次設定將不會保存".to_string());
+    };
+    settings::save(&root, &state.settings).map_err(|e| {
+        let msg = format!("無法儲存設定：{e:#}");
+        applog::line(&msg);
+        msg
+    })
+}
+
 /// 建立工作列圖示並保存在 [`AppState`]。失敗時關閉視窗後就無法再叫出視窗，
 /// 所以除了寫 `gui.log`，也在總覽頂端顯示。
 pub fn install_tray(cx: &mut App) {
@@ -244,6 +262,10 @@ fn notify_failure(ev: &OpsEvent, tx: &Sender<Screen>, cx: &mut App) {
     });
     if let Err(e) = notify::show(&title, &body, Some(on_click)) {
         applog::line(&format!("無法顯示通知「{title}」：{e:#}"));
+    }
+    let telegram = &cx.global::<AppState>().settings.telegram;
+    if telegram.enabled() {
+        notify::telegram::spawn(telegram.clone(), notify::telegram::message(&title, &body));
     }
 }
 
