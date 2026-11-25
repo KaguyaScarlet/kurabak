@@ -331,7 +331,7 @@ pub fn show_main_window(cx: &mut App) {
         return;
     }
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(size(px(1360.), px(880.)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(1360.), px(880.)), cx)),
         titlebar: Some(TitlebarOptions {
             title: Some("rustic-helper".into()),
             ..Default::default()

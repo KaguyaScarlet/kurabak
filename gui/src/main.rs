@@ -422,7 +422,7 @@ fn show_error_and_quit(message: &'static str, detail: String) {
             gpui_kit::init(cx);
             theme::init(false, cx);
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::centered(size(px(480.), px(240.)), cx)),
+                window_bounds: Some(WindowBounds::centered(None, size(px(480.), px(240.)), cx)),
                 titlebar: Some(TitlebarOptions {
                     title: Some("rustic-helper".into()),
                     ..Default::default()
