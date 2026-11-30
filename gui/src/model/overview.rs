@@ -328,11 +328,11 @@ impl JobRow {
 /// 總覽頂端的摘要；全部正常時為 `None`，不顯示。排程器異常優先於 job 的異常（設計 §3.5）。
 pub fn summary_text(scheduler: Result<(), String>, rows: &[JobRow]) -> Option<String> {
     if let Err(e) = scheduler {
-        return Some(format!("✘ 排程器異常：{e}"));
+        return Some(format!("排程器異常：{e}"));
     }
     match rows.iter().filter(|r| r.abnormal()).count() {
         0 => None,
-        bad => Some(format!("✘ {bad} 個任務異常")),
+        bad => Some(format!("{bad} 個任務異常")),
     }
 }
 
@@ -1136,15 +1136,15 @@ mod tests {
         assert_eq!(summary_text(Ok(()), std::slice::from_ref(&ok)), None);
         assert_eq!(
             summary_text(Ok(()), &[ok.clone(), bad.clone()]),
-            Some("✘ 1 個任務異常".into())
+            Some("1 個任務異常".into())
         );
         assert_eq!(
             summary_text(Err("排程器沒有回應".into()), std::slice::from_ref(&ok)),
-            Some("✘ 排程器異常：排程器沒有回應".into())
+            Some("排程器異常：排程器沒有回應".into())
         );
         assert_eq!(
             summary_text(Err("排程器沒有回應".into()), &[ok, bad]),
-            Some("✘ 排程器異常：排程器沒有回應".into())
+            Some("排程器異常：排程器沒有回應".into())
         );
     }
 }

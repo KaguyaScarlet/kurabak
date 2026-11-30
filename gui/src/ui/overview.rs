@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::*;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
@@ -534,20 +535,11 @@ impl Overview {
 
     fn summary(&self, cx: &App) -> Option<Div> {
         let text = summary_text(scheduler::health(cx), &self.rows)?;
-        let color = cx.theme().danger;
         Some(
             div()
                 .mx_3()
                 .mt_3()
-                .px_4()
-                .py_2p5()
-                .rounded_lg()
-                .border_1()
-                .border_color(color.opacity(0.35))
-                .font_weight(FontWeight::SEMIBOLD)
-                .bg(color.opacity(0.13))
-                .text_color(color)
-                .child(text),
+                .child(Alert::error("summary", text).font_weight(FontWeight::SEMIBOLD)),
         )
     }
 }
