@@ -10,6 +10,7 @@ mod settings;
 mod theme;
 mod tray;
 mod ui;
+mod update;
 
 use std::cell::Cell;
 use std::rc::Rc;

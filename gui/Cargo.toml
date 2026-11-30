@@ -19,6 +19,9 @@ png = "0.18"
 toml = "0.9"
 ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 gethostname = "1"
+# 1.0.28 的 rust-version 為 1.68
+semver = "1"
+sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 # 0.56 的 rust-version 為 1.60；登錄只在 Windows 上存取
