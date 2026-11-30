@@ -332,7 +332,7 @@ pub fn summary_text(scheduler: Result<(), String>, rows: &[JobRow]) -> Option<St
     }
     match rows.iter().filter(|r| r.abnormal()).count() {
         0 => None,
-        bad => Some(format!("✘ {bad} 個 job 異常（共 {} 個）", rows.len())),
+        bad => Some(format!("✘ {bad} 個 job 異常")),
     }
 }
 
@@ -1136,7 +1136,7 @@ mod tests {
         assert_eq!(summary_text(Ok(()), std::slice::from_ref(&ok)), None);
         assert_eq!(
             summary_text(Ok(()), &[ok.clone(), bad.clone()]),
-            Some("✘ 1 個 job 異常（共 2 個）".into())
+            Some("✘ 1 個 job 異常".into())
         );
         assert_eq!(
             summary_text(Err("排程器沒有回應".into()), std::slice::from_ref(&ok)),
