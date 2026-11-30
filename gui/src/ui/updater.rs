@@ -404,6 +404,26 @@ pub fn tone(status: &Status) -> (Tone, &'static str) {
     }
 }
 
+/// 實心按鈕。不用 gpui-component 的 `Button`：它的自訂樣式只用兩成的顏色當底色
+/// （gpui-component 0.11.0 `src/button/button.rs` 的 `bg_color`），而 `primary` 在預設主題是黑色。
+fn solid_button(
+    id: &'static str,
+    label: &'static str,
+    color: Hsla,
+    radius: Pixels,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .rounded(radius)
+        .bg(color)
+        .text_color(gpui_kit::white())
+        .cursor_pointer()
+        .hover(move |s| s.bg(color.opacity(0.85)))
+        .active(move |s| s.bg(color.opacity(0.7)))
+        .child(label)
+}
+
 /// 頁腳高度；卡片疊在它上方。
 const FOOTER_HEIGHT: f32 = 2.;
 
@@ -421,22 +441,9 @@ pub fn render_footer(cx: &mut App) -> AnyElement {
         Tone::Danger => cx.theme().red,
     };
     let theme = cx.theme();
-    // 實心按鈕自己畫：gpui-component 的自訂按鈕樣式只用兩成的顏色當底色
-    // （gpui-component 0.11.0 `src/button/button.rs` 的 `bg_color`），在淡色標籤上看不出來。
     let radius = theme.radius;
-    let solid = move |id: &'static str, label: &'static str| {
-        div()
-            .id(id)
-            .flex_shrink_0()
-            .px_2()
-            .rounded(radius)
-            .bg(color)
-            .text_color(gpui_kit::white())
-            .cursor_pointer()
-            .hover(move |s| s.bg(color.opacity(0.85)))
-            .active(move |s| s.bg(color.opacity(0.7)))
-            .child(label)
-    };
+    let solid =
+        move |id: &'static str, label: &'static str| solid_button(id, label, color, radius).px_2();
     let badge = shown.map(|(text, action)| {
         h_flex()
             .min_w_0()
@@ -501,6 +508,8 @@ pub fn render_card(cx: &mut App) -> Option<AnyElement> {
     let release = release.clone();
     let (later, now) = (updater.clone(), updater.clone());
     let html_url = release.html_url.clone();
+    // 與頁腳「有新版本」標籤同色
+    let accent = cx.theme().blue;
     let card = v_flex()
         .absolute()
         .right_3()
@@ -540,10 +549,11 @@ pub fn render_card(cx: &mut App) -> Option<AnyElement> {
                         .on_click(move |_, _, cx| later.update(cx, |u, cx| u.dismiss(cx))),
                 )
                 .child(
-                    Button::new("card-update")
-                        .small()
-                        .primary()
-                        .label("立即更新")
+                    solid_button("card-update", "立即更新", accent, cx.theme().radius)
+                        .h_6()
+                        .px_3()
+                        .flex()
+                        .items_center()
                         .on_click(move |_, _, cx| now.update(cx, |u, cx| u.start_update(cx))),
                 ),
         )
