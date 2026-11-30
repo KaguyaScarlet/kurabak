@@ -112,9 +112,196 @@ impl Updater {
         cx.notify();
     }
 
-    pub fn start_update(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
-        applog::line("尚未實作更新");
+    /// 頁腳「更新」與卡片「立即更新」：下載並驗證新版，有作業或還原時詢問，終止後替換 exe 並重新啟動。
+    /// 詢問放在驗證完成之後：還原不經 `OpsState`，凍結擋不住下載期間才開始的還原。
+    pub fn start_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let release = match &self.status {
+            Status::Available(r) | Status::UpdateFailed { release: r, .. } => r.clone(),
+            _ => return,
+        };
+        self.card = false;
+        if cfg!(not(windows)) {
+            self.status = Status::UpdateFailed {
+                release,
+                reason: "此平台不支援自動更新".into(),
+            };
+            cx.notify();
+            return;
+        }
+        let exe = match std::env::current_exe() {
+            Ok(p) => p,
+            Err(e) => return self.fail(release, format!("無法取得執行檔路徑：{e}"), None, cx),
+        };
+        let tmp = exe.with_file_name(format!("{}.download", update::EXE_ASSET));
+        applog::line(&format!("更新：開始下載 v{}", release.version));
+        set_frozen(true, cx);
+        self.status = Status::Downloading {
+            version: release.version.clone(),
+            percent: None,
+        };
+        cx.notify();
+
+        let (tx, rx) = smol::channel::unbounded::<u8>();
+        cx.spawn(async move |this, cx| {
+            while let Ok(p) = rx.recv().await {
+                let res = this.update(cx, |t, cx| {
+                    if let Status::Downloading { percent, .. } = &mut t.status {
+                        *percent = Some(p);
+                        cx.notify();
+                    }
+                });
+                if res.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let (exe_url, sha_url, dest) = (
+                release.exe_url.clone(),
+                release.sha256_url.clone(),
+                tmp.clone(),
+            );
+            let fetched = cx
+                .background_spawn(async move {
+                    let sha = update::fetch_text(&sha_url)?;
+                    let mut last = None;
+                    update::download(&exe_url, &dest, |done, total| {
+                        if let Some(t) = total.filter(|t| *t > 0) {
+                            let p = (done.saturating_mul(100) / t).min(100) as u8;
+                            if last != Some(p) {
+                                last = Some(p);
+                                tx.try_send(p).ok();
+                            }
+                        }
+                    })?;
+                    update::verify_sha256(&dest, &sha)
+                })
+                .await;
+            if let Err(e) = fetched {
+                this.update(cx, |t, cx| {
+                    t.fail(release, format!("{e:#}"), Some(&tmp), cx)
+                })
+                .ok();
+                return;
+            }
+
+            let message = this
+                .update(cx, |_, cx| {
+                    let running = cx.global::<AppState>().ops.read(cx).running_list();
+                    confirm_message(&running, app::restoring(cx))
+                })
+                .ok()
+                .flatten();
+            if let Some(message) = message {
+                applog::line("更新：有作業正在執行，詢問是否終止");
+                let answer = this.update_in(cx, |_, window, cx| {
+                    window.prompt(
+                        PromptLevel::Warning,
+                        &message,
+                        None,
+                        &["終止並更新", "取消"],
+                        cx,
+                    )
+                });
+                let confirmed = match answer {
+                    Ok(a) => a.await == Ok(0),
+                    Err(_) => false,
+                };
+                if !confirmed {
+                    applog::line("更新：使用者取消");
+                    std::fs::remove_file(&tmp).ok();
+                    this.update(cx, |t, cx| {
+                        set_frozen(false, cx);
+                        t.status = Status::Available(release);
+                        cx.notify();
+                    })
+                    .ok();
+                    return;
+                }
+                applog::line("更新：使用者確認，中止所有 rustic 子行程");
+                kurabak_core::process::kill_all();
+                let step = Duration::from_millis(100);
+                let mut waited = Duration::ZERO;
+                while waited < app::ABORT_WAIT && cx.update(|_, cx| app::busy(cx)).unwrap_or(false)
+                {
+                    cx.background_executor().timer(step).await;
+                    waited += step;
+                }
+            }
+
+            let replaced = self_replace::self_replace(&tmp);
+            std::fs::remove_file(&tmp).ok();
+            if let Err(e) = replaced {
+                this.update(cx, |t, cx| {
+                    t.fail(release, format!("無法替換執行檔：{e}"), None, cx)
+                })
+                .ok();
+                return;
+            }
+            match std::process::Command::new(&exe)
+                .arg(crate::UPDATED_ARG)
+                .spawn()
+            {
+                Ok(_) => {
+                    applog::line(&format!("更新：已替換為 v{}，重新啟動", release.version));
+                    cx.update(|_, cx| cx.quit()).ok();
+                }
+                Err(e) => {
+                    applog::line(&format!("更新：已替換，但無法重新啟動：{e}"));
+                    this.update(cx, |t, cx| {
+                        t.fail(
+                            release,
+                            "已更新，但無法重新啟動，請手動開啟 Kurabak".into(),
+                            None,
+                            cx,
+                        )
+                    })
+                    .ok();
+                }
+            }
+        })
+        .detach();
     }
+
+    /// 更新失敗：保留舊版繼續執行，解除凍結，暫存檔刪除。已終止的作業不重跑，由排程補上。
+    fn fail(
+        &mut self,
+        release: Release,
+        reason: String,
+        tmp: Option<&std::path::Path>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(tmp) = tmp {
+            std::fs::remove_file(tmp).ok();
+        }
+        applog::line(&format!("更新失敗：{reason}"));
+        set_frozen(false, cx);
+        self.status = Status::UpdateFailed { release, reason };
+        cx.notify();
+    }
+}
+
+fn set_frozen(frozen: bool, cx: &mut App) {
+    let ops = cx.global::<AppState>().ops.clone();
+    ops.update(cx, |o, cx| o.set_frozen(frozen, cx));
+}
+
+/// 更新前的詢問內容；沒有作業也沒有還原時不必詢問。
+pub fn confirm_message(running: &[(String, &str)], restoring: bool) -> Option<String> {
+    if running.is_empty() && !restoring {
+        return None;
+    }
+    let mut lines: Vec<String> = running
+        .iter()
+        .map(|(job, kind)| format!("「{job}」正在{kind}。"))
+        .collect();
+    if restoring {
+        lines.push("還原正在進行。".into());
+    }
+    lines.push("更新需要重新啟動，將終止上述作業。".into());
+    Some(lines.join("\n"))
 }
 
 pub fn footer_text(status: &Status) -> (String, Option<FooterAction>) {
@@ -272,6 +459,17 @@ mod tests {
             exe_url: String::new(),
             sha256_url: String::new(),
         }
+    }
+
+    /// 失敗代表更新會在未詢問的情況下終止作業或還原，或詢問時看不出哪些作業將被終止。
+    #[::core::prelude::v1::test]
+    fn confirm_message_lists_ops_and_restore() {
+        assert_eq!(confirm_message(&[], false), None);
+        let m = confirm_message(&[("d-drive".into(), "備份")], false).unwrap();
+        assert!(m.contains("「d-drive」正在備份。"), "{m}");
+        assert!(m.contains("更新需要重新啟動，將終止上述作業。"), "{m}");
+        let m = confirm_message(&[], true).unwrap();
+        assert!(m.contains("還原正在進行。"), "{m}");
     }
 
     /// 失敗代表頁腳文字與設計不符，或該出現「更新」「重試」按鈕的狀態沒有按鈕。

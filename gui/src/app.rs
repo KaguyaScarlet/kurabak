@@ -373,7 +373,7 @@ pub fn show_main_window(cx: &mut App) {
 }
 
 /// 被中止的操作要寫進 status.toml（lib 在子行程結束後記錄），所以中止後先等它們收尾再結束程式。
-const ABORT_WAIT: Duration = Duration::from_secs(5);
+pub(crate) const ABORT_WAIT: Duration = Duration::from_secs(5);
 
 /// 還原的 dry-run 與 restore 也會啟動 rustic；Windows 上父行程結束時子行程不會跟著結束，
 /// 沒確認就結束會留下繼續寫檔的 rustic（設計 §5.4）。
@@ -381,14 +381,19 @@ pub fn quit_needs_confirm(ops_running: bool, restoring: bool) -> bool {
     ops_running || restoring
 }
 
-fn busy(cx: &App) -> bool {
-    let state = cx.global::<AppState>();
-    let restoring = state
+/// 主視窗的還原畫面正在 dry-run 或還原。
+pub(crate) fn restoring(cx: &App) -> bool {
+    cx.global::<AppState>()
         .main
         .as_ref()
         .and_then(|m| m.shell.upgrade())
-        .is_some_and(|s| s.read(cx).restoring(cx));
-    quit_needs_confirm(state.ops.read(cx).any_running(), restoring)
+        .is_some_and(|s| s.read(cx).restoring(cx))
+}
+
+/// 結束程式或更新前要先確認、確認後要等它們收尾。
+pub(crate) fn busy(cx: &App) -> bool {
+    let ops_running = cx.global::<AppState>().ops.read(cx).any_running();
+    quit_needs_confirm(ops_running, restoring(cx))
 }
 
 /// 結束程式。有作業或還原進行中時先在主視窗確認；確認後中止所有 rustic 子行程，

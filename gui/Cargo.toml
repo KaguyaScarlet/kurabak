@@ -22,6 +22,8 @@ gethostname = "1"
 # 1.0.28 的 rust-version 為 1.68
 semver = "1"
 sha2 = "0.10"
+# 1.5.1 的 rust-version 為 1.63
+self-replace = "1.5"
 
 [target.'cfg(windows)'.dependencies]
 # 0.56 的 rust-version 為 1.60；登錄只在 Windows 上存取
