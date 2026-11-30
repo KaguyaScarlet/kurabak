@@ -17,7 +17,7 @@ use crate::applog;
 use crate::model::autorun::{Decision, base_time, decide, first_slot};
 use crate::model::job::recent_when;
 use crate::model::overview::Tone;
-use crate::ui::ops::{OpKind, OpsState, can_start};
+use crate::ui::ops::{OpKind, OpsState};
 
 /// 排程精度到分鐘即可，30 秒讓「到點」最多晚半分鐘。
 pub const TICK: Duration = Duration::from_secs(30);
@@ -30,7 +30,7 @@ const KINDS: [TaskKind; 2] = [TaskKind::Backup, TaskKind::Maintain];
 #[derive(Debug, Clone, PartialEq)]
 pub enum SlotView {
     Next(DateTime),
-    /// 時間已到，但被 [`crate::ui::ops::can_start`] 擋下；`reason` 是它的字句。
+    /// 時間已到，但被 [`OpsState::check_start`] 擋下；`reason` 是它的字句。
     Waiting {
         reason: String,
     },
@@ -349,7 +349,7 @@ impl Scheduler {
         cx.notify();
     }
 
-    /// 被 [`can_start`] 擋下時記為等待中，之後每次 tick 重試。
+    /// 被 [`OpsState::check_start`]（作業中或更新中）擋下時記為等待中，之後每次 tick 重試。
     fn start(
         &mut self,
         input: &JobInput,
@@ -374,7 +374,7 @@ impl Scheduler {
         }
         let op = op_kind(kind);
         let at = slot.strftime("%Y-%m-%d %H:%M");
-        if let Err(reason) = can_start(self.ops.read(cx).running(&job).map(|r| r.kind)) {
+        if let Err(reason) = self.ops.read(cx).check_start(&job) {
             if self.pending.insert(key.clone(), slot) != Some(slot) {
                 applog::line(&format!(
                     "排程：{job} {at} 的{}等待中：{reason}",

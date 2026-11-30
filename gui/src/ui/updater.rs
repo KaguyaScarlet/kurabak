@@ -30,6 +30,8 @@ pub enum Status {
         release: Release,
         reason: String,
     },
+    /// 已替換 exe 或已終止作業，但無法啟動新的行程；只能由使用者重新啟動。
+    RestartRequired(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,7 +67,10 @@ impl Updater {
 
     /// 檢查中或下載中時不重複檢查。`manual`：設定頁或頁腳「重試」，發現新版一律浮出卡片。
     pub fn check(&mut self, manual: bool, cx: &mut Context<Self>) {
-        if matches!(self.status, Status::Checking | Status::Downloading { .. }) {
+        if matches!(
+            self.status,
+            Status::Checking | Status::Downloading { .. } | Status::RestartRequired(_)
+        ) {
             return;
         }
         self.status = Status::Checking;
@@ -114,7 +119,7 @@ impl Updater {
 
     /// 頁腳「更新」與卡片「立即更新」：下載並驗證新版，有作業或還原時詢問，終止後替換 exe 並重新啟動。
     /// 詢問放在驗證完成之後：還原不經 `OpsState`，凍結擋不住下載期間才開始的還原。
-    pub fn start_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn start_update(&mut self, cx: &mut Context<Self>) {
         let release = match &self.status {
             Status::Available(r) | Status::UpdateFailed { release: r, .. } => r.clone(),
             _ => return,
@@ -157,7 +162,8 @@ impl Updater {
         })
         .detach();
 
-        cx.spawn_in(window, async move |this, cx| {
+        // 不綁在視窗上：使用者可能在下載期間關掉主視窗，綁在視窗上的 task 之後無法結束程式。
+        cx.spawn(async move |this, cx| {
             let (exe_url, sha_url, dest) = (
                 release.exe_url.clone(),
                 release.sha256_url.clone(),
@@ -194,20 +200,17 @@ impl Updater {
                 })
                 .ok()
                 .flatten();
+            let mut killed = false;
             if let Some(message) = message {
                 applog::line("更新：有作業正在執行，詢問是否終止");
-                let answer = this.update_in(cx, |_, window, cx| {
-                    window.prompt(
-                        PromptLevel::Warning,
-                        &message,
-                        None,
-                        &["終止並更新", "取消"],
-                        cx,
-                    )
-                });
+                let answer =
+                    cx.update(|cx| app::confirm_in_main(&message, &["終止並更新", "取消"], cx));
                 let confirmed = match answer {
-                    Ok(a) => a.await == Ok(0),
-                    Err(_) => false,
+                    Some(a) => a.await,
+                    None => {
+                        applog::line("更新：無法開啟主視窗詢問，不更新");
+                        false
+                    }
                 };
                 if !confirmed {
                     applog::line("更新：使用者取消");
@@ -222,41 +225,56 @@ impl Updater {
                 }
                 applog::line("更新：使用者確認，中止所有 rustic 子行程");
                 kurabak_core::process::kill_all();
+                killed = true;
                 let step = Duration::from_millis(100);
                 let mut waited = Duration::ZERO;
-                while waited < app::ABORT_WAIT && cx.update(|_, cx| app::busy(cx)).unwrap_or(false)
-                {
+                while waited < app::ABORT_WAIT && cx.update(|cx| app::busy(cx)) {
                     cx.background_executor().timer(step).await;
                     waited += step;
                 }
             }
 
-            let replaced = self_replace::self_replace(&tmp);
-            std::fs::remove_file(&tmp).ok();
-            if let Err(e) = replaced {
-                this.update(cx, |t, cx| {
-                    t.fail(release, format!("無法替換執行檔：{e}"), None, cx)
+            let (src, dst) = (tmp.clone(), exe.clone());
+            let (replaced, kept) = cx
+                .background_spawn(async move {
+                    let replaced = self_replace::self_replace(&src);
+                    (replaced, update::ensure_exe(&dst, &src))
                 })
-                .ok();
+                .await;
+            if let Err(e) = &kept {
+                applog::line(&format!("更新：替換後整理執行檔失敗：{e}"));
+            }
+            let replace_error = replaced.err().map(|e| format!("無法替換執行檔：{e}"));
+            if let Some(e) = &replace_error {
+                applog::line(&format!("更新：{e}"));
+            }
+            if !update::must_restart(replace_error.is_none(), killed) {
+                let reason = replace_error.unwrap_or_default();
+                this.update(cx, |t, cx| t.fail(release, reason, None, cx))
+                    .ok();
                 return;
             }
+            // 替換失敗但已終止作業時也要重新啟動：kill_all 後本行程無法再啟動 rustic。
             match std::process::Command::new(&exe)
                 .arg(crate::UPDATED_ARG)
                 .spawn()
             {
                 Ok(_) => {
-                    applog::line(&format!("更新：已替換為 v{}，重新啟動", release.version));
-                    cx.update(|_, cx| cx.quit()).ok();
+                    applog::line(&match &replace_error {
+                        None => format!("更新：已替換為 v{}，重新啟動", release.version),
+                        Some(_) => "更新：替換失敗，但作業已終止，重新啟動".to_string(),
+                    });
+                    cx.update(|cx| cx.quit());
                 }
                 Err(e) => {
-                    applog::line(&format!("更新：已替換，但無法重新啟動：{e}"));
+                    applog::line(&format!("更新：無法重新啟動：{e}"));
                     this.update(cx, |t, cx| {
-                        t.fail(
-                            release,
-                            "已更新，但無法重新啟動，請手動開啟 Kurabak".into(),
-                            None,
-                            cx,
-                        )
+                        // 已終止作業時維持凍結：本行程已無法啟動 rustic，作業只會失敗且不發通知。
+                        if !killed {
+                            set_frozen(false, cx);
+                        }
+                        t.status = Status::RestartRequired(format!("無法啟動新的程式：{e}"));
+                        cx.notify();
                     })
                     .ok();
                 }
@@ -323,6 +341,7 @@ pub fn footer_text(status: &Status) -> (String, Option<FooterAction>) {
         Status::UpdateFailed { reason, .. } => {
             (format!("更新失敗：{reason}"), Some(FooterAction::Update))
         }
+        Status::RestartRequired(reason) => (format!("請重新啟動 Kurabak：{reason}"), None),
     }
 }
 
@@ -335,7 +354,7 @@ pub fn render_footer(cx: &mut App) -> AnyElement {
     let (text, action) = footer_text(&updater.read(cx).status);
     let failed = matches!(
         updater.read(cx).status,
-        Status::CheckFailed(_) | Status::UpdateFailed { .. }
+        Status::CheckFailed(_) | Status::UpdateFailed { .. } | Status::RestartRequired(_)
     );
     let has_new = matches!(updater.read(cx).status, Status::Available(_));
     h_flex()
@@ -367,9 +386,7 @@ pub fn render_footer(cx: &mut App) -> AnyElement {
                     .xsmall()
                     .primary()
                     .label("更新")
-                    .on_click(move |_, window, cx| {
-                        updater.update(cx, |u, cx| u.start_update(window, cx))
-                    }),
+                    .on_click(move |_, _, cx| updater.update(cx, |u, cx| u.start_update(cx))),
                 FooterAction::Retry => Button::new("footer-retry")
                     .xsmall()
                     .label("重試")
@@ -435,9 +452,7 @@ pub fn render_card(cx: &mut App) -> Option<AnyElement> {
                         .small()
                         .primary()
                         .label("立即更新")
-                        .on_click(move |_, window, cx| {
-                            now.update(cx, |u, cx| u.start_update(window, cx))
-                        }),
+                        .on_click(move |_, _, cx| now.update(cx, |u, cx| u.start_update(cx))),
                 ),
         )
         .with_animation(
@@ -513,6 +528,11 @@ mod tests {
                 "更新失敗：檔案驗證不符".to_string(),
                 Some(FooterAction::Update)
             )
+        );
+        // 已替換或已終止作業後無法重新啟動：不得再給「更新」按鈕（會再下載、再替換一次）
+        assert_eq!(
+            t(Status::RestartRequired("無法啟動新版".into())),
+            ("請重新啟動 Kurabak：無法啟動新版".to_string(), None)
         );
     }
 }

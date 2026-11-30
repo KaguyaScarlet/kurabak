@@ -145,6 +145,14 @@ impl Ops {
         }
     }
 
+    /// `job` 現在能否啟動作業：更新期間一律不行，否則依 [`can_start`]。
+    fn check_start(&self, job: &str) -> Result<(), &'static str> {
+        if self.frozen {
+            return Err(UPDATING);
+        }
+        can_start(self.running.get(job).map(|r| r.kind))
+    }
+
     /// 執行中與建立備份包中的 job 與作業名稱，依 job 名稱排序。
     fn running_list(&self) -> Vec<(String, &'static str)> {
         let mut list: Vec<_> = self
@@ -209,10 +217,7 @@ impl Ops {
         kind: OpKind,
         started: DateTime,
     ) -> Result<Option<Cancel>, &'static str> {
-        if self.frozen {
-            return Err(UPDATING);
-        }
-        can_start(self.running.get(job).map(|r| r.kind))?;
+        self.check_start(job)?;
         if kind == OpKind::Remove && self.exporting.contains_key(job) {
             return Err("此 job 正在建立備份包");
         }
@@ -570,6 +575,11 @@ impl OpsState {
         cx.notify();
     }
 
+    /// 排程器在標記時段已執行之前先問：被擋下時記為等待中，之後每次 tick 重試。
+    pub fn check_start(&self, job: &str) -> Result<(), &'static str> {
+        self.ops.check_start(job)
+    }
+
     /// 更新前詢問時列出的作業。
     pub fn running_list(&self) -> Vec<(String, &'static str)> {
         self.ops.running_list()
@@ -639,6 +649,19 @@ mod tests {
         ops.frozen = false;
         assert!(ops.start("a", OpKind::Backup, at).is_ok());
         assert!(ops.start_export("b", at).is_ok());
+    }
+
+    /// 失敗代表排程器在更新下載期間看不到凍結：時段被當成已執行而跳過，更新取消或失敗後也不補跑。
+    #[::core::prelude::v1::test]
+    fn check_start_reports_frozen_for_scheduler() {
+        let at = datetime(2026, 11, 30, 9, 0, 0, 0);
+        let mut ops = Ops::default();
+        assert_eq!(ops.check_start("a"), Ok(()));
+        ops.frozen = true;
+        assert_eq!(ops.check_start("a"), Err(UPDATING));
+        ops.frozen = false;
+        ops.start("a", OpKind::Backup, at).unwrap();
+        assert!(ops.check_start("a").is_err());
     }
 
     /// 失敗代表更新前的詢問漏列建立備份包中的 job，或列出順序不固定。

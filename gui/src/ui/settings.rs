@@ -225,7 +225,7 @@ impl Render for SettingsView {
         let updater = cx.global::<AppState>().updater.clone();
         let busy = matches!(
             updater.read(cx).status,
-            Status::Checking | Status::Downloading { .. }
+            Status::Checking | Status::Downloading { .. } | Status::RestartRequired(_)
         );
         let update_section = v_flex()
             .gap_2()

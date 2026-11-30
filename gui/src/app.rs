@@ -381,6 +381,24 @@ pub fn quit_needs_confirm(ops_running: bool, restoring: bool) -> bool {
     ops_running || restoring
 }
 
+/// 開啟（或叫到最上層）主視窗並在其上詢問；結果為是否選了第一個按鈕。
+/// 主視窗無法開啟時回傳 None。視窗可能在詢問前被使用者關掉，所以每次都取當下的視窗。
+pub(crate) fn confirm_in_main(
+    message: &str,
+    answers: &[&str],
+    cx: &mut App,
+) -> Option<impl Future<Output = bool> + use<>> {
+    show_main_window(cx);
+    let main = cx.global::<AppState>().main.clone()?;
+    let answer = main
+        .handle
+        .update(cx, |_, window, cx| {
+            window.prompt(PromptLevel::Warning, message, None, answers, cx)
+        })
+        .ok()?;
+    Some(async move { answer.await == Ok(0) })
+}
+
 /// 主視窗的還原畫面正在 dry-run 或還原。
 pub(crate) fn restoring(cx: &App) -> bool {
     cx.global::<AppState>()

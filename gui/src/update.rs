@@ -202,6 +202,25 @@ pub fn verify_sha256(path: &Path, sha_file: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// 替換結束後（不論成敗）確保 `exe` 存在：self-replace 先把 exe 改名再複製新檔，中途失敗時
+/// 原路徑可能已經沒有 exe（self-replace 1.5.1 `src/windows.rs` 的 `self_replace`），此時把已驗證的
+/// 下載檔放回去；exe 存在時刪除下載檔。
+pub fn ensure_exe(exe: &Path, download: &Path) -> std::io::Result<()> {
+    if exe.exists() {
+        match std::fs::remove_file(download) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    } else {
+        std::fs::rename(download, exe)
+    }
+}
+
+/// 替換後是否必須重新啟動：替換成功，或已終止作業（`kill_all` 後本行程無法再啟動 rustic）。
+pub fn must_restart(replaced: bool, killed: bool) -> bool {
+    replaced || killed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,6 +364,39 @@ mod tests {
         let e = format!("{:#}", download(&url, &dest, |_, _| {}).unwrap_err());
         assert!(e.contains("下載不完整"), "{e}");
         assert!(!dest.exists());
+    }
+
+    /// 失敗代表替換中途失敗、原路徑已沒有 exe 時，已驗證的新版仍被刪掉，下次登入時程式不見了。
+    #[::core::prelude::v1::test]
+    fn ensure_exe_restores_missing_exe_from_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let (exe, tmp) = (dir.path().join("kurabak.exe"), dir.path().join("dl"));
+        std::fs::write(&tmp, "new").unwrap();
+        ensure_exe(&exe, &tmp).unwrap();
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
+        assert!(!tmp.exists());
+    }
+
+    /// 失敗代表 exe 還在時暫存檔沒有清掉，或把既有的 exe 覆蓋掉。
+    #[::core::prelude::v1::test]
+    fn ensure_exe_keeps_existing_exe_and_removes_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let (exe, tmp) = (dir.path().join("kurabak.exe"), dir.path().join("dl"));
+        std::fs::write(&exe, "old").unwrap();
+        std::fs::write(&tmp, "new").unwrap();
+        ensure_exe(&exe, &tmp).unwrap();
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "old");
+        assert!(!tmp.exists());
+    }
+
+    /// 失敗代表終止作業後（rustic 已無法再啟動）替換失敗時，舊版被留著繼續跑而靜默停止備份；
+    /// 或沒終止作業、也沒替換成功時卻重新啟動。
+    #[::core::prelude::v1::test]
+    fn restart_after_replace_or_kill() {
+        assert!(must_restart(true, false));
+        assert!(must_restart(true, true));
+        assert!(must_restart(false, true));
+        assert!(!must_restart(false, false));
     }
 
     /// 失敗代表 sha256sum 格式（大寫、附檔名）無法驗證，或內容不符時仍通過。
