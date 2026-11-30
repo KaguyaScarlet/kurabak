@@ -18,8 +18,6 @@ pub struct Settings {
     pub dark_mode: bool,
     /// 備份、維護失敗時另送 Telegram 訊息。
     pub telegram: Telegram,
-    /// 按過「稍後」的新版版本號；定時檢查到同一版時不再浮出卡片。
-    pub dismissed_update: Option<String>,
 }
 
 impl Default for Settings {
@@ -29,7 +27,6 @@ impl Default for Settings {
             close_hint_shown: false,
             dark_mode: false,
             telegram: Telegram::default(),
-            dismissed_update: None,
         }
     }
 }
@@ -87,7 +84,6 @@ mod tests {
             close_hint_shown: false,
             dark_mode: false,
             telegram: Telegram::default(),
-            dismissed_update: None,
         };
         assert_eq!(load(root).unwrap(), default);
         assert!(!default.telegram.enabled());
@@ -100,7 +96,6 @@ mod tests {
                 bot_token: "123:abc".into(),
                 chat_id: "-100".into(),
             },
-            dismissed_update: Some("0.3.0".into()),
         };
         save(root, &changed).unwrap();
         assert_eq!(load(root).unwrap(), changed);
@@ -115,7 +110,6 @@ mod tests {
                 close_hint_shown: true,
                 dark_mode: false,
                 telegram: Telegram::default(),
-                dismissed_update: None,
             }
         );
 

@@ -11,7 +11,7 @@ use crate::app::{self, AppState};
 use crate::autostart;
 use crate::notify::telegram;
 use crate::settings::Telegram;
-use crate::ui::updater::{Status, Trigger, settings_text};
+use crate::ui::updater::{Status, Trigger, settings_text, solid_button};
 use crate::ui::{NavEvent, Screen};
 use crate::update;
 
@@ -228,6 +228,53 @@ impl Render for SettingsView {
             Status::Checking | Status::Downloading { .. } | Status::RestartRequired(_)
         );
         let result = settings_text(&updater.read(cx).status, updater.read(cx).trigger);
+        let available = match &updater.read(cx).status {
+            Status::Available(r) => Some((r.version.clone(), r.html_url.clone())),
+            _ => None,
+        };
+        let now = updater.clone();
+        // 與頁腳「有新版本」標籤同色
+        let accent = cx.theme().blue;
+        let radius = cx.theme().radius;
+        let release_box = available.map(|(version, html_url)| {
+            v_flex()
+                .max_w(rems(32.))
+                .gap_2()
+                .p_3()
+                .rounded(cx.theme().radius_lg)
+                .border_1()
+                .border_color(accent.opacity(0.4))
+                .bg(accent.opacity(0.08))
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .text_color(accent)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("●")
+                        .child(format!("發現新版本 v{version}")),
+                )
+                .child(div().text_color(muted).child("更新後將自動重新啟動。"))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            solid_button("update-now", "立即更新", accent, radius)
+                                .h_6()
+                                .px_3()
+                                .flex()
+                                .items_center()
+                                .on_click(move |_, _, cx| {
+                                    now.update(cx, |u, cx| u.start_update(cx))
+                                }),
+                        )
+                        .child(
+                            Button::new("release-notes")
+                                .small()
+                                .label("版本說明")
+                                .on_click(move |_, _, cx| cx.open_url(&html_url)),
+                        ),
+                )
+        });
         let update_section = v_flex()
             .gap_2()
             .pt_3()
@@ -255,7 +302,8 @@ impl Render for SettingsView {
                                 .child(text),
                         )
                     }),
-            );
+            )
+            .children(release_box);
 
         v_flex()
             .size_full()

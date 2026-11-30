@@ -351,13 +351,10 @@ impl Render for Shell {
         };
         let id = ElementId::Name(format!("screen-{:?}", self.screen).into());
         let footer = ui::updater::render_footer(cx);
-        let card = ui::updater::render_card(cx);
         gpui_kit::component::v_flex()
             .size_full()
-            .relative()
             .child(div().flex_1().min_h_0().child(ui::fade_in(id, view)))
             .child(footer)
-            .children(card)
     }
 }
 

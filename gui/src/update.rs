@@ -178,11 +178,6 @@ pub fn is_newer(current: &semver::Version, release: &Release) -> bool {
     release.version > *current
 }
 
-/// 是否浮出卡片：手動檢查一律浮出；定時檢查時，按過「稍後」的版本不再浮出。
-pub fn should_pop(release: &semver::Version, dismissed: Option<&str>, manual: bool) -> bool {
-    manual || dismissed != Some(release.to_string().as_str())
-}
-
 /// `sha_file` 為 sha256sum 格式：第一個欄位是十六進位雜湊，其後可接檔名。
 pub fn verify_sha256(path: &Path, sha_file: &str) -> anyhow::Result<()> {
     use sha2::{Digest, Sha256};
@@ -271,16 +266,6 @@ mod tests {
         assert!(is_newer(&"0.9.0".parse().unwrap(), &rel("0.10.0")));
         assert!(!is_newer(&"0.3.0".parse().unwrap(), &rel("0.3.0")));
         assert!(!is_newer(&"0.4.0".parse().unwrap(), &rel("0.3.0")));
-    }
-
-    /// 失敗代表按過「稍後」的版本仍反覆浮出卡片，或手動檢查時不浮出。
-    #[::core::prelude::v1::test]
-    fn pop_once_per_version_unless_manual() {
-        let v = semver::Version::new(0, 3, 0);
-        assert!(should_pop(&v, None, false));
-        assert!(!should_pop(&v, Some("0.3.0"), false));
-        assert!(should_pop(&v, Some("0.2.0"), false));
-        assert!(should_pop(&v, Some("0.3.0"), true));
     }
 
     /// 啟動只回應一次的 HTTP 伺服器：送出 `head`（狀態列與標頭，不含空行）與 `body` 後關閉連線。

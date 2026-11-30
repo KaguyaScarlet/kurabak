@@ -1,8 +1,7 @@
-//! 檢查更新與執行更新的狀態；頁腳與右下角卡片（設計 2026-11-30-self-update §5–§7）。
+//! 檢查更新與執行更新的狀態，以及頁腳的更新狀態標籤（設計 2026-11-30-self-update §5–§7）。
 
 use std::time::Duration;
 
-use gpui_kit::component::button::*;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -40,7 +39,7 @@ pub enum FooterAction {
     Retry,
 }
 
-/// 誰發起最近一次檢查：決定結果顯示在頁腳還是設定頁，以及是否一律浮出卡片。
+/// 誰發起最近一次檢查：決定檢查中與失敗的結果顯示在頁腳還是設定頁。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Trigger {
     /// 啟動時與定時檢查
@@ -53,8 +52,6 @@ pub enum Trigger {
 
 pub struct Updater {
     pub status: Status,
-    /// 右下角卡片是否顯示；只在 [`Status::Available`] 時有效。
-    pub card: bool,
     pub trigger: Trigger,
     _loop: Task<()>,
 }
@@ -72,13 +69,12 @@ impl Updater {
         });
         Self {
             status: Status::Idle,
-            card: false,
             trigger: Trigger::Auto,
             _loop: r#loop,
         }
     }
 
-    /// 檢查中或下載中時不重複檢查。手動檢查（設定頁、頁腳「重試」）發現新版一律浮出卡片。
+    /// 檢查中或下載中時不重複檢查。
     pub fn check(&mut self, trigger: Trigger, cx: &mut Context<Self>) {
         if matches!(
             self.status,
@@ -86,7 +82,6 @@ impl Updater {
         ) {
             return;
         }
-        let manual = trigger != Trigger::Auto;
         self.trigger = trigger;
         self.status = Status::Checking;
         cx.notify();
@@ -94,52 +89,34 @@ impl Updater {
             let res = cx
                 .background_spawn(async { update::fetch_latest(update::API) })
                 .await;
-            this.update(cx, |t, cx| t.apply_check(res, manual, cx)).ok();
+            this.update(cx, |t, cx| t.apply_check(res, cx)).ok();
         })
         .detach();
     }
 
-    fn apply_check(&mut self, res: anyhow::Result<Release>, manual: bool, cx: &mut Context<Self>) {
+    fn apply_check(&mut self, res: anyhow::Result<Release>, cx: &mut Context<Self>) {
         match res {
             Ok(r) if update::is_newer(&update::current(), &r) => {
-                let dismissed = cx
-                    .try_global::<AppState>()
-                    .and_then(|s| s.settings.dismissed_update.clone());
-                self.card = update::should_pop(&r.version, dismissed.as_deref(), manual);
                 applog::line(&format!("檢查更新：有新版本 v{}", r.version));
                 self.status = Status::Available(r);
             }
-            Ok(_) => {
-                self.card = false;
-                self.status = Status::UpToDate;
-            }
+            Ok(_) => self.status = Status::UpToDate,
             Err(e) => {
                 let msg = format!("{e:#}");
                 applog::line(&format!("檢查更新失敗：{msg}"));
-                self.card = false;
                 self.status = Status::CheckFailed(msg);
             }
         }
         cx.notify();
     }
 
-    /// 卡片「稍後」：同一版之後的定時檢查不再浮出卡片，頁腳仍提示。
-    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
-        self.card = false;
-        if let Status::Available(r) = &self.status {
-            app::set_dismissed_update(r.version.to_string(), cx);
-        }
-        cx.notify();
-    }
-
-    /// 頁腳「更新」與卡片「立即更新」：下載並驗證新版，有作業或還原時詢問，終止後替換 exe 並重新啟動。
+    /// 頁腳「更新」與設定頁「立即更新」：下載並驗證新版，有作業或還原時詢問，終止後替換 exe 並重新啟動。
     /// 詢問放在驗證完成之後：還原不經 `OpsState`，凍結擋不住下載期間才開始的還原。
     pub fn start_update(&mut self, cx: &mut Context<Self>) {
         let release = match &self.status {
             Status::Available(r) | Status::UpdateFailed { release: r, .. } => r.clone(),
             _ => return,
         };
-        self.card = false;
         if cfg!(not(windows)) {
             self.status = Status::UpdateFailed {
                 release,
@@ -366,6 +343,7 @@ pub fn footer_text(status: &Status, trigger: Trigger) -> Option<(String, Option<
 }
 
 /// 設定頁「檢查更新」旁的結果文字與是否為警告；只有設定頁發起的檢查才顯示。
+/// 發現新版時不在此顯示，由設定頁下方的新版區塊呈現。
 pub fn settings_text(status: &Status, trigger: Trigger) -> Option<(String, bool)> {
     if trigger != Trigger::Settings {
         return None;
@@ -374,7 +352,6 @@ pub fn settings_text(status: &Status, trigger: Trigger) -> Option<(String, bool)
         Status::Checking => Some(("正在檢查更新…".into(), false)),
         Status::UpToDate => Some(("已是最新版本".into(), false)),
         Status::CheckFailed(e) => Some((format!("無法檢查更新：{e}"), true)),
-        Status::Available(r) => Some((format!("有新版本 v{}", r.version), false)),
         _ => None,
     }
 }
@@ -406,7 +383,7 @@ pub fn tone(status: &Status) -> (Tone, &'static str) {
 
 /// 實心按鈕。不用 gpui-component 的 `Button`：它的自訂樣式只用兩成的顏色當底色
 /// （gpui-component 0.11.0 `src/button/button.rs` 的 `bg_color`），而 `primary` 在預設主題是黑色。
-fn solid_button(
+pub fn solid_button(
     id: &'static str,
     label: &'static str,
     color: Hsla,
@@ -424,7 +401,6 @@ fn solid_button(
         .child(label)
 }
 
-/// 頁腳高度；卡片疊在它上方。
 const FOOTER_HEIGHT: f32 = 2.;
 
 /// 所有畫面底部的頁腳：左側版本號，右側以帶色標籤顯示更新狀態。
@@ -493,76 +469,6 @@ pub fn render_footer(cx: &mut App) -> AnyElement {
         .child(div().flex_1())
         .children(badge)
         .into_any_element()
-}
-
-/// 右下角卡片：有新版且未按「稍後」時顯示。
-pub fn render_card(cx: &mut App) -> Option<AnyElement> {
-    let updater = cx.global::<AppState>().updater.clone();
-    let u = updater.read(cx);
-    let Status::Available(release) = &u.status else {
-        return None;
-    };
-    if !u.card {
-        return None;
-    }
-    let release = release.clone();
-    let (later, now) = (updater.clone(), updater.clone());
-    let html_url = release.html_url.clone();
-    // 與頁腳「有新版本」標籤同色
-    let accent = cx.theme().blue;
-    let card = v_flex()
-        .absolute()
-        .right_3()
-        .bottom(rems(FOOTER_HEIGHT + 0.75))
-        .w(rems(20.))
-        .p_3()
-        .gap_2()
-        .rounded(cx.theme().radius)
-        .border_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().popover)
-        .shadow_lg()
-        .text_sm()
-        .child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(format!("發現新版本 v{}", release.version)),
-        )
-        .child(div().text_color(cx.theme().muted_foreground).child(format!(
-            "目前版本 v{}。更新後將自動重新啟動。",
-            update::current()
-        )))
-        .child(
-            h_flex()
-                .gap_2()
-                .justify_end()
-                .child(
-                    Button::new("card-notes")
-                        .small()
-                        .label("版本說明")
-                        .on_click(move |_, _, cx| cx.open_url(&html_url)),
-                )
-                .child(
-                    Button::new("card-later")
-                        .small()
-                        .label("稍後")
-                        .on_click(move |_, _, cx| later.update(cx, |u, cx| u.dismiss(cx))),
-                )
-                .child(
-                    solid_button("card-update", "立即更新", accent, cx.theme().radius)
-                        .h_6()
-                        .px_3()
-                        .flex()
-                        .items_center()
-                        .on_click(move |_, _, cx| now.update(cx, |u, cx| u.start_update(cx))),
-                ),
-        )
-        .with_animation(
-            "update-card",
-            Animation::new(Duration::from_millis(200)),
-            |el, t| el.opacity(t),
-        );
-    Some(card.into_any_element())
 }
 
 #[cfg(test)]
@@ -687,10 +593,8 @@ mod tests {
             settings_text(&Status::CheckFailed("逾時".into()), s),
             Some(("無法檢查更新：逾時".to_string(), true))
         );
-        assert_eq!(
-            settings_text(&Status::Available(rel("0.3.0")), s),
-            Some(("有新版本 v0.3.0".to_string(), false))
-        );
+        // 新版由下方的新版區塊呈現，按鈕旁不重複顯示
+        assert_eq!(settings_text(&Status::Available(rel("0.3.0")), s), None);
         // 自動檢查或頁腳「重試」的結果不顯示在設定頁
         assert_eq!(settings_text(&Status::UpToDate, Trigger::Auto), None);
         assert_eq!(settings_text(&Status::UpToDate, Trigger::Retry), None);

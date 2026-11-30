@@ -191,22 +191,6 @@ pub fn set_telegram(telegram: Telegram, cx: &mut App) -> Result<(), String> {
     })
 }
 
-/// 卡片按「稍後」：記下該版本，定時檢查不再浮出。存檔失敗只寫 `gui.log`，本次執行期間仍有效。
-pub fn set_dismissed_update(version: String, cx: &mut App) {
-    let state = cx.global_mut::<AppState>();
-    state.settings.dismissed_update = Some(version);
-    if state.settings_error.is_some() {
-        applog::line("設定檔無法讀取，不記錄已略過的更新");
-        return;
-    }
-    let Some(root) = state.layout.as_ref().map(|l| l.root().to_path_buf()) else {
-        return;
-    };
-    if let Err(e) = settings::save(&root, &state.settings) {
-        applog::line(&format!("無法儲存設定：{e:#}"));
-    }
-}
-
 /// 建立工作列圖示並保存在 [`AppState`]。失敗時關閉視窗後就無法再叫出視窗，
 /// 所以除了寫 `gui.log`，也在總覽頂端顯示。
 pub fn install_tray(cx: &mut App) {
