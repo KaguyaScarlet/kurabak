@@ -71,6 +71,20 @@ pub fn acquire(root: &Path) -> io::Result<Instance> {
     }))
 }
 
+/// 更新後重啟用：舊版可能還沒結束、仍持有鎖，重試到取得 Primary 為止；
+/// 用完次數仍取不到時回傳 [`Instance::Secondary`]，照一般流程處理。
+pub fn acquire_waiting(root: &Path, attempts: u32, every: Duration) -> io::Result<Instance> {
+    for attempt in 0..attempts {
+        if attempt > 0 {
+            std::thread::sleep(every);
+        }
+        if let Instance::Primary(p) = acquire(root)? {
+            return Ok(Instance::Primary(p));
+        }
+    }
+    Ok(Instance::Secondary)
+}
+
 fn listen(listener: TcpListener, tx: smol::channel::Sender<()>) {
     for conn in listener.incoming() {
         let stream = match conn {
@@ -153,5 +167,30 @@ mod tests {
 
         drop(a);
         assert!(matches!(acquire(dir.path()).unwrap(), Instance::Primary(_)));
+    }
+
+    /// 失敗代表更新後重啟的新版在舊版結束前就放棄等鎖，叫出舊視窗後自行結束，結果沒有任何一版在跑。
+    #[::core::prelude::v1::test]
+    fn acquire_waiting_gets_lock_released_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let Instance::Primary(old) = acquire(dir.path()).unwrap() else {
+            panic!("第一個應為 Primary");
+        };
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(old);
+        });
+        let got = acquire_waiting(dir.path(), 20, Duration::from_millis(50)).unwrap();
+        assert!(matches!(got, Instance::Primary(_)));
+        release.join().unwrap();
+    }
+
+    /// 失敗代表鎖一直沒有釋放時新版無限等待，而不是照一般流程當作 Secondary。
+    #[::core::prelude::v1::test]
+    fn acquire_waiting_gives_up_as_secondary() {
+        let dir = tempfile::tempdir().unwrap();
+        let _held = acquire(dir.path()).unwrap();
+        let got = acquire_waiting(dir.path(), 3, Duration::from_millis(10)).unwrap();
+        assert!(matches!(got, Instance::Secondary));
     }
 }

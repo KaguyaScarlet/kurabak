@@ -350,14 +350,28 @@ impl Render for Shell {
 /// 登入時自動啟動用：不開主視窗。
 const BACKGROUND_ARG: &str = "--background";
 
+/// 更新替換 exe 後重新啟動用：等候舊版釋放單一實體鎖。
+pub const UPDATED_ARG: &str = "--updated";
+
+/// 更新後重啟等候舊版結束的上限：100 次 × 100ms = 10 秒。
+const UPDATED_LOCK_ATTEMPTS: u32 = 100;
+const UPDATED_LOCK_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+
 fn main() {
     let background = std::env::args().skip(1).any(|a| a == BACKGROUND_ARG);
+    let updated = std::env::args().skip(1).any(|a| a == UPDATED_ARG);
     let layout = Layout::discover();
     // 找不到資料目錄時總覽已顯示該錯誤，這句不會出現在畫面上。
     let mut primary = Err("找不到資料目錄".to_string());
     if let Ok(l) = &layout {
         applog::init(l);
-        match instance::acquire(l.root()) {
+        let acquired = if updated {
+            applog::line("更新後重新啟動");
+            instance::acquire_waiting(l.root(), UPDATED_LOCK_ATTEMPTS, UPDATED_LOCK_EVERY)
+        } else {
+            instance::acquire(l.root())
+        };
+        match acquired {
             Ok(Instance::Primary(p)) => primary = Ok(p),
             Ok(Instance::Secondary) => {
                 if background {
