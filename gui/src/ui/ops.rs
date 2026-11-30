@@ -42,7 +42,7 @@ impl OpKind {
             OpKind::Verify => "verify",
             OpKind::Init => "建立 repository",
             OpKind::Adopt => "沿用既有 repository",
-            OpKind::Remove => "移除 job",
+            OpKind::Remove => "移除任務",
             OpKind::Export => "離線保存",
         }
     }
@@ -61,7 +61,7 @@ impl OpKind {
 /// job 目錄。`running` 是該 job 正在執行的操作。
 pub fn can_start(running: Option<OpKind>) -> Result<(), &'static str> {
     match running {
-        Some(_) => Err("此 job 已有作業正在執行"),
+        Some(_) => Err("此任務正在執行"),
         None => Ok(()),
     }
 }
@@ -87,10 +87,10 @@ impl Running {
 }
 
 /// init 或沿用進行中，不能離線保存或標記已離線保存的原因（[`OpsState::setup_running`]）。
-pub const SETUP_RUNNING: &str = "此 job 正在建立或沿用 repository";
+pub const SETUP_RUNNING: &str = "此任務正在建立或沿用 repository";
 
 /// 更新期間（下載到重新啟動）拒絕啟動任何作業。
-pub const UPDATING: &str = "正在更新，無法啟動作業";
+pub const UPDATING: &str = "正在更新，無法開始執行";
 
 /// 空間用量的結果與取得時間；失敗時是錯誤全文。
 pub type UsageResult = Result<(RepoUsage, DateTime), String>;
@@ -176,14 +176,14 @@ impl Ops {
             return Err(UPDATING);
         }
         if self.exporting.contains_key(job) {
-            return Err("此 job 正在建立備份包");
+            return Err("此任務正在建立備份包");
         }
         if self
             .running
             .get(job)
             .is_some_and(|r| r.kind == OpKind::Remove)
         {
-            return Err("此 job 正在移除");
+            return Err("此任務正在移除");
         }
         if self.setup_running(job) {
             return Err(SETUP_RUNNING);
@@ -219,7 +219,7 @@ impl Ops {
     ) -> Result<Option<Cancel>, &'static str> {
         self.check_start(job)?;
         if kind == OpKind::Remove && self.exporting.contains_key(job) {
-            return Err("此 job 正在建立備份包");
+            return Err("此任務正在建立備份包");
         }
         if kind == OpKind::Usage {
             self.usage.remove(job);
@@ -707,7 +707,7 @@ mod tests {
         );
         assert_eq!(
             failed(OpKind::Remove).failure_notice(),
-            Some("j：移除 job失敗：rustic cat config 失敗".into())
+            Some("j：移除任務失敗：rustic cat config 失敗".into())
         );
         assert!(!OpKind::Adopt.is_task() && !OpKind::Remove.is_task() && OpKind::Init.is_task());
     }
@@ -745,11 +745,11 @@ mod tests {
         ops.start_export("j", at).unwrap();
         assert_eq!(
             ops.start("j", OpKind::Remove, at).err(),
-            Some("此 job 正在建立備份包")
+            Some("此任務正在建立備份包")
         );
         ops.finish_export("j", Err("x".into()));
         ops.start("j", OpKind::Remove, at).unwrap();
-        assert_eq!(ops.start_export("j", at), Err("此 job 正在移除"));
+        assert_eq!(ops.start_export("j", at), Err("此任務正在移除"));
         assert!(!OpKind::Export.is_task());
     }
 
@@ -764,7 +764,7 @@ mod tests {
             assert!(ops.setup_running("j"), "{kind:?}");
             assert_eq!(
                 ops.start_export("j", at),
-                Err("此 job 正在建立或沿用 repository")
+                Err("此任務正在建立或沿用 repository")
             );
             assert!(ops.start_export("k", at).is_ok());
             ops.apply("j", OpEvent::Done(Err("x".into())), at);
@@ -937,10 +937,10 @@ mod tests {
         assert_eq!(
             ev(
                 OpKind::Backup,
-                Err("無法建立任務 log：權限不足\n詳細".into())
+                Err("無法建立執行 log：權限不足\n詳細".into())
             )
             .failure_notice(),
-            Some("a：備份失敗：無法建立任務 log：權限不足".into())
+            Some("a：備份失敗：無法建立執行 log：權限不足".into())
         );
         assert_eq!(
             ev(

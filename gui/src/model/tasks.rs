@@ -103,7 +103,7 @@ fn state_of(r: TaskResult) -> TaskState {
 
 fn finished_item(layout: &Layout, job: &str, r: TaskRecord) -> Result<TaskItem, String> {
     let time = |label: &str, s: &str| {
-        parse(s).ok_or_else(|| format!("任務 {} 的{label}時間無法解析：{s}", r.id))
+        parse(s).ok_or_else(|| format!("執行紀錄 {} 的{label}時間無法解析：{s}", r.id))
     };
     let started = time("開始", &r.started)?;
     let finished = time("結束", &r.finished)?;
@@ -126,7 +126,7 @@ fn finished_item(layout: &Layout, job: &str, r: TaskRecord) -> Result<TaskItem, 
 
 fn running_item(layout: &Layout, job: &str, r: RunningTask) -> Result<TaskItem, String> {
     let started = parse(&r.started)
-        .ok_or_else(|| format!("任務 {} 的開始時間無法解析：{}", r.id, r.started))?;
+        .ok_or_else(|| format!("執行紀錄 {} 的開始時間無法解析：{}", r.id, r.started))?;
     Ok(TaskItem {
         job: job.to_string(),
         log: layout.job(job).resolve_log(&r.log),
@@ -160,7 +160,7 @@ pub fn load_items(layout: &Layout) -> (Vec<TaskItem>, Vec<String>) {
     let mut errors = Vec::new();
     let names = match layout.job_names() {
         Ok(n) => n,
-        Err(e) => return (items, vec![format!("無法列出 job：{e:#}")]),
+        Err(e) => return (items, vec![format!("無法列出任務：{e:#}")]),
     };
     for name in names {
         push_job_items(layout, &name, &mut items, &mut errors);
@@ -231,7 +231,7 @@ pub struct LogText {
 
 fn log_error(e: std::io::Error) -> String {
     if e.kind() == std::io::ErrorKind::NotFound {
-        "log 已清除（每個 job 僅保留最近 50 個）".to_string()
+        "log 已清除（每個任務僅保留最近 50 個）".to_string()
     } else {
         format!("無法讀取 log：{e}")
     }
@@ -366,7 +366,7 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].id, "good");
         assert_eq!(errors.len(), 1);
-        assert!(errors[0].starts_with("j：任務 bad"), "{errors:?}");
+        assert!(errors[0].starts_with("j：執行紀錄 bad"), "{errors:?}");
     }
 
     /// 失敗代表「複製」拿到的是截斷後的 log（超過 LOG_TAIL_BYTES 的前段與第一行遺失），
@@ -401,7 +401,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(
             read_log(&dir.path().join("nope.log")),
-            Err("log 已清除（每個 job 僅保留最近 50 個）".to_string())
+            Err("log 已清除（每個任務僅保留最近 50 個）".to_string())
         );
     }
 

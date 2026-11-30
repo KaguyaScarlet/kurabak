@@ -94,7 +94,7 @@ impl ExportView {
 
     fn load_plan(&mut self, cx: &mut Context<Self>) {
         let Some(layout) = self.layout.clone() else {
-            self.plan = Some(Err("找不到資料目錄，無法讀取 job".into()));
+            self.plan = Some(Err("找不到資料目錄，無法讀取任務".into()));
             return;
         };
         let job = self.job.clone();

@@ -333,7 +333,7 @@ pub fn confirm_message(running: &[(String, &str)], restoring: bool) -> Option<St
     if restoring {
         lines.push("還原正在進行。".into());
     }
-    lines.push("更新需要重新啟動，將終止上述作業。".into());
+    lines.push("更新需要重新啟動，將中止上述任務的執行。".into());
     Some(lines.join("\n"))
 }
 
@@ -584,7 +584,10 @@ mod tests {
         assert_eq!(confirm_message(&[], false), None);
         let m = confirm_message(&[("d-drive".into(), "備份")], false).unwrap();
         assert!(m.contains("「d-drive」正在備份。"), "{m}");
-        assert!(m.contains("更新需要重新啟動，將終止上述作業。"), "{m}");
+        assert!(
+            m.contains("更新需要重新啟動，將中止上述任務的執行。"),
+            "{m}"
+        );
         let m = confirm_message(&[], true).unwrap();
         assert!(m.contains("還原正在進行。"), "{m}");
     }

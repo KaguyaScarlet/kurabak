@@ -269,13 +269,13 @@ impl WizardView {
                 existing: vec![],
                 skipped: vec![],
             });
-            return self.set_notice("找不到資料目錄，無法建立 job", cx);
+            return self.set_notice("找不到資料目錄，無法建立任務", cx);
         };
         cx.spawn_in(window, async move |this, cx| {
             let (names, (suggested, skipped)) = cx
                 .background_spawn(async move { (layout.job_names(), suggest_backup_time(&layout)) })
                 .await;
-            let names = names.map_err(|e| format!("讀取現有 job 失敗：{e:#}"));
+            let names = names.map_err(|e| format!("讀取現有任務失敗：{e:#}"));
             if let Err(e) = &names {
                 applog::line(&format!("新增 job：{e}"));
             }
@@ -505,7 +505,7 @@ impl WizardView {
             Step::Basics => {
                 self.tried_basics = true;
                 if self.loaded.is_none() {
-                    return self.set_notice("正在讀取現有的 job，請稍候再試", cx);
+                    return self.set_notice("正在讀取現有的任務，請稍候再試", cx);
                 }
                 if !self.basics_errors(cx).is_empty() {
                     return cx.notify();
@@ -547,7 +547,7 @@ impl WizardView {
             return;
         }
         let Some(layout) = self.layout.clone() else {
-            return self.set_notice("找不到資料目錄，無法建立 job", cx);
+            return self.set_notice("找不到資料目錄，無法建立任務", cx);
         };
         let (Ok(backup), Ok(maintain)) = self.schedules(cx) else {
             return self.set_notice("排程有誤，請返回上一步修改", cx);
@@ -591,7 +591,7 @@ impl WizardView {
                         this.job = name;
                         this.run_checks(cx);
                     }
-                    Err(e) => this.create_error = Some(format!("建立 job 失敗\n{e}")),
+                    Err(e) => this.create_error = Some(format!("建立任務失敗\n{e}")),
                 }
                 cx.notify();
             })
@@ -753,9 +753,9 @@ impl WizardView {
             )
             .child(div().flex_shrink_0().font_weight(FontWeight::BOLD).child(
                 if self.created.is_some() {
-                    format!("新增 job：{}", self.job)
+                    format!("新增任務：{}", self.job)
                 } else {
-                    "新增 job".into()
+                    "新增任務".into()
                 },
             ))
             .child(
@@ -970,7 +970,7 @@ impl WizardView {
 
         Self::card(cx)
             .child(Self::row(
-                "job 名稱",
+                "任務名稱",
                 v_flex()
                     .gap_1()
                     .child(div().w(rems(22.5)).child(Input::new(&self.name).small()))
@@ -978,7 +978,7 @@ impl WizardView {
                         div()
                             .text_xs()
                             .text_color(muted)
-                            .child("同時作為 rustic profile 名稱、快照 label 與 job 目錄名稱。僅限 ASCII 英數字與 - _ ."),
+                            .child("同時作為 rustic profile 名稱、快照 label 與任務目錄名稱。僅限 ASCII 英數字與 - _ ."),
                     )
                     .children(Self::error_line(err(Field::Name, name_typed), cx)),
             ))
@@ -1006,7 +1006,7 @@ impl WizardView {
                 .iter()
                 .map(|(at, who)| {
                     div().text_xs().text_color(muted).child(format!(
-                        "偵測到 {who} 已排程於 {at}，本 job 改排程於 {}（可自行修改）",
+                        "偵測到 {who} 已排程於 {at}，本任務改排程於 {}（可自行修改）",
                         at.plus_hours(1)
                     ))
                 })
@@ -1114,7 +1114,7 @@ impl WizardView {
         let summary = v_flex()
             .gap_1()
             .child(Self::row("模板", div().child(t.name)))
-            .child(Self::row("job 名稱", div().child(name.clone())))
+            .child(Self::row("任務名稱", div().child(name.clone())))
             .child(Self::row(
                 "來源",
                 v_flex().children(source_list(&b.sources).into_iter().map(|s| div().child(s))),
@@ -1235,7 +1235,7 @@ impl WizardView {
         let busy = run.is_some();
         let (text, action): (&str, AnyElement) = match self.repo {
             RepoChoice::New => (
-                "在目的地建立 repository，並產生這個 job 的 repo 密碼檔。",
+                "在目的地建立 repository，並產生此任務的 repo 密碼檔。",
                 Button::new("init")
                     .small()
                     .primary()
@@ -1250,7 +1250,7 @@ impl WizardView {
                     .into_any_element(),
             ),
             RepoChoice::Existing => (
-                "選擇原有的 repo 密碼檔：將複製至此 job 的密碼檔位置（已存在則拒絕），再以唯讀的 rustic 指令確認可開啟 repository。",
+                "選擇原有的 repo 密碼檔：將複製至此任務的密碼檔位置（已存在則拒絕），再以唯讀的 rustic 指令確認可開啟 repository。",
                 Button::new("adopt")
                     .small()
                     .primary()
@@ -1282,7 +1282,7 @@ impl WizardView {
                             Button::new("to-tasks")
                                 .small()
                                 .ghost()
-                                .label("前往任務頁查看輸出")
+                                .label("前往執行紀錄查看輸出")
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.emit(NavEvent::Go(tasks.clone()))
                                 })),
@@ -1291,7 +1291,7 @@ impl WizardView {
             )
             .when(running, |el| {
                 el.child(div().text_xs().text_color(muted).child(
-                    "離開精靈不會中斷作業；之後可於 job 頁查看結果，並在該頁繼續進行離線保存。",
+                    "離開精靈不會中斷執行；之後可於任務頁查看結果，並在該頁繼續進行離線保存。",
                 ))
             })
             .when(self.repo_done, |el| {
@@ -1343,7 +1343,7 @@ impl WizardView {
             None if self.offline_done => card.child(
                 div()
                     .text_color(warn)
-                    .child("⚠ 尚未離線保存：job 頁與總覽將持續提醒，直到完成離線保存。"),
+                    .child("⚠ 尚未離線保存：任務頁與總覽將持續提醒，直到完成離線保存。"),
             ),
             None => card,
         };
@@ -1386,7 +1386,7 @@ impl WizardView {
                             .on_click(cx.listener(|this, _, _, cx| this.backup_now(cx))),
                     )
                 })
-                .child(Button::new("to-job").small().label("前往 job 頁").on_click(
+                .child(Button::new("to-job").small().label("前往任務頁").on_click(
                     cx.listener(move |_, _, _, cx| cx.emit(NavEvent::Go(Screen::Job(job.clone())))),
                 )),
         )

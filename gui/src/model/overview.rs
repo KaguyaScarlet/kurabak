@@ -332,7 +332,7 @@ pub fn summary_text(scheduler: Result<(), String>, rows: &[JobRow]) -> Option<St
     }
     match rows.iter().filter(|r| r.abnormal()).count() {
         0 => None,
-        bad => Some(format!("✘ {bad} 個 job 異常")),
+        bad => Some(format!("✘ {bad} 個任務異常")),
     }
 }
 
@@ -527,7 +527,7 @@ fn build_row(layout: &Layout, name: &str, now: DateTime) -> JobRow {
         }
     };
     let running = task::running(&paths).unwrap_or_else(|e| {
-        errors.push(format!("無法讀取執行中的任務：{e:#}"));
+        errors.push(format!("無法讀取執行狀態：{e:#}"));
         Vec::new()
     });
     // 放在 running() 之後：回收殘留標記時附加的 Crashed 紀錄要一併讀到。
@@ -1136,7 +1136,7 @@ mod tests {
         assert_eq!(summary_text(Ok(()), std::slice::from_ref(&ok)), None);
         assert_eq!(
             summary_text(Ok(()), &[ok.clone(), bad.clone()]),
-            Some("✘ 1 個 job 異常".into())
+            Some("✘ 1 個任務異常".into())
         );
         assert_eq!(
             summary_text(Err("排程器沒有回應".into()), std::slice::from_ref(&ok)),

@@ -81,9 +81,9 @@ pub fn scroll_target(rows: &[Row], row: usize) -> usize {
 fn errors_text(errors: &[String]) -> Option<String> {
     match errors {
         [] => None,
-        [one] => Some(format!("讀取任務失敗：{one}")),
+        [one] => Some(format!("讀取執行紀錄失敗：{one}")),
         many => Some(format!(
-            "讀取任務失敗（共 {} 項）：\n{}",
+            "讀取執行紀錄失敗（共 {} 項）：\n{}",
             many.len(),
             many.join("\n")
         )),
@@ -577,7 +577,7 @@ impl TasksView {
         let mut chips = vec![
             Button::new("job-all")
                 .small()
-                .label("所有 job")
+                .label("所有任務")
                 .selected(self.job_filter.is_none())
                 .toggled(self.job_filter.is_none())
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -614,7 +614,7 @@ impl TasksView {
                 div()
                     .flex_shrink_0()
                     .font_weight(FontWeight::BOLD)
-                    .child("任務"),
+                    .child("執行紀錄"),
             )
             .child(
                 div()
@@ -752,9 +752,9 @@ impl TasksView {
             let text = if !self.loaded {
                 "讀取中…"
             } else if self.items.is_empty() {
-                "尚無任務紀錄"
+                "尚無執行紀錄"
             } else {
-                "無符合條件的任務"
+                "無符合條件的執行紀錄"
             };
             return div()
                 .p_3()
@@ -780,7 +780,7 @@ impl TasksView {
         let theme = cx.theme();
         let Some(it) = self.selected_item() else {
             let text = if self.loaded {
-                "無任務"
+                "無執行紀錄"
             } else {
                 "讀取中…"
             };
@@ -938,7 +938,7 @@ impl Render for TasksView {
             div()
                 .p_3()
                 .text_color(cx.theme().danger)
-                .child("找不到資料目錄，無法讀取任務")
+                .child("找不到資料目錄，無法讀取執行紀錄")
                 .into_any_element()
         } else {
             let left = v_flex()
@@ -1085,15 +1085,18 @@ mod tests {
         assert_eq!(jump_for(TaskState::Ok), Jump::Top);
     }
 
-    /// 失敗代表任務讀取錯誤沒有出現在畫面上（設計 §7：不得靜默），或沒有標明是讀取任務失敗。
+    /// 失敗代表任務讀取錯誤沒有出現在畫面上（設計 §7：不得靜默），或沒有標明是讀取執行紀錄失敗。
     #[::core::prelude::v1::test]
     fn errors_summary() {
         assert_eq!(errors_text(&[]), None);
         assert_eq!(
             errors_text(&["a：壞了".into()]).unwrap(),
-            "讀取任務失敗：a：壞了"
+            "讀取執行紀錄失敗：a：壞了"
         );
         let t = errors_text(&["a：壞了\n第二行".into(), "b：也壞了".into()]).unwrap();
-        assert_eq!(t, "讀取任務失敗（共 2 項）：\na：壞了\n第二行\nb：也壞了");
+        assert_eq!(
+            t,
+            "讀取執行紀錄失敗（共 2 項）：\na：壞了\n第二行\nb：也壞了"
+        );
     }
 }

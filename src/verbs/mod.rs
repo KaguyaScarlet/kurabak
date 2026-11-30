@@ -21,7 +21,7 @@ pub fn load_job(layout: &Layout, name: &str) -> Result<Job> {
 pub fn require_job_dir(layout: &Layout, name: &str) -> Result<()> {
     let path = layout.job(name).helper_file();
     if !path.is_file() {
-        bail!("找不到 job {name:?}（{} 不存在）。", path.display());
+        bail!("找不到任務 {name:?}（{} 不存在）。", path.display());
     }
     Ok(())
 }

@@ -284,7 +284,7 @@ mod tests {
         ] {
             assert!(
                 p.starts_with("/root/jobs/d-drive"),
-                "{} 不在 job 目錄下",
+                "{} 不在任務目錄下",
                 p.display()
             );
         }

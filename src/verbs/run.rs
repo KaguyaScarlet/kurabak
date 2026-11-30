@@ -38,7 +38,7 @@ fn begin_task(
             (Some(task), wrapped)
         }
         Err(e) => {
-            r.info(&format!("⚠ 無法建立任務 log：{e:#}"));
+            r.info(&format!("⚠ 無法建立執行 log：{e:#}"));
             (None, r)
         }
     }

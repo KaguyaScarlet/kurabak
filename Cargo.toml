@@ -3,7 +3,7 @@ members = ["gui"]
 
 [package]
 name = "kurabak-core"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 rust-version = "1.89"
 description = "圍繞 rustic 自己的 profile 運作的備份工作管理工具"

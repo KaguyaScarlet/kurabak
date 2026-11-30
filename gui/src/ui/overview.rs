@@ -296,7 +296,7 @@ impl Overview {
     fn sync_error_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(err) = &self.load_error {
             if self.error_view.as_ref().map(|(k, _)| k) != Some(err) {
-                let panel = error_panel(&format!("無法讀取 job 清單：{err}"), window, cx);
+                let panel = error_panel(&format!("無法讀取任務清單：{err}"), window, cx);
                 self.error_view = Some((err.clone(), panel));
             }
         } else {
@@ -333,7 +333,7 @@ impl Overview {
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(cx.theme().muted_foreground)
-            .child(div().w(rems(JOB_W)).flex_shrink_0().child("Job"))
+            .child(div().w(rems(JOB_W)).flex_shrink_0().child("任務"))
             .child(
                 div()
                     .w(grid_width(crate::model::overview::DAYS))
@@ -378,7 +378,7 @@ impl Overview {
                 .cursor_pointer()
                 .child("⚠")
                 .tooltip(move |window, cx| {
-                    Tooltip::new(format!("{text}\n點擊前往 job 頁")).build(window, cx)
+                    Tooltip::new(format!("{text}\n點擊前往任務頁")).build(window, cx)
                 })
                 .on_click(cx.listener(Self::go(Screen::Job(name.clone()))))
         });
@@ -558,9 +558,9 @@ impl Render for Overview {
         let ops = self.ops.read(cx);
         let n = running_count(&self.rows, |job| ops.running(job).map(|r| r.kind));
         let tasks_label = if n > 0 {
-            format!("任務 ⟳{n}")
+            format!("執行紀錄 ⟳{n}")
         } else {
-            "任務".to_string()
+            "執行紀錄".to_string()
         };
         let root = self.layout.as_ref().map(|l| l.root().to_path_buf());
         let bar = h_flex()
@@ -590,7 +590,7 @@ impl Render for Overview {
                     .flex_shrink_0()
                     .small()
                     .primary()
-                    .label("新增 job")
+                    .label("新增任務")
                     .on_click(cx.listener(Self::go(Screen::NewJob))),
             )
             .child(
@@ -643,7 +643,7 @@ impl Render for Overview {
             let text = if self.loading {
                 "讀取中…"
             } else {
-                "尚無 job，請按「新增 job」建立，或按「匯入」從備份包還原"
+                "尚無任務，請按「新增任務」建立，或按「匯入」從備份包還原"
             };
             div()
                 .p_3()
@@ -775,7 +775,7 @@ mod tests {
         for (view, short) in [
             (
                 SlotView::Waiting {
-                    reason: "此 job 已有作業正在執行".into(),
+                    reason: "此任務正在執行".into(),
                 },
                 "排程等待中",
             ),

@@ -308,7 +308,7 @@ impl ImportView {
                     .child(
                         div()
                             .text_color(success)
-                            .child(format!("✔ job {} 已還原", imp.name)),
+                            .child(format!("✔ 任務 {} 已還原", imp.name)),
                     )
                     .children(list_section(
                         "已還原",
@@ -341,7 +341,7 @@ impl ImportView {
                     Button::new("to-job")
                         .small()
                         .primary()
-                        .label("前往 job 頁")
+                        .label("前往任務頁")
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.emit(NavEvent::Go(Screen::Job(name.clone())))
                         })),

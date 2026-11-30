@@ -205,7 +205,7 @@ pub fn validate_basics(
 ) -> Vec<(Field, String)> {
     let mut errors = Vec::new();
     if existing.contains(&b.name) {
-        errors.push((Field::Name, format!("job {:?} 已存在", b.name)));
+        errors.push((Field::Name, format!("任務「{}」已存在", b.name)));
     } else if let Err(e) = validate_name(&b.name) {
         errors.push((Field::Name, format!("{e:#}")));
     }

@@ -68,11 +68,11 @@ fn run_checks(layout: &Layout, name: &str) -> JobChecks {
     };
 
     check(
-        "label 與 filter-labels 都是 job 名稱",
+        "label 與 filter-labels 都是任務名稱",
         profile.check_labels(name),
     );
     check(
-        "password-file 指向 job 目錄",
+        "password-file 指向任務目錄",
         profile.check_password_file(&paths.password_file()),
     );
     // 密碼檔遺失＝資料永久無法還原（DESIGN.md §4）。還沒 init 過則是正常狀態。
@@ -85,7 +85,7 @@ fn run_checks(layout: &Layout, name: &str) -> JobChecks {
             check(
                 "",
                 Err(anyhow::anyhow!(
-                    "repo 密碼檔 {} 不存在，但這個 job 跑過 init。沒有它就再也打不開那個 repo。",
+                    "repo 密碼檔 {} 不存在，但此任務跑過 init。沒有它就再也打不開那個 repo。",
                     paths.password_file().display()
                 )),
             );
@@ -106,7 +106,7 @@ fn run_checks(layout: &Layout, name: &str) -> JobChecks {
     check("沒有設定 RCLONE_LOG_FILE", profile.check_rclone_log_file());
     if let Some(v) = profile.log_file() {
         note(format!(
-            "profile 設定了 log-file（{v}）：任務 log 已改存 jobs\\{name}\\logs\\，這一行可以刪除"
+            "profile 設定了 log-file（{v}）：執行 log 已改存 jobs\\{name}\\logs\\，這一行可以刪除"
         ));
     }
 

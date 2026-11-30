@@ -125,8 +125,8 @@ impl Profile {
         let label = self.str_at("backup", "label");
         if label != Some(name) {
             bail!(
-                "{} 的 [backup].label 是 {label:?}，必須是 job 名稱 {name:?}。\n\
-                 forget 靠 label 認出這個 job 的快照。",
+                "{} 的 [backup].label 是 {label:?}，必須是任務名稱 {name:?}。\n\
+                 forget 靠 label 認出此任務的快照。",
                 self.path.display()
             );
         }
@@ -138,7 +138,7 @@ impl Profile {
         if filter != [name] {
             bail!(
                 "{} 的 [forget].filter-labels 是 {filter:?}，必須是 [{name:?}]。\n\
-                 少了它，forget 會把保留策略套到不屬於這個 job 的快照上。",
+                 少了它，forget 會把保留策略套到不屬於此任務的快照上。",
                 self.path.display()
             );
         }

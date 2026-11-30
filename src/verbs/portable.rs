@@ -107,7 +107,7 @@ pub fn export_to(layout: &Layout, name: &str, dir: &Path) -> Result<PathBuf> {
     if let Some(repo) = local_repository(&profile) {
         if normalize(dir).starts_with(normalize(Path::new(repo))) {
             bail!(
-                "{} 在這個 job 備份的目的地（{repo}）底下。\n備份包要放在別的地方。",
+                "{} 在此任務備份的目的地（{repo}）底下。\n備份包要放在別的地方。",
                 dir.display()
             );
         }
@@ -221,12 +221,12 @@ pub fn import_from(layout: &Layout, file: &Path) -> Result<Imported> {
         let path = entry.name()?.replace('\\', "/");
         let (job, member) = path
             .split_once('/')
-            .ok_or_else(|| anyhow!("備份包成員 {path:?} 不在 job 目錄底下"))?;
+            .ok_or_else(|| anyhow!("備份包成員 {path:?} 不在任務目錄底下"))?;
         // job 名稱會變成目錄名，擋掉 `..` 之類的路徑。
-        crate::job::validate_name(job).context("備份包裡的 job 名稱不合法")?;
+        crate::job::validate_name(job).context("備份包裡的任務名稱不合法")?;
         match &name {
             None => name = Some(job.to_string()),
-            Some(n) if n != job => bail!("備份包裡混了兩個 job：{n} 與 {job}"),
+            Some(n) if n != job => bail!("備份包裡混了兩個任務：{n} 與 {job}"),
             Some(_) => {}
         }
         let mut buf = Vec::new();
@@ -257,7 +257,7 @@ pub fn import_from(layout: &Layout, file: &Path) -> Result<Imported> {
     ] {
         if p.exists() {
             bail!(
-                "{} 已經存在。先把現有的 job 移走或改名，import 不覆寫任何東西。",
+                "{} 已經存在。先把現有的任務移走或改名，import 不覆寫任何東西。",
                 p.display()
             );
         }
@@ -302,7 +302,7 @@ pub fn import_from(layout: &Layout, file: &Path) -> Result<Imported> {
         restored.push(dest);
     }
 
-    Status::record_ok(&paths, "import").context("job 已還原，但記錄到狀態檔失敗")?;
+    Status::record_ok(&paths, "import").context("任務已還原，但記錄到狀態檔失敗")?;
 
     Ok(Imported {
         name,

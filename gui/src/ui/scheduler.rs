@@ -184,7 +184,7 @@ struct Inputs {
 fn read_inputs(layout: &Layout) -> Result<Inputs, String> {
     let names = layout
         .job_names()
-        .map_err(|e| format!("讀取 job 清單失敗：{e:#}"))?;
+        .map_err(|e| format!("讀取任務清單失敗：{e:#}"))?;
     let mut jobs = Vec::new();
     let mut errors = Vec::new();
     for name in &names {
@@ -192,7 +192,7 @@ fn read_inputs(layout: &Layout) -> Result<Inputs, String> {
         let running = match task::running(&paths) {
             Ok(r) => r,
             Err(e) => {
-                errors.push(format!("{name}：無法讀取執行中的任務：{e:#}"));
+                errors.push(format!("{name}：無法讀取執行狀態：{e:#}"));
                 continue;
             }
         };
@@ -696,14 +696,11 @@ mod tests {
         assert_eq!(
             text(
                 Some(SlotView::Waiting {
-                    reason: "此 job 已有作業正在執行".into()
+                    reason: "此任務正在執行".into()
                 }),
                 Ok(())
             ),
-            (
-                Some(Tone::Warn),
-                "排程等待中：此 job 已有作業正在執行".into()
-            )
+            (Some(Tone::Warn), "排程等待中：此任務正在執行".into())
         );
         assert_eq!(
             text(Some(SlotView::NotInitialized), Ok(())),

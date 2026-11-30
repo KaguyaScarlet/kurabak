@@ -501,7 +501,7 @@ impl JobView {
             &format!("確認 {job} 的 repo 密碼已離線保存？"),
             Some(
                 "僅在已透過其他方式將密碼檔存放至離線位置時使用。\
-                 標記後，job 頁與總覽將不再提醒。",
+                 標記後，任務頁與總覽將不再提醒。",
             ),
             &["已保存", "取消"],
             cx,
@@ -556,7 +556,7 @@ impl JobView {
         } else if self.page.is_none() {
             Some("讀取中")
         } else if self.ops.read(cx).exporting(&self.name) {
-            Some("此 job 正在建立備份包")
+            Some("此任務正在建立備份包")
         } else {
             self.blocked(cx)
         }
@@ -605,7 +605,7 @@ impl JobView {
                     v_flex()
                         .gap_1()
                         .child("將刪除以下本機檔案：")
-                        .child(path_line(&job_dir, "· job 目錄（含密碼檔與快取）"))
+                        .child(path_line(&job_dir, "· 任務目錄（含密碼檔與快取）"))
                         .child(path_line(&profile, "· rustic profile")),
                 )
                 .child(div().child("遠端 repository 中的資料不受影響。"))
@@ -623,7 +623,7 @@ impl JobView {
                             .text_color(danger)
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(
-                                "此 job 的 repo 密碼從未離線保存。移除後，\
+                                "此任務的 repo 密碼從未離線保存。移除後，\
                                  repository 中的所有備份將永久無法還原。",
                             ),
                     )
@@ -631,12 +631,12 @@ impl JobView {
                 .child(
                     v_flex()
                         .gap_1()
-                        .child(format!("輸入 job 名稱「{name}」以確認："))
+                        .child(format!("輸入任務名稱「{name}」以確認："))
                         .child(Input::new(&input)),
                 );
             let this = this.clone();
             dialog
-                .title(format!("移除 job：{name}"))
+                .title(format!("移除任務：{name}"))
                 .w(rems(37.5).to_pixels(window.rem_size()))
                 .child(body)
                 .footer(
@@ -684,7 +684,7 @@ impl JobView {
     /// 錯誤面板依目前的資料建立或沿用。
     fn sync_error_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let errors = match (&self.layout, &self.page) {
-            (None, _) => vec!["找不到資料目錄，無法讀取 job".to_string()],
+            (None, _) => vec!["找不到資料目錄，無法讀取任務".to_string()],
             (Some(l), Some(p)) => page_errors(p, Some(l.job(&self.name).history_file())),
             (Some(_), None) => vec![],
         };
@@ -894,7 +894,7 @@ impl JobView {
                 None
             } else if init_failed {
                 // adopt_repo 不覆寫既有的密碼檔
-                Some("已有 init 產生的密碼檔；如需沿用其他 repository，請先移除此 job 再重新建立")
+                Some("已有 init 產生的密碼檔；如需沿用其他 repository，請先移除此任務再重新建立")
             } else {
                 self.blocked(cx)
             };
@@ -1307,7 +1307,7 @@ impl JobView {
                 .small()
                 .danger()
                 .outline()
-                .label("移除 job…")
+                .label("移除任務…")
                 .loading(self.gui_kind(cx) == Some(OpKind::Remove))
                 .disabled(blocked.is_some())
                 .when_some(blocked, |b, why| b.tooltip(why))
@@ -1318,7 +1318,7 @@ impl JobView {
     fn recent_section(&self, page: &JobPage, cx: &mut Context<Self>) -> Div {
         let title = h_flex()
             .justify_between()
-            .child(Self::heading("最近任務"))
+            .child(Self::heading("最近執行"))
             .child(
                 div()
                     .id("view-all")
@@ -1395,7 +1395,7 @@ impl JobView {
         let body = if rows.is_empty() {
             div()
                 .text_color(muted)
-                .child("尚無任務紀錄")
+                .child("尚無執行紀錄")
                 .into_any_element()
         } else {
             v_flex().children(rows).into_any_element()
@@ -1533,14 +1533,14 @@ mod tests {
         let mut p = page();
         p.row.errors = vec!["設定檔讀取失敗：壞了".into()];
         p.row.bad_lines = 2;
-        p.task_errors = vec!["j：任務 x 的開始時間無法解析：?".into()];
+        p.task_errors = vec!["j：執行紀錄 x 的開始時間無法解析：?".into()];
         let errors = page_errors(&p, Some(PathBuf::from("h.jsonl")));
         assert_eq!(
             errors,
             vec![
                 "設定檔讀取失敗：壞了".to_string(),
                 "歷程有 2 筆無法解析：h.jsonl".into(),
-                "j：任務 x 的開始時間無法解析：?".into(),
+                "j：執行紀錄 x 的開始時間無法解析：?".into(),
                 "rustic profile 讀取失敗：找不到 profile\n第二行".into(),
             ]
         );

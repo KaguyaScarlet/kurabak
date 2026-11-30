@@ -437,7 +437,7 @@ pub fn request_quit(cx: &mut App) {
     let answer = main.handle.update(cx, |_, window, cx| {
         window.prompt(
             PromptLevel::Warning,
-            "有作業正在執行，結束程式將中止作業。",
+            "有任務正在執行，結束程式將中止執行。",
             None,
             &["中止並結束", "取消"],
             cx,
