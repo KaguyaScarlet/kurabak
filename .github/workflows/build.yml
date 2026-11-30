@@ -44,9 +44,23 @@ jobs:
     needs: [fmt, test, build]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      # 程式以 gui/Cargo.toml 的版本比較新舊，tag 與它不符會讓已安裝的版本誤判。
+      - name: 檢查 tag 與版本號一致
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          gui=$(sed -n 's/^version = "\(.*\)"/\1/p' gui/Cargo.toml | head -1)
+          core=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$tag" != "$gui" ] || [ "$tag" != "$core" ]; then
+            echo "tag ${GITHUB_REF_NAME} 與版本號不符：gui/Cargo.toml=${gui}、Cargo.toml=${core}"
+            exit 1
+          fi
       - uses: actions/download-artifact@v4
         with:
           name: kurabak
+      - run: sha256sum kurabak.exe > kurabak.exe.sha256
       - uses: softprops/action-gh-release@v2
         with:
-          files: kurabak.exe
+          files: |
+            kurabak.exe
+            kurabak.exe.sha256
