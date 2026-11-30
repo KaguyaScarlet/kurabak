@@ -2,6 +2,7 @@
 //! 資料只讀本機檔案。
 
 use std::path::PathBuf;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::alert::Alert;
@@ -35,6 +36,13 @@ const JOB_W: f32 = 9.375;
 const COL_MIN_W: f32 = 7.5;
 const NEXT_MIN_W: f32 = 5.5;
 const RUN_BTN_W: f32 = 7.;
+
+static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    Arc::new(Image::from_bytes(
+        ImageFormat::Png,
+        include_bytes!("../../assets/logo.png").to_vec(),
+    ))
+});
 
 impl EventEmitter<NavEvent> for Overview {}
 
@@ -599,6 +607,7 @@ impl Render for Overview {
             .py_2p5()
             .border_b_1()
             .border_color(cx.theme().border)
+            .child(img(LOGO.clone()).flex_shrink_0().size_7())
             .child(
                 div()
                     .flex_shrink_0()
