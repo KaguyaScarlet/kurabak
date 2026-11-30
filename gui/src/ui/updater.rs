@@ -379,20 +379,94 @@ pub fn settings_text(status: &Status, trigger: Trigger) -> Option<(String, bool)
     }
 }
 
+/// 頁腳狀態標籤的色調。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tone {
+    /// 有新版本
+    New,
+    /// 檢查中、下載中
+    Progress,
+    /// 檢查失敗：程式照常運作，稍後可重試
+    Warning,
+    /// 更新失敗、需要重新啟動
+    Danger,
+}
+
+/// 頁腳狀態標籤的色調與圖示。
+pub fn tone(status: &Status) -> (Tone, &'static str) {
+    match status {
+        Status::Available(_) => (Tone::New, "●"),
+        Status::CheckFailed(_) => (Tone::Warning, "!"),
+        Status::UpdateFailed { .. } | Status::RestartRequired(_) => (Tone::Danger, "⚠"),
+        Status::Idle | Status::UpToDate | Status::Checking | Status::Downloading { .. } => {
+            (Tone::Progress, "⟳")
+        }
+    }
+}
+
 /// 頁腳高度；卡片疊在它上方。
 const FOOTER_HEIGHT: f32 = 2.;
 
-/// 所有畫面底部的頁腳：左側版本號，右側更新狀態。
+/// 所有畫面底部的頁腳：左側版本號，右側以帶色標籤顯示更新狀態。
 pub fn render_footer(cx: &mut App) -> AnyElement {
     let updater = cx.global::<AppState>().updater.clone();
-    let shown = footer_text(&updater.read(cx).status, updater.read(cx).trigger);
-    let (text, action) = shown.unzip();
-    let action = action.flatten();
-    let failed = matches!(
-        updater.read(cx).status,
-        Status::CheckFailed(_) | Status::UpdateFailed { .. } | Status::RestartRequired(_)
-    );
-    let has_new = matches!(updater.read(cx).status, Status::Available(_));
+    let status = updater.read(cx).status.clone();
+    let shown = footer_text(&status, updater.read(cx).trigger);
+    let (kind, icon) = tone(&status);
+    // 預設主題的 primary 是黑色，不夠顯眼，改用色相欄位。
+    let color = match kind {
+        Tone::New => cx.theme().blue,
+        Tone::Progress => cx.theme().cyan,
+        Tone::Warning => cx.theme().yellow,
+        Tone::Danger => cx.theme().red,
+    };
+    let theme = cx.theme();
+    // 實心按鈕自己畫：gpui-component 的自訂按鈕樣式只用兩成的顏色當底色
+    // （gpui-component 0.11.0 `src/button/button.rs` 的 `bg_color`），在淡色標籤上看不出來。
+    let radius = theme.radius;
+    let solid = move |id: &'static str, label: &'static str| {
+        div()
+            .id(id)
+            .flex_shrink_0()
+            .px_2()
+            .rounded(radius)
+            .bg(color)
+            .text_color(gpui_kit::white())
+            .cursor_pointer()
+            .hover(move |s| s.bg(color.opacity(0.85)))
+            .active(move |s| s.bg(color.opacity(0.7)))
+            .child(label)
+    };
+    let badge = shown.map(|(text, action)| {
+        h_flex()
+            .min_w_0()
+            .gap_1p5()
+            .items_center()
+            .pl_2()
+            .when(action.is_some(), |el| el.pr(px(2.)))
+            .when(action.is_none(), |el| el.pr_2())
+            .py(px(2.))
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(color.opacity(0.5))
+            .bg(color.opacity(0.15))
+            .text_color(color)
+            .font_weight(FontWeight::MEDIUM)
+            .child(div().flex_shrink_0().child(icon))
+            .child(div().truncate().child(text))
+            .when_some(action, |el, action| {
+                let updater = updater.clone();
+                el.child(match action {
+                    FooterAction::Update => solid("footer-update", "更新")
+                        .on_click(move |_, _, cx| updater.update(cx, |u, cx| u.start_update(cx))),
+                    FooterAction::Retry => {
+                        solid("footer-retry", "重試").on_click(move |_, _, cx| {
+                            updater.update(cx, |u, cx| u.check(Trigger::Retry, cx))
+                        })
+                    }
+                })
+            })
+    });
     h_flex()
         .flex_shrink_0()
         .h(rems(FOOTER_HEIGHT))
@@ -400,41 +474,17 @@ pub fn render_footer(cx: &mut App) -> AnyElement {
         .gap_2()
         .items_center()
         .border_t_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().background)
+        .border_color(theme.border)
+        .bg(theme.background)
         .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .child(format!("Kurabak v{}", update::current()))
+        .text_color(theme.muted_foreground)
+        .child(
+            div()
+                .flex_shrink_0()
+                .child(format!("Kurabak v{}", update::current())),
+        )
         .child(div().flex_1())
-        .when(has_new, |el| {
-            el.child(div().size(px(7.)).rounded_full().bg(cx.theme().primary))
-        })
-        .when_some(text, |el, text| {
-            el.child(
-                div()
-                    .when(failed, |d| d.text_color(cx.theme().warning))
-                    .truncate()
-                    .child(text),
-            )
-        })
-        .when_some(action, |el, action| {
-            let updater = updater.clone();
-            el.child(match action {
-                FooterAction::Update => Button::new("footer-update")
-                    .xsmall()
-                    .primary()
-                    .label("更新")
-                    .on_click(move |_, _, cx| updater.update(cx, |u, cx| u.start_update(cx))),
-                FooterAction::Retry => {
-                    Button::new("footer-retry")
-                        .xsmall()
-                        .label("重試")
-                        .on_click(move |_, _, cx| {
-                            updater.update(cx, |u, cx| u.check(Trigger::Retry, cx))
-                        })
-                }
-            })
-        })
+        .children(badge)
         .into_any_element()
 }
 
@@ -571,6 +621,31 @@ mod tests {
         assert_eq!(
             t(Status::RestartRequired("無法啟動新版".into())),
             some("請重新啟動 Kurabak：無法啟動新版", None)
+        );
+    }
+
+    /// 失敗代表頁腳各狀態不易區分：有新版、進行中、檢查失敗、更新失敗用了同一種顏色或圖示。
+    #[::core::prelude::v1::test]
+    fn footer_tone_differs_per_kind() {
+        let downloading = Status::Downloading {
+            version: "0.3.0".parse().unwrap(),
+            percent: None,
+        };
+        let failed = Status::UpdateFailed {
+            release: rel("0.3.0"),
+            reason: String::new(),
+        };
+        assert_eq!(tone(&Status::Available(rel("0.3.0"))), (Tone::New, "●"));
+        assert_eq!(tone(&Status::Checking), (Tone::Progress, "⟳"));
+        assert_eq!(tone(&downloading), (Tone::Progress, "⟳"));
+        assert_eq!(
+            tone(&Status::CheckFailed(String::new())),
+            (Tone::Warning, "!")
+        );
+        assert_eq!(tone(&failed), (Tone::Danger, "⚠"));
+        assert_eq!(
+            tone(&Status::RestartRequired(String::new())),
+            (Tone::Danger, "⚠")
         );
     }
 
