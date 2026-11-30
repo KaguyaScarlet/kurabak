@@ -13,6 +13,7 @@ pub mod schedule_editor;
 pub mod scheduler;
 pub mod settings;
 pub mod tasks;
+pub mod updater;
 pub mod wizard;
 
 use std::path::Path;

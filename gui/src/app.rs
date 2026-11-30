@@ -19,6 +19,7 @@ use crate::tray::{self, Tray};
 use crate::ui::ops::OpsEvent;
 use crate::ui::ops::OpsState;
 use crate::ui::scheduler::Scheduler;
+use crate::ui::updater::Updater;
 use crate::ui::{Back, Screen};
 
 pub struct AppState {
@@ -40,6 +41,7 @@ pub struct AppState {
     pub settings_error: Option<String>,
     /// 啟動時寫入登入時啟動的登錄失敗的原因，設定畫面顯示。
     pub autostart_error: Option<String>,
+    pub updater: Entity<Updater>,
     main: Option<MainWindow>,
     quit_asking: bool,
 }
@@ -95,6 +97,7 @@ impl AppState {
         } else {
             None
         };
+        let updater = cx.new(Updater::new);
         Self {
             layout,
             layout_error,
@@ -106,6 +109,7 @@ impl AppState {
             settings,
             settings_error,
             autostart_error,
+            updater,
             main: None,
             quit_asking: false,
         }
@@ -185,6 +189,22 @@ pub fn set_telegram(telegram: Telegram, cx: &mut App) -> Result<(), String> {
         applog::line(&msg);
         msg
     })
+}
+
+/// 卡片按「稍後」：記下該版本，定時檢查不再浮出。存檔失敗只寫 `gui.log`，本次執行期間仍有效。
+pub fn set_dismissed_update(version: String, cx: &mut App) {
+    let state = cx.global_mut::<AppState>();
+    state.settings.dismissed_update = Some(version);
+    if state.settings_error.is_some() {
+        applog::line("設定檔無法讀取，不記錄已略過的更新");
+        return;
+    }
+    let Some(root) = state.layout.as_ref().map(|l| l.root().to_path_buf()) else {
+        return;
+    };
+    if let Err(e) = settings::save(&root, &state.settings) {
+        applog::line(&format!("無法儲存設定：{e:#}"));
+    }
 }
 
 /// 建立工作列圖示並保存在 [`AppState`]。失敗時關閉視窗後就無法再叫出視窗，

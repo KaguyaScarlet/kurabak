@@ -45,6 +45,8 @@ pub struct Shell {
     wizard: Option<(Entity<WizardView>, Subscription)>,
     import: Option<(Entity<ImportView>, Subscription)>,
     _events: Subscription,
+    /// 更新狀態改變時重繪頁腳與卡片
+    _updater: Subscription,
 }
 
 impl Shell {
@@ -57,7 +59,11 @@ impl Shell {
 
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let state = cx.global::<AppState>();
-        let (kept, ops) = (state.layout.clone(), state.ops.clone());
+        let (kept, ops, updater) = (
+            state.layout.clone(),
+            state.ops.clone(),
+            state.updater.clone(),
+        );
         let layout = match (&kept, &state.layout_error) {
             (Some(l), _) => Ok(l.clone()),
             (None, err) => Err(anyhow::anyhow!(err.clone().unwrap_or_default())),
@@ -81,6 +87,7 @@ impl Shell {
             wizard: None,
             import: None,
             _events: events,
+            _updater: cx.observe(&updater, |_, _, cx| cx.notify()),
         }
     }
 
@@ -323,7 +330,7 @@ fn close_needs_confirm(_ops_running: bool, restoring: bool) -> bool {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = match (
             &self.screen,
             &self.settings,
@@ -343,7 +350,14 @@ impl Render for Shell {
             },
         };
         let id = ElementId::Name(format!("screen-{:?}", self.screen).into());
-        div().size_full().child(ui::fade_in(id, view))
+        let footer = ui::updater::render_footer(cx);
+        let card = ui::updater::render_card(cx);
+        gpui_kit::component::v_flex()
+            .size_full()
+            .relative()
+            .child(div().flex_1().min_h_0().child(ui::fade_in(id, view)))
+            .child(footer)
+            .children(card)
     }
 }
 

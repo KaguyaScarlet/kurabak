@@ -1,4 +1,4 @@
-//! 設定畫面：登入時啟動、深色模式、Telegram 通知。
+//! 設定畫面：登入時啟動、深色模式、Telegram 通知、檢查更新。
 
 use gpui_kit::component::button::*;
 use gpui_kit::component::input::{Input, InputState};
@@ -11,7 +11,9 @@ use crate::app::{self, AppState};
 use crate::autostart;
 use crate::notify::telegram;
 use crate::settings::Telegram;
+use crate::ui::updater::Status;
 use crate::ui::{NavEvent, Screen};
+use crate::update;
 
 impl EventEmitter<NavEvent> for SettingsView {}
 
@@ -23,6 +25,8 @@ pub struct SettingsView {
     /// 最近一次儲存或測試的結果：Ok 為成功訊息，Err 為失敗原因
     tg_status: Option<Result<String, String>>,
     tg_testing: bool,
+    /// 更新狀態改變時重繪「檢查更新」按鈕
+    _updater: Subscription,
 }
 
 impl SettingsView {
@@ -34,12 +38,14 @@ impl SettingsView {
                 .default_value(tg.bot_token)
         });
         let tg_chat = cx.new(|cx| InputState::new(window, cx).default_value(tg.chat_id));
+        let updater = cx.global::<AppState>().updater.clone();
         Self {
             error: None,
             tg_token,
             tg_chat,
             tg_status: None,
             tg_testing: false,
+            _updater: cx.observe(&updater, |_, _, cx| cx.notify()),
         }
     }
 
@@ -216,6 +222,33 @@ impl Render for SettingsView {
                     }),
             );
 
+        let updater = cx.global::<AppState>().updater.clone();
+        let busy = matches!(
+            updater.read(cx).status,
+            Status::Checking | Status::Downloading { .. }
+        );
+        let update_section = v_flex()
+            .gap_2()
+            .pt_3()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(div().font_weight(FontWeight::SEMIBOLD).child("更新"))
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(div().child(format!("目前版本 v{}", update::current())))
+                    .child(
+                        Button::new("check-update")
+                            .small()
+                            .label("檢查更新")
+                            .disabled(busy)
+                            .on_click(move |_, _, cx| {
+                                updater.update(cx, |u, cx| u.check(true, cx))
+                            }),
+                    ),
+            );
+
         v_flex()
             .size_full()
             .bg(cx.theme().background)
@@ -229,6 +262,7 @@ impl Render for SettingsView {
                     .child(row)
                     .child(dark_row)
                     .child(telegram_section)
+                    .child(update_section)
                     .when_some(load_error, |v, e| {
                         v.child(
                             div()
