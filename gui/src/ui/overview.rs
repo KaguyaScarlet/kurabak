@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::button::*;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -551,6 +552,43 @@ impl Overview {
     }
 }
 
+impl Overview {
+    /// 按鈕列最右側的「⋯」選單：不常用的設定、重新整理與開啟 log 資料夾。
+    fn more_menu(&self, root: Option<PathBuf>, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        Button::new("more")
+            .flex_shrink_0()
+            .small()
+            .ghost()
+            .icon(IconName::Ellipsis)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let settings = view.clone();
+                let refresh = view.clone();
+                let menu = menu
+                    .item(PopupMenuItem::new("設定").on_click(move |_, _, cx| {
+                        settings
+                            .update(cx, |_, cx| cx.emit(NavEvent::Go(Screen::Settings)))
+                            .ok();
+                    }))
+                    .item(PopupMenuItem::new("重新整理").on_click(move |_, _, cx| {
+                        refresh.update(cx, |this, cx| this.refresh(cx)).ok();
+                    }));
+                match root.clone() {
+                    Some(root) => {
+                        let open = view.clone();
+                        menu.item(PopupMenuItem::new("開啟 log 資料夾").on_click(
+                            move |_, _, cx| {
+                                open.update(cx, |this, cx| this.open_path(root.clone(), cx))
+                                    .ok();
+                            },
+                        ))
+                    }
+                    None => menu,
+                }
+            })
+    }
+}
+
 impl Render for Overview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_error_panels(window, cx);
@@ -611,31 +649,7 @@ impl Render for Overview {
                         back: Back::Overview,
                     }))),
             )
-            .child(
-                Button::new("settings")
-                    .flex_shrink_0()
-                    .small()
-                    .label("設定")
-                    .on_click(cx.listener(Self::go(Screen::Settings))),
-            )
-            .child(
-                Button::new("refresh")
-                    .flex_shrink_0()
-                    .small()
-                    .label("重新整理")
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-            )
-            .when_some(root, |bar, root| {
-                bar.child(
-                    Button::new("open-root")
-                        .flex_shrink_0()
-                        .small()
-                        .label("開啟 log 資料夾")
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.open_path(root.clone(), cx)),
-                        ),
-                )
-            });
+            .child(self.more_menu(root, cx));
 
         let body: AnyElement = if let Some((_, panel)) = &self.error_view {
             div().p_3().child(panel.clone()).into_any_element()
