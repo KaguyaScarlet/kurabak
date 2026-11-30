@@ -89,6 +89,9 @@ impl Running {
 /// init 或沿用進行中，不能離線保存或標記已離線保存的原因（[`OpsState::setup_running`]）。
 pub const SETUP_RUNNING: &str = "此 job 正在建立或沿用 repository";
 
+/// 更新期間（下載到重新啟動）拒絕啟動任何作業。
+pub const UPDATING: &str = "正在更新，無法啟動作業";
+
 /// 空間用量的結果與取得時間；失敗時是錯誤全文。
 pub type UsageResult = Result<(RepoUsage, DateTime), String>;
 
@@ -102,6 +105,8 @@ struct Ops {
     exported: HashMap<String, PathBuf>,
     /// 沿用、移除、離線保存最近一次失敗的全文（[`Self::failures`]）
     failures: HashMap<String, Vec<(OpKind, String)>>,
+    /// 更新期間為 true，見 [`UPDATING`]。
+    frozen: bool,
 }
 
 impl Ops {
@@ -140,9 +145,28 @@ impl Ops {
         }
     }
 
+    /// 執行中與建立備份包中的 job 與作業名稱，依 job 名稱排序。
+    fn running_list(&self) -> Vec<(String, &'static str)> {
+        let mut list: Vec<_> = self
+            .running
+            .iter()
+            .map(|(job, r)| (job.clone(), r.kind.label()))
+            .chain(
+                self.exporting
+                    .keys()
+                    .map(|job| (job.clone(), OpKind::Export.label())),
+            )
+            .collect();
+        list.sort();
+        list
+    }
+
     /// 開始建立備份包。和移除互斥：移除會刪掉正要打包的檔案；和 init、沿用互斥：
     /// 它們失敗時密碼檔會被撤回，打包的會是一份不存在的密碼。
     fn start_export(&mut self, job: &str, started: DateTime) -> Result<(), &'static str> {
+        if self.frozen {
+            return Err(UPDATING);
+        }
         if self.exporting.contains_key(job) {
             return Err("此 job 正在建立備份包");
         }
@@ -185,6 +209,9 @@ impl Ops {
         kind: OpKind,
         started: DateTime,
     ) -> Result<Option<Cancel>, &'static str> {
+        if self.frozen {
+            return Err(UPDATING);
+        }
         can_start(self.running.get(job).map(|r| r.kind))?;
         if kind == OpKind::Remove && self.exporting.contains_key(job) {
             return Err("此 job 正在建立備份包");
@@ -537,6 +564,17 @@ impl OpsState {
         self.ops.usage.get(job)
     }
 
+    /// 更新期間凍結：排程器與按鈕都經 `Ops::start`／`Ops::start_export`，在那裡被擋下。
+    pub fn set_frozen(&mut self, frozen: bool, cx: &mut Context<Self>) {
+        self.ops.frozen = frozen;
+        cx.notify();
+    }
+
+    /// 更新前詢問時列出的作業。
+    pub fn running_list(&self) -> Vec<(String, &'static str)> {
+        self.ops.running_list()
+    }
+
     /// 為 true 時結束程式要先確認（設計 §3.1）。
     pub fn any_running(&self) -> bool {
         !self.ops.running.is_empty() || !self.ops.exporting.is_empty()
@@ -585,6 +623,38 @@ mod tests {
 
         ops.start("a", OpKind::Usage, at).unwrap();
         assert!(ops.start("a", OpKind::Remove, at).is_err());
+    }
+
+    /// 失敗代表更新下載期間排程或按鈕仍能啟動作業（替換時會在未經同意的情況下被終止），
+    /// 或更新取消後作業仍無法啟動。
+    #[::core::prelude::v1::test]
+    fn frozen_rejects_every_start() {
+        let at = datetime(2026, 11, 30, 9, 0, 0, 0);
+        let mut ops = Ops {
+            frozen: true,
+            ..Ops::default()
+        };
+        assert_eq!(ops.start("a", OpKind::Backup, at).err(), Some(UPDATING));
+        assert_eq!(ops.start_export("a", at), Err(UPDATING));
+        ops.frozen = false;
+        assert!(ops.start("a", OpKind::Backup, at).is_ok());
+        assert!(ops.start_export("b", at).is_ok());
+    }
+
+    /// 失敗代表更新前的詢問漏列建立備份包中的 job，或列出順序不固定。
+    #[::core::prelude::v1::test]
+    fn running_list_includes_exports_sorted() {
+        let at = datetime(2026, 11, 30, 9, 0, 0, 0);
+        let mut ops = Ops::default();
+        ops.start("b", OpKind::Backup, at).unwrap();
+        ops.start_export("a", at).unwrap();
+        assert_eq!(
+            ops.running_list(),
+            vec![
+                ("a".to_string(), OpKind::Export.label()),
+                ("b".to_string(), OpKind::Backup.label()),
+            ]
+        );
     }
 
     /// 失敗代表沿用既有 repository 能和備份、維護、init 同時執行，不能中止，
