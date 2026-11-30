@@ -351,12 +351,12 @@ impl ImportView {
 }
 
 impl Render for ImportView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let err = match &self.result {
             Some(Err(e)) => Some(format!("匯入失敗\n{e}")),
             _ => None,
         };
-        sync_panel(&mut self.error_view, err, window, cx);
+        sync_panel(&mut self.error_view, err, cx);
 
         let border = cx.theme().border;
         let mut body = v_flex().gap_3().p_3().max_w(rems(47.5)).child(

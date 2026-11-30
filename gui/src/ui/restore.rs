@@ -42,9 +42,9 @@ impl Failure {
         Failure { text, panel: None }
     }
 
-    fn panel(&mut self, window: &mut Window, cx: &mut App) -> Entity<ErrorPanel> {
+    fn panel(&mut self, cx: &mut App) -> Entity<ErrorPanel> {
         self.panel
-            .get_or_insert_with(|| error_panel(&self.text, window, cx))
+            .get_or_insert_with(|| error_panel(&self.text, cx))
             .clone()
     }
 }
@@ -519,11 +519,11 @@ impl RestoreView {
         }
     }
 
-    fn render_snapshots(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_snapshots(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         match &mut self.snapshots {
             Load::Loading => loading("正在讀取快照清單…").into_any_element(),
-            Load::Failed(f) => div().p_2().child(f.panel(window, cx)).into_any_element(),
+            Load::Failed(f) => div().p_2().child(f.panel(cx)).into_any_element(),
             Load::Ready(s) if s.is_empty() => div()
                 .p_3()
                 .text_color(muted)
@@ -533,13 +533,13 @@ impl RestoreView {
         }
     }
 
-    fn render_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_tree(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let text = |t: String| div().p_3().text_color(muted).child(t).into_any_element();
         match &mut self.tree {
             None => text("請選取左側的快照".into()),
             Some(Load::Loading) => loading("正在讀取快照內容…").into_any_element(),
-            Some(Load::Failed(f)) => div().p_2().child(f.panel(window, cx)).into_any_element(),
+            Some(Load::Failed(f)) => div().p_2().child(f.panel(cx)).into_any_element(),
             Some(Load::Ready(t)) if t.is_empty() => text("此快照沒有檔案".into()),
             Some(Load::Ready(_)) if self.shown_empty && !self.filtering => {
                 let q = self.search.read(cx).value();
@@ -565,7 +565,7 @@ impl RestoreView {
         }
     }
 
-    fn render_status(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_status(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         match &mut self.status {
             Status::Idle(t) => div()
@@ -575,7 +575,7 @@ impl RestoreView {
                 .child(t.clone())
                 .into_any_element(),
             Status::Working(t) => loading(t.clone()).into_any_element(),
-            Status::Failed(f) => f.panel(window, cx).into_any_element(),
+            Status::Failed(f) => f.panel(cx).into_any_element(),
             Status::Done(path) => {
                 let path = path.clone();
                 h_flex()
@@ -614,7 +614,7 @@ fn loading(text: impl Into<SharedString>) -> impl IntoElement {
 }
 
 impl Render for RestoreView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let border = cx.theme().border;
         let selection = self.selection(cx);
         let restoring = self.restoring;
@@ -652,7 +652,7 @@ impl Render for RestoreView {
             .h_full()
             .border_r_1()
             .border_color(border)
-            .child(self.render_snapshots(window, cx));
+            .child(self.render_snapshots(cx));
 
         let right =
             v_flex()
@@ -673,7 +673,7 @@ impl Render for RestoreView {
                             )),
                     )
                 })
-                .child(div().flex_1().min_h_0().child(self.render_tree(window, cx)))
+                .child(div().flex_1().min_h_0().child(self.render_tree(cx)))
                 .child(
                     h_flex()
                         .gap_2()
@@ -714,7 +714,7 @@ impl Render for RestoreView {
                     .py_2()
                     .border_t_1()
                     .border_color(border)
-                    .child(self.render_status(window, cx)),
+                    .child(self.render_status(cx)),
             )
     }
 }

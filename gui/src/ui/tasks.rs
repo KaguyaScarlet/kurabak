@@ -548,13 +548,13 @@ impl TasksView {
         .detach();
     }
 
-    fn sync_error_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_error_panel(&mut self, cx: &mut Context<Self>) {
         let Some(text) = errors_text(&self.errors) else {
             self.error_panel = None;
             return;
         };
         if self.error_panel.as_ref().map(|(k, _)| k) != Some(&text) {
-            let panel = compact_error_panel(&text, window, cx);
+            let panel = compact_error_panel(&text, cx);
             self.error_panel = Some((text, panel));
         }
     }
@@ -931,8 +931,8 @@ impl TasksView {
 }
 
 impl Render for TasksView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_error_panel(window, cx);
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_error_panel(cx);
         let bar = self.top_bar(cx);
         let body: AnyElement = if self.layout.is_none() {
             div()

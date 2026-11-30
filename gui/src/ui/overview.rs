@@ -294,10 +294,10 @@ impl Overview {
     }
 
     /// 錯誤面板依目前的 `rows` 建立或沿用。
-    fn sync_error_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_error_panels(&mut self, cx: &mut Context<Self>) {
         if let Some(err) = &self.load_error {
             if self.error_view.as_ref().map(|(k, _)| k) != Some(err) {
-                let panel = error_panel(&format!("無法讀取任務清單：{err}"), window, cx);
+                let panel = error_panel(&format!("無法讀取任務清單：{err}"), cx);
                 self.error_view = Some((err.clone(), panel));
             }
         } else {
@@ -310,7 +310,7 @@ impl Overview {
                 .and_then(|s| s.tray_error.clone())
         {
             let text = format!("無法建立工作列圖示：{err}");
-            self.tray_error_view = Some(compact_error_panel(&text, window, cx));
+            self.tray_error_view = Some(compact_error_panel(&text, cx));
         }
         // 同上，設定檔只在啟動時讀取。
         if self.settings_error_view.is_none()
@@ -319,7 +319,7 @@ impl Overview {
                 .and_then(|s| s.settings_error.clone())
         {
             let text = format!("設定檔無法讀取：{err}");
-            self.settings_error_view = Some(compact_error_panel(&text, window, cx));
+            self.settings_error_view = Some(compact_error_panel(&text, cx));
         }
     }
 
@@ -591,7 +591,7 @@ impl Overview {
 
 impl Render for Overview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_error_panels(window, cx);
+        self.sync_error_panels(cx);
 
         let ops = self.ops.read(cx);
         let n = running_count(&self.rows, |job| ops.running(job).map(|r| r.kind));

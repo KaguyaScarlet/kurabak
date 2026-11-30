@@ -1424,19 +1424,9 @@ impl WizardView {
 }
 
 impl Render for WizardView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        sync_panel(
-            &mut self.create_error_view,
-            self.create_error.clone(),
-            window,
-            cx,
-        );
-        sync_panel(
-            &mut self.repo_error_view,
-            self.repo_error.clone(),
-            window,
-            cx,
-        );
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        sync_panel(&mut self.create_error_view, self.create_error.clone(), cx);
+        sync_panel(&mut self.repo_error_view, self.repo_error.clone(), cx);
 
         let content = match self.step {
             Step::Template => self.template_step(cx),

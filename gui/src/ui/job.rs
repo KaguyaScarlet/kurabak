@@ -682,7 +682,7 @@ impl JobView {
     }
 
     /// 錯誤面板依目前的資料建立或沿用。
-    fn sync_error_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_error_panels(&mut self, cx: &mut Context<Self>) {
         let errors = match (&self.layout, &self.page) {
             (None, _) => vec!["找不到資料目錄，無法讀取任務".to_string()],
             (Some(l), Some(p)) => page_errors(p, Some(l.job(&self.name).history_file())),
@@ -692,7 +692,7 @@ impl JobView {
         self.error_view = text.map(|text| match self.error_view.take() {
             Some((k, p)) if k == text => (k, p),
             _ => {
-                let panel = compact_error_panel(&text, window, cx);
+                let panel = compact_error_panel(&text, cx);
                 (text, panel)
             }
         });
@@ -701,7 +701,7 @@ impl JobView {
         self.action_error_view = action_text.map(|text| match self.action_error_view.take() {
             Some((k, p)) if k == text => (k, p),
             _ => {
-                let panel = compact_error_panel(&text, window, cx);
+                let panel = compact_error_panel(&text, cx);
                 (text, panel)
             }
         });
@@ -716,7 +716,7 @@ impl JobView {
             match self.usage_error.take() {
                 Some((k, p)) if k == text => (k, p),
                 _ => {
-                    let panel = compact_error_panel(&text, window, cx);
+                    let panel = compact_error_panel(&text, cx);
                     (text, panel)
                 }
             }
@@ -1405,8 +1405,8 @@ impl JobView {
 }
 
 impl Render for JobView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_error_panels(window, cx);
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_error_panels(cx);
 
         let body: AnyElement = match self.page.take() {
             None => {

@@ -292,17 +292,17 @@ impl ExportView {
 }
 
 impl Render for ExportView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let plan_err = match &self.plan {
             Some(Err(e)) => Some(e.clone()),
             _ => None,
         };
-        sync_panel(&mut self.plan_error_view, plan_err, window, cx);
+        sync_panel(&mut self.plan_error_view, plan_err, cx);
         let result_err = match &self.result {
             Some(Err(e)) => Some(format!("建立備份包失敗\n{e}")),
             _ => None,
         };
-        sync_panel(&mut self.result_error_view, result_err, window, cx);
+        sync_panel(&mut self.result_error_view, result_err, cx);
 
         let exporting = self.exporting(cx);
         let theme = cx.theme();
