@@ -1,25 +1,34 @@
-//! 淺色／深色主題。深色的配色取自設計草稿（docs/superpowers/specs/2026-11-09-gui-history-prototype.html）。
+//! 淺色／深色主題，皆取自 gpui-kit 附的 Everforest（`assets/everforest.json`，原檔為 gpui-kit repo 的
+//! `themes/everforest.json`）。
 
 use std::rc::Rc;
 
-use gpui_kit::component::{Theme, ThemeMode, ThemeSet};
+use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, ThemeSet};
 use gpui_kit::*;
 
-const DARK: &str = include_str!("../assets/theme-dark.json");
+const THEMES: &str = include_str!("../assets/everforest.json");
 
-fn dark_config() -> anyhow::Result<gpui_kit::component::ThemeConfig> {
-    let set: ThemeSet = serde_json::from_str(DARK)?;
-    set.themes
-        .into_iter()
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("主題檔沒有任何主題"))
+/// 主題檔中的淺色與深色主題。
+fn configs() -> anyhow::Result<(ThemeConfig, ThemeConfig)> {
+    let set: ThemeSet = serde_json::from_str(THEMES)?;
+    let (dark, light): (Vec<_>, Vec<_>) = set.themes.into_iter().partition(|t| t.mode.is_dark());
+    let one = |v: Vec<ThemeConfig>, mode: &str| {
+        v.into_iter()
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("主題檔沒有{mode}主題"))
+    };
+    Ok((one(light, "淺色")?, one(dark, "深色")?))
 }
 
-/// 在 `gpui_kit::init` 之後呼叫一次：換上自訂的深色主題，並套用 `dark`。
+/// 在 `gpui_kit::init` 之後呼叫一次：換上 Everforest 主題，並套用 `dark`。
 pub fn init(dark: bool, cx: &mut App) {
-    match dark_config() {
-        Ok(c) => Theme::global_mut(cx).dark_theme = Rc::new(c),
-        Err(e) => crate::applog::line(&format!("深色主題載入失敗，改用預設深色：{e:#}")),
+    match configs() {
+        Ok((light, dark)) => {
+            let theme = Theme::global_mut(cx);
+            theme.light_theme = Rc::new(light);
+            theme.dark_theme = Rc::new(dark);
+        }
+        Err(e) => crate::applog::line(&format!("主題載入失敗，改用預設主題：{e:#}")),
     }
     apply(dark, cx);
 }
@@ -46,15 +55,16 @@ const MONO_FONT_SIZE: f32 = 16.;
 mod tests {
     use super::*;
 
-    /// 失敗代表主題檔不是合法的主題、模式不是深色，或有顏色寫錯（寫錯的顏色會被默默換成預設值）。
+    /// 失敗代表主題檔不是合法的主題、缺少淺色或深色主題，或有顏色寫錯（寫錯的顏色會被默默換成預設值）。
     #[::core::prelude::v1::test]
-    fn dark_theme_parses() {
-        let c = dark_config().unwrap();
-        assert!(c.mode.is_dark());
-        let v: serde_json::Value = serde_json::from_str(DARK).unwrap();
-        for (k, color) in v["themes"][0]["colors"].as_object().unwrap() {
-            let s = color.as_str().unwrap();
-            assert!(gpui_kit::component::try_parse_color(s).is_ok(), "{k}: {s}");
+    fn themes_parse() {
+        configs().unwrap();
+        let v: serde_json::Value = serde_json::from_str(THEMES).unwrap();
+        for theme in v["themes"].as_array().unwrap() {
+            for (k, color) in theme["colors"].as_object().unwrap() {
+                let s = color.as_str().unwrap();
+                assert!(gpui_kit::component::try_parse_color(s).is_ok(), "{k}: {s}");
+            }
         }
     }
 }
