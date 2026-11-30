@@ -5197,7 +5197,7 @@ dependencies = [
 
 [[package]]
 name = "kurabak"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -5222,7 +5222,7 @@ dependencies = [
 
 [[package]]
 name = "kurabak-core"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "anyhow",
  "bytesize",
