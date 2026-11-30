@@ -11,7 +11,7 @@ use crate::app::{self, AppState};
 use crate::autostart;
 use crate::notify::telegram;
 use crate::settings::Telegram;
-use crate::ui::updater::Status;
+use crate::ui::updater::{Status, Trigger, settings_text};
 use crate::ui::{NavEvent, Screen};
 use crate::update;
 
@@ -227,6 +227,7 @@ impl Render for SettingsView {
             updater.read(cx).status,
             Status::Checking | Status::Downloading { .. } | Status::RestartRequired(_)
         );
+        let result = settings_text(&updater.read(cx).status, updater.read(cx).trigger);
         let update_section = v_flex()
             .gap_2()
             .pt_3()
@@ -244,9 +245,16 @@ impl Render for SettingsView {
                             .label("檢查更新")
                             .disabled(busy)
                             .on_click(move |_, _, cx| {
-                                updater.update(cx, |u, cx| u.check(true, cx))
+                                updater.update(cx, |u, cx| u.check(Trigger::Settings, cx))
                             }),
-                    ),
+                    )
+                    .when_some(result, |r, (text, warn)| {
+                        r.child(
+                            div()
+                                .text_color(if warn { danger } else { muted })
+                                .child(text),
+                        )
+                    }),
             );
 
         v_flex()

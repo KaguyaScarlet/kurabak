@@ -40,10 +40,22 @@ pub enum FooterAction {
     Retry,
 }
 
+/// 誰發起最近一次檢查：決定結果顯示在頁腳還是設定頁，以及是否一律浮出卡片。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Trigger {
+    /// 啟動時與定時檢查
+    Auto,
+    /// 頁腳「重試」
+    Retry,
+    /// 設定頁「檢查更新」
+    Settings,
+}
+
 pub struct Updater {
     pub status: Status,
     /// 右下角卡片是否顯示；只在 [`Status::Available`] 時有效。
     pub card: bool,
+    pub trigger: Trigger,
     _loop: Task<()>,
 }
 
@@ -52,7 +64,7 @@ impl Updater {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let r#loop = cx.spawn(async move |this, cx| {
             loop {
-                if this.update(cx, |t, cx| t.check(false, cx)).is_err() {
+                if this.update(cx, |t, cx| t.check(Trigger::Auto, cx)).is_err() {
                     break;
                 }
                 cx.background_executor().timer(CHECK_EVERY).await;
@@ -61,18 +73,21 @@ impl Updater {
         Self {
             status: Status::Idle,
             card: false,
+            trigger: Trigger::Auto,
             _loop: r#loop,
         }
     }
 
-    /// 檢查中或下載中時不重複檢查。`manual`：設定頁或頁腳「重試」，發現新版一律浮出卡片。
-    pub fn check(&mut self, manual: bool, cx: &mut Context<Self>) {
+    /// 檢查中或下載中時不重複檢查。手動檢查（設定頁、頁腳「重試」）發現新版一律浮出卡片。
+    pub fn check(&mut self, trigger: Trigger, cx: &mut Context<Self>) {
         if matches!(
             self.status,
             Status::Checking | Status::Downloading { .. } | Status::RestartRequired(_)
         ) {
             return;
         }
+        let manual = trigger != Trigger::Auto;
+        self.trigger = trigger;
         self.status = Status::Checking;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -322,9 +337,14 @@ pub fn confirm_message(running: &[(String, &str)], restoring: bool) -> Option<St
     Some(lines.join("\n"))
 }
 
-pub fn footer_text(status: &Status) -> (String, Option<FooterAction>) {
-    match status {
-        Status::Idle | Status::UpToDate => ("已是最新版本".into(), None),
+/// 頁腳右側的文字與按鈕；None 表示不顯示。已是最新版本時不顯示；
+/// 設定頁發起的檢查，其檢查中與失敗的結果顯示在設定頁（[`settings_text`]），不顯示在頁腳。
+pub fn footer_text(status: &Status, trigger: Trigger) -> Option<(String, Option<FooterAction>)> {
+    let from_settings = trigger == Trigger::Settings;
+    Some(match status {
+        Status::Idle | Status::UpToDate => return None,
+        Status::Checking if from_settings => return None,
+        Status::CheckFailed(_) if from_settings => return None,
         Status::Checking => ("正在檢查更新…".into(), None),
         Status::Available(r) => (
             format!("有新版本 v{}", r.version),
@@ -342,6 +362,20 @@ pub fn footer_text(status: &Status) -> (String, Option<FooterAction>) {
             (format!("更新失敗：{reason}"), Some(FooterAction::Update))
         }
         Status::RestartRequired(reason) => (format!("請重新啟動 Kurabak：{reason}"), None),
+    })
+}
+
+/// 設定頁「檢查更新」旁的結果文字與是否為警告；只有設定頁發起的檢查才顯示。
+pub fn settings_text(status: &Status, trigger: Trigger) -> Option<(String, bool)> {
+    if trigger != Trigger::Settings {
+        return None;
+    }
+    match status {
+        Status::Checking => Some(("正在檢查更新…".into(), false)),
+        Status::UpToDate => Some(("已是最新版本".into(), false)),
+        Status::CheckFailed(e) => Some((format!("無法檢查更新：{e}"), true)),
+        Status::Available(r) => Some((format!("有新版本 v{}", r.version), false)),
+        _ => None,
     }
 }
 
@@ -351,7 +385,9 @@ const FOOTER_HEIGHT: f32 = 2.;
 /// 所有畫面底部的頁腳：左側版本號，右側更新狀態。
 pub fn render_footer(cx: &mut App) -> AnyElement {
     let updater = cx.global::<AppState>().updater.clone();
-    let (text, action) = footer_text(&updater.read(cx).status);
+    let shown = footer_text(&updater.read(cx).status, updater.read(cx).trigger);
+    let (text, action) = shown.unzip();
+    let action = action.flatten();
     let failed = matches!(
         updater.read(cx).status,
         Status::CheckFailed(_) | Status::UpdateFailed { .. } | Status::RestartRequired(_)
@@ -373,12 +409,14 @@ pub fn render_footer(cx: &mut App) -> AnyElement {
         .when(has_new, |el| {
             el.child(div().size(px(7.)).rounded_full().bg(cx.theme().primary))
         })
-        .child(
-            div()
-                .when(failed, |d| d.text_color(cx.theme().warning))
-                .truncate()
-                .child(text),
-        )
+        .when_some(text, |el, text| {
+            el.child(
+                div()
+                    .when(failed, |d| d.text_color(cx.theme().warning))
+                    .truncate()
+                    .child(text),
+            )
+        })
         .when_some(action, |el, action| {
             let updater = updater.clone();
             el.child(match action {
@@ -387,10 +425,14 @@ pub fn render_footer(cx: &mut App) -> AnyElement {
                     .primary()
                     .label("更新")
                     .on_click(move |_, _, cx| updater.update(cx, |u, cx| u.start_update(cx))),
-                FooterAction::Retry => Button::new("footer-retry")
-                    .xsmall()
-                    .label("重試")
-                    .on_click(move |_, _, cx| updater.update(cx, |u, cx| u.check(true, cx))),
+                FooterAction::Retry => {
+                    Button::new("footer-retry")
+                        .xsmall()
+                        .label("重試")
+                        .on_click(move |_, _, cx| {
+                            updater.update(cx, |u, cx| u.check(Trigger::Retry, cx))
+                        })
+                }
             })
         })
         .into_any_element()
@@ -487,52 +529,82 @@ mod tests {
         assert!(m.contains("還原正在進行。"), "{m}");
     }
 
-    /// 失敗代表頁腳文字與設計不符，或該出現「更新」「重試」按鈕的狀態沒有按鈕。
+    /// 失敗代表頁腳文字與設計不符、該出現「更新」「重試」按鈕的狀態沒有按鈕，
+    /// 或平常（已是最新版本）頁腳右側仍持續顯示文字。
     #[::core::prelude::v1::test]
     fn footer_text_for_each_status() {
-        let t = |s: Status| footer_text(&s);
-        assert_eq!(t(Status::Idle), ("已是最新版本".to_string(), None));
-        assert_eq!(t(Status::UpToDate), ("已是最新版本".to_string(), None));
-        assert_eq!(t(Status::Checking), ("正在檢查更新…".to_string(), None));
+        let t = |s: Status| footer_text(&s, Trigger::Auto);
+        let some = |s: &str, a| Some((s.to_string(), a));
+        assert_eq!(t(Status::Idle), None);
+        assert_eq!(t(Status::UpToDate), None);
+        assert_eq!(t(Status::Checking), some("正在檢查更新…", None));
         assert_eq!(
             t(Status::Available(rel("0.3.0"))),
-            ("有新版本 v0.3.0".to_string(), Some(FooterAction::Update))
+            some("有新版本 v0.3.0", Some(FooterAction::Update))
         );
         assert_eq!(
             t(Status::Downloading {
                 version: "0.3.0".parse().unwrap(),
                 percent: Some(42)
             }),
-            ("正在下載 v0.3.0… 42%".to_string(), None)
+            some("正在下載 v0.3.0… 42%", None)
         );
         assert_eq!(
             t(Status::Downloading {
                 version: "0.3.0".parse().unwrap(),
                 percent: None
             }),
-            ("正在下載 v0.3.0…".to_string(), None)
+            some("正在下載 v0.3.0…", None)
         );
         assert_eq!(
             t(Status::CheckFailed("連線逾時".into())),
-            (
-                "無法檢查更新：連線逾時".to_string(),
-                Some(FooterAction::Retry)
-            )
+            some("無法檢查更新：連線逾時", Some(FooterAction::Retry))
         );
         assert_eq!(
             t(Status::UpdateFailed {
                 release: rel("0.3.0"),
                 reason: "檔案驗證不符".into()
             }),
-            (
-                "更新失敗：檔案驗證不符".to_string(),
-                Some(FooterAction::Update)
-            )
+            some("更新失敗：檔案驗證不符", Some(FooterAction::Update))
         );
         // 已替換或已終止作業後無法重新啟動：不得再給「更新」按鈕（會再下載、再替換一次）
         assert_eq!(
             t(Status::RestartRequired("無法啟動新版".into())),
-            ("請重新啟動 Kurabak：無法啟動新版".to_string(), None)
+            some("請重新啟動 Kurabak：無法啟動新版", None)
         );
+    }
+
+    /// 失敗代表設定頁按「檢查更新」時，檢查中、已是最新版本或失敗的結果跑到頁腳，
+    /// 而不是顯示在按鈕旁；或發現新版時頁腳沒有「更新」按鈕。
+    #[::core::prelude::v1::test]
+    fn settings_check_reports_beside_button_not_footer() {
+        let s = Trigger::Settings;
+        assert_eq!(footer_text(&Status::Checking, s), None);
+        assert_eq!(footer_text(&Status::UpToDate, s), None);
+        assert_eq!(footer_text(&Status::CheckFailed("逾時".into()), s), None);
+        assert_eq!(
+            footer_text(&Status::Available(rel("0.3.0")), s),
+            Some(("有新版本 v0.3.0".to_string(), Some(FooterAction::Update)))
+        );
+
+        assert_eq!(
+            settings_text(&Status::Checking, s),
+            Some(("正在檢查更新…".to_string(), false))
+        );
+        assert_eq!(
+            settings_text(&Status::UpToDate, s),
+            Some(("已是最新版本".to_string(), false))
+        );
+        assert_eq!(
+            settings_text(&Status::CheckFailed("逾時".into()), s),
+            Some(("無法檢查更新：逾時".to_string(), true))
+        );
+        assert_eq!(
+            settings_text(&Status::Available(rel("0.3.0")), s),
+            Some(("有新版本 v0.3.0".to_string(), false))
+        );
+        // 自動檢查或頁腳「重試」的結果不顯示在設定頁
+        assert_eq!(settings_text(&Status::UpToDate, Trigger::Auto), None);
+        assert_eq!(settings_text(&Status::UpToDate, Trigger::Retry), None);
     }
 }
