@@ -2,8 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
+    branches: [main, gui]
   pull_request:
 
 permissions:
@@ -39,28 +38,45 @@ jobs:
           name: kurabak
           path: target/release/kurabak.exe
 
-  release:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [fmt, test, build]
+  # 程式以 gui/Cargo.toml 的版本比較新舊；兩個 Cargo.toml 不一致時一律失敗。
+  # 版本號尚無對應的 tag 即為新版。
+  version:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      new: ${{ steps.v.outputs.new }}
     steps:
       - uses: actions/checkout@v4
-      # 程式以 gui/Cargo.toml 的版本比較新舊，tag 與它不符會讓已安裝的版本誤判。
-      - name: 檢查 tag 與版本號一致
+      - id: v
         run: |
-          tag="${GITHUB_REF_NAME#v}"
           gui=$(sed -n 's/^version = "\(.*\)"/\1/p' gui/Cargo.toml | head -1)
           core=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          if [ "$tag" != "$gui" ] || [ "$tag" != "$core" ]; then
-            echo "tag ${GITHUB_REF_NAME} 與版本號不符：gui/Cargo.toml=${gui}、Cargo.toml=${core}"
+          if [ "$gui" != "$core" ]; then
+            echo "版本號不一致：gui/Cargo.toml=${gui}、Cargo.toml=${core}"
             exit 1
           fi
+          echo "version=${gui}" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v${gui}" > /dev/null; then
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # push 到 gui 且版本號是新的才發佈：建立 tag 與 Release。
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/gui' && needs.version.outputs.new == 'true'
+    needs: [fmt, test, build, version]
+    runs-on: ubuntu-latest
+    concurrency: release
+    steps:
       - uses: actions/download-artifact@v4
         with:
           name: kurabak
       - run: sha256sum kurabak.exe > kurabak.exe.sha256
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ needs.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
           files: |
             kurabak.exe
             kurabak.exe.sha256

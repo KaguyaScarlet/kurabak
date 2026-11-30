@@ -320,8 +320,8 @@ GUI 自己的錯誤與操作記錄在 `<root>\gui.log`（root 預設 `%LOCALAPPD
 
 ## 建置
 
-不想自己編譯的話，可以到 GitHub Releases 下載 `kurabak.exe`（推 `v*` tag 時由 CI 產生），
-或到 Actions 頁面下載任一次 main 建置的 artifact。
+不想自己編譯的話，可以到 GitHub Releases 下載 `kurabak.exe`（版本號更新後 push 到 `gui` 時由 CI 產生，見[發版](#發版)），
+或到 Actions 頁面下載任一次建置的 artifact。
 
 ```
 cargo build --release --workspace
@@ -333,12 +333,12 @@ cargo build --release --workspace
 
 ## 發版
 
-1. 把 `Cargo.toml` 與 `gui/Cargo.toml` 的 `version` 改成新版本號（兩者必須相同）。
-2. commit 後推送 `vX.Y.Z` tag。
+把 `Cargo.toml` 與 `gui/Cargo.toml` 的 `version` 改成新版本號（兩者必須相同），commit 後 push 到 `gui`。
 
-CI 會檢查 tag 去掉 `v` 後與兩個 `Cargo.toml` 的版本相同，不符即不發版；相符則建立 Release，附上
-`kurabak.exe` 與 `kurabak.exe.sha256`。已安裝的 GUI 從 `KaguyaScarlet/kurabak` 的 Releases 取得新版，
-repo 必須是這個名稱且公開，內建更新才查得到。
+CI 在 push 到 `gui` 時檢查版本號：還沒有對應的 `vX.Y.Z` tag，且測試與建置都通過，就建立該 tag 與 Release，
+附上 `kurabak.exe` 與 `kurabak.exe.sha256`。版本號沒變的 push 只跑測試與建置，不發佈。兩個 `Cargo.toml`
+版本不一致時 CI 失敗。已安裝的 GUI 從 `KaguyaScarlet/kurabak` 的 Releases 取得新版，repo 必須是這個名稱且公開，
+內建更新才查得到。
 
 ## 測試
 
