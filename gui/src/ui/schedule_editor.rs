@@ -6,7 +6,7 @@ use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rustic_helper::job::Schedule;
+use kurabak_core::job::Schedule;
 
 use crate::model::overview::schedule_text;
 use crate::model::wizard::{Freq, ScheduleForm};

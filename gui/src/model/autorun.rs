@@ -2,9 +2,9 @@
 
 use jiff::Span;
 use jiff::civil::DateTime;
-use rustic_helper::history::{TaskKind, TaskRecord};
-use rustic_helper::job::{OVERDUE_GRACE_HOURS, Schedule};
-use rustic_helper::task::RunningTask;
+use kurabak_core::history::{TaskKind, TaskRecord};
+use kurabak_core::job::{OVERDUE_GRACE_HOURS, Schedule};
+use kurabak_core::task::RunningTask;
 
 use super::overview::parse;
 
@@ -85,9 +85,9 @@ pub fn decide(
 mod tests {
     use super::*;
     use jiff::civil::datetime;
-    use rustic_helper::history::{TaskKind, TaskRecord, TaskResult};
-    use rustic_helper::job::Schedule;
-    use rustic_helper::task::RunningTask;
+    use kurabak_core::history::{TaskKind, TaskRecord, TaskResult};
+    use kurabak_core::job::Schedule;
+    use kurabak_core::task::RunningTask;
 
     fn sched(s: &str) -> Schedule {
         Schedule::parse(s).unwrap()

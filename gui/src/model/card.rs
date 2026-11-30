@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use jiff::civil::DateTime;
-use rustic_helper::paths::JobPaths;
-use rustic_helper::rustic::{RunRecord, Status, explain_failure, first_error_line};
+use kurabak_core::paths::JobPaths;
+use kurabak_core::rustic::{RunRecord, Status, explain_failure, first_error_line};
 
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 const MAINTAIN_VERBS: [&str; 3] = ["forget", "prune", "check"];
@@ -96,7 +96,7 @@ pub fn relative(t: DateTime, now: DateTime) -> String {
 mod tests {
     use super::*;
     use jiff::civil::datetime;
-    use rustic_helper::paths::Layout;
+    use kurabak_core::paths::Layout;
 
     fn setup(status: &str) -> (tempfile::TempDir, JobPaths, Status) {
         let dir = tempfile::tempdir().unwrap();

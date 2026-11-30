@@ -1,4 +1,4 @@
-# rustic-helper 的排程與 init 參數。rustic 本身的設定在 {{profile}}。
+# Kurabak 的排程與 init 參數。rustic 本身的設定在 {{profile}}。
 # 打錯的 key 會直接報錯而不是被忽略。
 
 # 排程。可用的寫法：
@@ -18,15 +18,12 @@ maintain = '{{maintain}}'
 
 # init 參數：只在建立 repository 時生效。之後改了只影響新資料 ——
 # 舊 pack 要全量 repack，等於重傳整個 repo。已經 init 過的 repo 改這裡沒有作用。
+# 省略的項目沿用 rustic 的預設。可用的鍵：chunk-size、pack-size、pack-growfactor、compression。
 [init]
-# rustic 的預設值。本機沒有 API 請求數的壓力，沒有調大的理由。
-chunk-size = '1MiB'
-# zstd 預設等級。本機備份的瓶頸通常是磁碟頻寬而非 CPU，壓縮換得到實際的寫入量下降。
-compression = 6
 
 # 維護時傳給 `rustic prune` 的參數（rustic 的 profile 沒有 prune 區段）。
 [prune]
-# 容許 repo 裡未使用的空間占多少，超過才把部分使用的 pack 讀出、重新打包、再寫回。
-# 本機重打包便宜，空間比較寶貴的話可改成 rustic 自己的預設 '5%'。
-# 可寫百分比、大小（例如 '100GiB'）或 'unlimited'。
+# 容許 repo 裡未使用的空間占多少，超過才把部分使用的 pack 下載、重新打包、再上傳。
+# 越大越少搬資料，代價是多占一些空間。可寫百分比、大小（例如 '100GiB'）或 'unlimited'。
+# 省略時為 20%；rustic 自己的預設是 5%。
 max-unused = '20%'

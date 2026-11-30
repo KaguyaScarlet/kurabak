@@ -1,9 +1,9 @@
 //! 新增 job 精靈（phase 2 §4.1）的表單資料與檢查。
 
-use rustic_helper::job::{Every, InitParams, Schedule, TimeOfDay, validate_name};
-use rustic_helper::profile::check_repository;
-use rustic_helper::template::Template;
-use rustic_helper::verbs::new::NewJob;
+use kurabak_core::job::{Every, InitParams, Schedule, TimeOfDay, validate_name};
+use kurabak_core::profile::check_repository;
+use kurabak_core::template::Template;
+use kurabak_core::verbs::new::NewJob;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -259,8 +259,8 @@ pub fn new_job(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustic_helper::job::Schedule;
-    use rustic_helper::verbs::new::default_maintain;
+    use kurabak_core::job::Schedule;
+    use kurabak_core::verbs::new::default_maintain;
 
     /// 失敗代表精靈產出的排程跟原排程不同，或錯誤輸入被接受。
     #[test]

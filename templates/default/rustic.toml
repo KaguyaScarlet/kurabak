@@ -3,7 +3,7 @@
 # 這是 rustic 自己的設定檔，由 GUI 的新增 job 精靈從模板複製而來，之後直接修改即可生效。
 # 手動操作：rustic -P {{name}} snapshots
 # 改完在 GUI 的 job 頁按「檢查設定」。
-# 排程時間與 init 參數不在這裡，在 {{job_dir}}/helper.toml。
+# 排程時間與 init 參數不在這裡，在 {{job_dir}}/kurabak.toml。
 #
 # 這份模板不設定任何後端調校。要針對特定 remote 調校，在 [global.env] 加 RCLONE_* 變數。
 

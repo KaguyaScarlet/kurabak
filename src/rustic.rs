@@ -18,7 +18,7 @@ use crate::report::{self, Reporter, Stream};
 use crate::task::TaskRun;
 
 /// 覆寫 rustic 執行檔位置。未設定時走 PATH。
-pub const RUSTIC_EXE_ENV: &str = "RUSTIC_HELPER_RUSTIC_EXE";
+pub const RUSTIC_EXE_ENV: &str = "KURABAK_RUSTIC_EXE";
 
 /// 內建模板的欄位在這個版本的 rustic 上驗證過（tests/templates.rs，DESIGN.md §13 防護 3）。
 pub const MIN_RUSTIC_VERSION: &str = "0.11.4";
@@ -471,9 +471,7 @@ pub fn explain_error(e: &anyhow::Error) -> Option<&'static str> {
         }
         if let Some(s) = c.downcast_ref::<SpawnFailed>() {
             if s.source.kind() == std::io::ErrorKind::NotFound {
-                return Some(
-                    "找不到 rustic：未安裝或不在 PATH 中（亦可設定 RUSTIC_HELPER_RUSTIC_EXE）",
-                );
+                return Some("找不到 rustic：未安裝或不在 PATH 中（亦可設定 KURABAK_RUSTIC_EXE）");
             }
         }
     }

@@ -1,7 +1,7 @@
 //! 量 `TreeState::set_items` 在 UI 執行緒上的耗時（還原畫面每次換快照或搜尋都會呼叫）。
 //!
 //! 需要真的 gpui `Application`（`TreeState::new` 要 `&mut App`），macOS 上只能在主執行緒啟動，
-//! 所以用 `harness = false` 自己寫 main。只在 `RUSTIC_HELPER_IT=1` 時執行。
+//! 所以用 `harness = false` 自己寫 main。只在 `KURABAK_IT=1` 時執行。
 //!
 //! 樹的形狀對應 `src/ui/restore.rs` 的 `view_items`：沒有搜尋或結果太多時只展開根節點；
 //! 結果在 `EXPAND_LIMIT`（2000）以內才全部展開。
@@ -64,8 +64,8 @@ fn expanded_deep_2000() -> Vec<TreeItem> {
 }
 
 fn main() {
-    if std::env::var("RUSTIC_HELPER_IT").as_deref() != Ok("1") {
-        println!("tree_timing: skipped（設定 RUSTIC_HELPER_IT=1 才執行）");
+    if std::env::var("KURABAK_IT").as_deref() != Ok("1") {
+        println!("tree_timing: skipped（設定 KURABAK_IT=1 才執行）");
         return;
     }
     gpui_kit::application().run(|cx| {

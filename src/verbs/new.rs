@@ -30,9 +30,9 @@ pub struct Created {
     pub helper: PathBuf,
 }
 
-/// 渲染模板並寫出 rustic profile 與 helper.toml。不碰遠端，不覆寫既有檔案。
+/// 渲染模板並寫出 rustic profile 與 kurabak.toml。不碰遠端，不覆寫既有檔案。
 ///
-/// helper.toml 寫入失敗時會刪掉剛寫的 profile，不留下只有一半的 job。
+/// kurabak.toml 寫入失敗時會刪掉剛寫的 profile，不留下只有一半的 job。
 pub fn create_job(layout: &Layout, job: &NewJob) -> Result<Created> {
     let name = &job.name;
     let vars = Vars {
@@ -60,7 +60,7 @@ pub fn create_job(layout: &Layout, job: &NewJob) -> Result<Created> {
             ..Default::default()
         },
     )
-    .context("wizard 收到的值組不成一份合法的 helper.toml")?;
+    .context("wizard 收到的值組不成一份合法的 kurabak.toml")?;
 
     for p in [&profile_path, &helper_path] {
         if p.exists() {
@@ -226,7 +226,7 @@ mod tests {
         assert!(!layout.job("d").helper_file().exists());
     }
 
-    /// 失敗代表只有 helper.toml 已存在時被蓋掉，或仍寫出 profile。
+    /// 失敗代表只有 kurabak.toml 已存在時被蓋掉，或仍寫出 profile。
     #[test]
     fn create_job_refuses_existing_helper_and_writes_nothing() {
         let (d, layout) = layout();
@@ -239,9 +239,9 @@ mod tests {
         assert!(!layout.rustic_profile("d-drive").exists());
     }
 
-    /// 失敗代表 helper.toml 寫入失敗時留下只有 profile 的半套 job。
+    /// 失敗代表 kurabak.toml 寫入失敗時留下只有 profile 的半套 job。
     ///
-    /// helper.toml 位置放一個指向不存在目錄的懸空 symlink：`exists()` 為 false，
+    /// kurabak.toml 位置放一個指向不存在目錄的懸空 symlink：`exists()` 為 false，
     /// 通過覆寫檢查，但 `fs::write` 會失敗，所以一定走到第二次寫入。
     #[cfg(unix)]
     #[test]

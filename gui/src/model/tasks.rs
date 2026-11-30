@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use jiff::civil::{Date, DateTime};
-use rustic_helper::history::{self, TaskKind, TaskRecord, TaskResult};
-use rustic_helper::paths::Layout;
-use rustic_helper::task::{self, RunningTask};
+use kurabak_core::history::{self, TaskKind, TaskRecord, TaskResult};
+use kurabak_core::paths::Layout;
+use kurabak_core::task::{self, RunningTask};
 
 use super::overview::parse;
 

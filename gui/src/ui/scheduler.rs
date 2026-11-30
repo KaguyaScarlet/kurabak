@@ -1,4 +1,4 @@
-//! 內建排程器（設計 §3.2）：每 [`TICK`] 讀一次所有 job 的 `helper.toml`、歷程與執行中的任務，
+//! 內建排程器（設計 §3.2）：每 [`TICK`] 讀一次所有 job 的 `kurabak.toml`、歷程與執行中的任務，
 //! 時間到就經 [`OpsState::start`] 啟動備份或維護（`manual: false`）。只在 Primary 實體建立。
 
 use std::collections::HashMap;
@@ -6,11 +6,11 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::*;
 use jiff::civil::DateTime;
-use rustic_helper::history::{self, TaskKind, TaskRecord};
-use rustic_helper::job::Job;
-use rustic_helper::paths::Layout;
-use rustic_helper::task::{self, RunningTask};
-use rustic_helper::verbs::load_job;
+use kurabak_core::history::{self, TaskKind, TaskRecord};
+use kurabak_core::job::Job;
+use kurabak_core::paths::Layout;
+use kurabak_core::task::{self, RunningTask};
+use kurabak_core::verbs::load_job;
 
 use crate::app::AppState;
 use crate::applog;
@@ -35,20 +35,20 @@ pub enum SlotView {
         reason: String,
     },
     NotInitialized,
-    /// `helper.toml` 讀取失敗的第一行。
+    /// `kurabak.toml` 讀取失敗的第一行。
     Unreadable(String),
 }
 
 /// [`plan_tick`] 需要的一個 job 的資料，由背景讀取。
 pub struct JobInput {
     pub name: String,
-    /// `helper.toml`；讀取失敗時是錯誤全文。
+    /// `kurabak.toml`；讀取失敗時是錯誤全文。
     pub schedule: Result<Job, String>,
     /// repository 密碼檔已存在。
     pub initialized: bool,
     pub history: Vec<TaskRecord>,
     pub running: Vec<RunningTask>,
-    /// `helper.toml` 的修改時間（本機時間）；讀不到時 None。這之前（含）的排程時刻不執行，
+    /// `kurabak.toml` 的修改時間（本機時間）；讀不到時 None。這之前（含）的排程時刻不執行，
     /// 週期仍從上次開始的時間算起（spec §4.4）。
     pub edited: Option<DateTime>,
 }
@@ -139,7 +139,7 @@ pub fn slot_text(
         }
         (Some(SlotView::NotInitialized), _) => (Some(Tone::Muted), "尚未 init，不排程".to_string()),
         (Some(SlotView::Unreadable(e)), _) => {
-            (Some(Tone::Bad), format!("helper.toml 無法讀取：{e}"))
+            (Some(Tone::Bad), format!("kurabak.toml 無法讀取：{e}"))
         }
         (None, Err(e)) => (Some(Tone::Bad), format!("✘ 排程器異常：{e}")),
         (None, Ok(())) => (Some(Tone::Muted), "讀取中…".to_string()),
@@ -158,8 +158,8 @@ fn now() -> DateTime {
     jiff::ZonedDateTime::now().datetime()
 }
 
-/// `helper.toml` 的修改時間（本機時間）；任一步讀不到時 None。
-fn helper_mtime(paths: &rustic_helper::paths::JobPaths) -> Option<DateTime> {
+/// `kurabak.toml` 的修改時間（本機時間）；任一步讀不到時 None。
+fn helper_mtime(paths: &kurabak_core::paths::JobPaths) -> Option<DateTime> {
     let modified = std::fs::metadata(paths.helper_file())
         .ok()?
         .modified()
@@ -358,7 +358,7 @@ impl Scheduler {
         now: DateTime,
         cx: &mut Context<Self>,
     ) {
-        // plan_tick 只對 helper.toml 讀取成功的 job 產生 Start
+        // plan_tick 只對 kurabak.toml 讀取成功的 job 產生 Start
         let Ok(j) = &input.schedule else {
             return;
         };
@@ -452,7 +452,7 @@ pub fn observe<V: 'static>(cx: &mut Context<V>) -> Option<Subscription> {
 mod tests {
     use super::*;
     use jiff::civil::datetime;
-    use rustic_helper::history::TaskResult;
+    use kurabak_core::history::TaskResult;
 
     fn job(name: &str, backup: &str) -> Job {
         let text = format!("backup = '{backup}'\nmaintain = 'weekly sun 04:00'\n");
@@ -517,7 +517,7 @@ mod tests {
         }
     }
 
-    /// 失敗代表排程時間到了沒有啟動，或未 init、helper.toml 壞掉的 job 被排程。
+    /// 失敗代表排程時間到了沒有啟動，或未 init、kurabak.toml 壞掉的 job 被排程。
     #[::core::prelude::v1::test]
     fn plan_tick_starts_due_and_skips_unready() {
         let since = datetime(2026, 11, 9, 0, 0, 0, 0);
@@ -531,7 +531,7 @@ mod tests {
         b.initialized = false;
         let c = input(
             "c",
-            Err("helper.toml 有問題: 看不懂排程\n詳細".into()),
+            Err("kurabak.toml 有問題: 看不懂排程\n詳細".into()),
             vec![],
         );
         let actions = plan_tick(&[a, b, c], &HashMap::new(), since, now);
@@ -558,7 +558,7 @@ mod tests {
                 &show("b", TaskKind::Maintain, SlotView::NotInitialized),
             ]
         );
-        let bad = SlotView::Unreadable("helper.toml 有問題: 看不懂排程".into());
+        let bad = SlotView::Unreadable("kurabak.toml 有問題: 看不懂排程".into());
         assert_eq!(
             for_job(&actions, "c"),
             [
@@ -711,7 +711,7 @@ mod tests {
         );
         assert_eq!(
             text(Some(SlotView::Unreadable("壞了".into())), Ok(())),
-            (Some(Tone::Bad), "helper.toml 無法讀取：壞了".into())
+            (Some(Tone::Bad), "kurabak.toml 無法讀取：壞了".into())
         );
         assert_eq!(
             text(None, Err("排程器沒有回應".into())),

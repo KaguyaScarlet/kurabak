@@ -4,8 +4,8 @@
 use gpui_kit::component::button::*;
 use gpui_kit::component::*;
 use gpui_kit::*;
-use rustic_helper::paths::Layout;
-use rustic_helper::verbs::doctor::{Check, check_job};
+use kurabak_core::paths::Layout;
+use kurabak_core::verbs::doctor::{Check, check_job};
 
 use crate::applog;
 

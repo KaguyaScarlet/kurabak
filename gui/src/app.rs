@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use gpui_kit::*;
-use rustic_helper::history;
-use rustic_helper::paths::Layout;
+use kurabak_core::history;
+use kurabak_core::paths::Layout;
 use smol::channel::Sender;
 
 use crate::Shell;
@@ -46,7 +46,7 @@ pub struct AppState {
 
 impl Global for AppState {}
 
-actions!(rustic_helper, [Quit]);
+actions!(kurabak, [Quit]);
 
 /// macOS 的 Cmd+Q 走 [`request_quit`]，有作業時先確認（設計 §3.1）。
 pub fn bind_quit(cx: &mut App) {
@@ -227,7 +227,7 @@ fn notify_failure(ev: &OpsEvent, tx: &Sender<Screen>, cx: &mut App) {
         aborted,
     } = ev;
     // 使用者中止的作業（「中止」或「中止並結束」）會以 Err 結束；不為它發通知。
-    if *aborted || rustic_helper::process::is_closed() {
+    if *aborted || kurabak_core::process::is_closed() {
         return;
     }
     let (Err(err), Some(task_kind)) = (result, notify::notified_kind(*kind)) else {
@@ -333,7 +333,7 @@ pub fn show_main_window(cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::centered(None, size(px(1360.), px(880.)), cx)),
         titlebar: Some(TitlebarOptions {
-            title: Some("rustic-helper".into()),
+            title: Some("Kurabak".into()),
             ..Default::default()
         }),
         ..Default::default()
@@ -378,7 +378,7 @@ pub fn request_quit(cx: &mut App) {
         applog::line("結束程式");
         // 不算「執行中」的查詢（快照清單、ls）也可能還有 rustic 在跑，Windows 上父行程
         // 結束時它不會跟著結束。kill_all 不可復原，所以只在確定結束時呼叫。
-        rustic_helper::process::kill_all();
+        kurabak_core::process::kill_all();
         cx.quit();
         return;
     }
@@ -415,7 +415,7 @@ pub fn request_quit(cx: &mut App) {
             return;
         }
         applog::line("使用者確認結束：中止所有 rustic 子行程");
-        rustic_helper::process::kill_all();
+        kurabak_core::process::kill_all();
         let step = Duration::from_millis(100);
         let mut waited = Duration::ZERO;
         while waited < ABORT_WAIT && cx.update(|cx| busy(cx)) {

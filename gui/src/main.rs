@@ -17,7 +17,7 @@ use std::rc::Rc;
 use app::AppState;
 use gpui_kit::*;
 use instance::Instance;
-use rustic_helper::paths::Layout;
+use kurabak_core::paths::Layout;
 use ui::export::ExportView;
 use ui::import::ImportView;
 use ui::job::JobView;
@@ -372,7 +372,7 @@ fn main() {
                 applog::line(&format!("單一實體檢查失敗，程式結束：{e}"));
                 if !background {
                     show_error_and_quit(
-                        "無法確認是否已有 rustic-helper 在執行，程式將結束。",
+                        "無法確認是否已有 Kurabak 在執行，程式將結束。",
                         e.to_string(),
                     );
                 }
@@ -424,7 +424,7 @@ fn show_error_and_quit(message: &'static str, detail: String) {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(None, size(px(480.), px(240.)), cx)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("rustic-helper".into()),
+                    title: Some("Kurabak".into()),
                     ..Default::default()
                 }),
                 ..Default::default()

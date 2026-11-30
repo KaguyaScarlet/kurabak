@@ -13,10 +13,10 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::civil::DateTime;
-use rustic_helper::history::TaskKind;
-use rustic_helper::job::{ChangedOnDisk, JobFile};
-use rustic_helper::paths::Layout;
-use rustic_helper::verbs::portable::mark_exported;
+use kurabak_core::history::TaskKind;
+use kurabak_core::job::{ChangedOnDisk, JobFile};
+use kurabak_core::paths::Layout;
+use kurabak_core::verbs::portable::mark_exported;
 
 use crate::applog;
 use crate::model::helper_form::{init_summary, job_edit, max_unused_error};
@@ -35,7 +35,7 @@ use crate::ui::scheduler::{self, slot_text};
 use crate::ui::{Back, NavEvent, Screen};
 
 const LABEL_W: f32 = 6.;
-const HELPER_BROKEN: &str = "helper.toml 內容有誤，請以編輯器修正";
+const HELPER_BROKEN: &str = "kurabak.toml 內容有誤，請以編輯器修正";
 
 impl EventEmitter<NavEvent> for JobView {}
 
@@ -335,7 +335,7 @@ impl JobView {
         }
     }
 
-    /// 開啟 rustic profile 或 helper.toml；`helper` 為 true 時是後者。
+    /// 開啟 rustic profile 或 kurabak.toml；`helper` 為 true 時是後者。
     fn open_config(&mut self, helper: bool, cx: &mut Context<Self>) {
         let Some(layout) = &self.layout else {
             return self.set_notice("找不到資料目錄，無法開啟設定檔", cx);
@@ -374,11 +374,11 @@ impl JobView {
             .is_some_and(|(v, _)| v.read(cx).running())
     }
 
-    /// 在背景讀 helper.toml。`reload` 為 false 時進入編輯模式，讀不到時錯誤放提示列；
+    /// 在背景讀 kurabak.toml。`reload` 為 false 時進入編輯模式，讀不到時錯誤放提示列；
     /// 為 true 時（「重新載入」）把欄位換成檔案裡的值，讀不到時錯誤顯示在儲存按鈕旁。
     fn load_edit(&mut self, reload: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(layout) = &self.layout else {
-            return self.set_notice("找不到資料目錄，無法讀取 helper.toml", cx);
+            return self.set_notice("找不到資料目錄，無法讀取 kurabak.toml", cx);
         };
         let path = layout.job(&self.name).helper_file();
         let name = self.name.clone();
@@ -406,7 +406,7 @@ impl JobView {
         .detach();
     }
 
-    /// 在背景把編輯結果寫回 helper.toml；成功後離開編輯模式並重讀排程與 job 頁。
+    /// 在背景把編輯結果寫回 kurabak.toml；成功後離開編輯模式並重讀排程與 job 頁。
     fn save_edit(&mut self, cx: &mut Context<Self>) {
         let Some(state) = self.edit.as_mut() else {
             return;
@@ -426,8 +426,8 @@ impl JobView {
         cx.spawn(async move |this, cx| {
             let res = cx.background_spawn(async move { file.save(&edit) }).await;
             match &res {
-                Ok(_) => applog::line(&format!("{job}：已在 GUI 修改 helper.toml")),
-                Err(e) => applog::line(&format!("{job}：修改 helper.toml 失敗：{e:#}")),
+                Ok(_) => applog::line(&format!("{job}：已在 GUI 修改 kurabak.toml")),
+                Err(e) => applog::line(&format!("{job}：修改 kurabak.toml 失敗：{e:#}")),
             }
             this.update(cx, |this, cx| {
                 match res {
@@ -440,7 +440,7 @@ impl JobView {
                         if let Some(state) = this.edit.as_mut() {
                             state.saving = false;
                             state.error = Some(if e.downcast_ref::<ChangedOnDisk>().is_some() {
-                                ("helper.toml 已在編輯期間被修改".into(), true)
+                                ("kurabak.toml 已在編輯期間被修改".into(), true)
                             } else {
                                 (format!("{e:#}"), false)
                             });
@@ -1022,7 +1022,7 @@ impl JobView {
 
         let schedule = |raw: Option<&str>| match raw {
             Some(raw) => h_flex().flex_wrap().child(schedule_text(raw)),
-            None => h_flex().text_color(danger).child("無法讀取 helper.toml"),
+            None => h_flex().text_color(danger).child("無法讀取 kurabak.toml"),
         };
 
         let next_run = |kind: TaskKind| {
@@ -1049,7 +1049,7 @@ impl JobView {
                 },
             };
 
-        // helper.toml 讀不到或解析失敗時 backup_schedule 為 None
+        // kurabak.toml 讀不到或解析失敗時 backup_schedule 為 None
         let broken = row.backup_schedule.is_none().then_some(HELPER_BROKEN);
         let edit_button = self.edit.is_none().then(|| {
             Button::new("edit-schedule")
@@ -1208,7 +1208,7 @@ impl JobView {
                         "用編輯器開啟 rustic profile",
                         false,
                     ))
-                    .child(open_link("open-helper", "用編輯器開啟 helper.toml", true)),
+                    .child(open_link("open-helper", "用編輯器開啟 kurabak.toml", true)),
             )
             .child(
                 h_flex()

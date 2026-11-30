@@ -10,8 +10,8 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::civil::{Date, DateTime};
-use rustic_helper::history::TaskKind;
-use rustic_helper::paths::Layout;
+use kurabak_core::history::TaskKind;
+use kurabak_core::paths::Layout;
 
 use crate::applog;
 use crate::model::tasks::{
@@ -130,7 +130,7 @@ fn load(layout: &Layout) -> Loaded {
     let sources = jobs
         .iter()
         .map(|name| {
-            let s = rustic_helper::verbs::load_profile(layout, name)
+            let s = kurabak_core::verbs::load_profile(layout, name)
                 .map(|p| {
                     let list = p.sources();
                     if list.is_empty() {

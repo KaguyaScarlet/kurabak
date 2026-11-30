@@ -19,7 +19,7 @@ use super::{load_job, load_profile};
 
 /// 為這次動詞建立任務，回傳任務與動詞該用的 reporter（已接上任務 log）。
 ///
-/// 沒有 `helper.toml` 的 job（打錯名稱）不建任務，否則會憑空建出 `jobs/<名稱>/`。
+/// 沒有 `kurabak.toml` 的 job（打錯名稱）不建任務，否則會憑空建出 `jobs/<名稱>/`。
 /// 建立失敗只印警告，動詞照常執行，只是沒有任務 log 與歷程。
 fn begin_task(
     layout: &Layout,
@@ -205,7 +205,7 @@ pub fn adopt_repo(
     }
 }
 
-/// helper.toml 的 `[init]`。省略的項目不傳，交給 rustic 用自己的預設。
+/// kurabak.toml 的 `[init]`。省略的項目不傳，交給 rustic 用自己的預設。
 fn init_args(init: &InitParams) -> Vec<String> {
     let mut args = Vec::new();
     if let Some(v) = &init.chunk_size {
@@ -307,7 +307,7 @@ fn record_failure(
     result: Result<()>,
 ) -> Result<()> {
     if let Err(e) = &result {
-        // 不存在的 job（打錯名稱）沒有 helper.toml；記錄會替它建出 jobs/<名稱>/state/。
+        // 不存在的 job（打錯名稱）沒有 kurabak.toml；記錄會替它建出 jobs/<名稱>/state/。
         if !site.recorded && layout.job(name).helper_file().is_file() {
             if let Err(rec) = Status::record_error(&layout.job(name), site.verb, e) {
                 eprintln!("警告：無法把失敗寫入狀態檔：{rec:#}");
@@ -699,7 +699,7 @@ mod tests {
         );
     }
 
-    /// `jobs/j/helper.toml` 存在、profile 不存在的 layout。
+    /// `jobs/j/kurabak.toml` 存在、profile 不存在的 layout。
     fn layout_with_job(dir: &Path) -> Layout {
         let layout = Layout::new(dir.join("root"), dir.join("cfg"));
         let paths = layout.job("j");

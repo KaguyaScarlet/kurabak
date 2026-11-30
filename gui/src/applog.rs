@@ -5,7 +5,7 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use rustic_helper::paths::Layout;
+use kurabak_core::paths::Layout;
 
 static PATH: OnceLock<PathBuf> = OnceLock::new();
 

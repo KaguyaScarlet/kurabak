@@ -7,8 +7,8 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rustic_helper::paths::Layout;
-use rustic_helper::verbs::portable::{Imported, import_from};
+use kurabak_core::paths::Layout;
+use kurabak_core::verbs::portable::{Imported, import_from};
 
 use crate::applog;
 use crate::ui::checks::ChecksView;
@@ -231,7 +231,7 @@ impl ImportView {
                 div()
                     .text_xs()
                     .text_color(muted)
-                    .child("既有的 profile、helper.toml、密碼檔不會被覆寫；已存在時匯入會失敗。"),
+                    .child("既有的 profile、kurabak.toml、密碼檔不會被覆寫；已存在時匯入會失敗。"),
             )
             .child(
                 h_flex()

@@ -12,14 +12,14 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::civil::DateTime;
-use rustic_helper::history::TaskKind;
-use rustic_helper::job::{Every, Schedule, TimeOfDay};
-use rustic_helper::paths::Layout;
-use rustic_helper::template::{TEMPLATES, Template};
-use rustic_helper::verbs::new::{
+use kurabak_core::history::TaskKind;
+use kurabak_core::job::{Every, Schedule, TimeOfDay};
+use kurabak_core::paths::Layout;
+use kurabak_core::template::{TEMPLATES, Template};
+use kurabak_core::verbs::new::{
     Created, create_job, default_maintain, default_repo_path, suggest_backup_time,
 };
-use rustic_helper::verbs::rclone_remotes;
+use kurabak_core::verbs::rclone_remotes;
 
 use crate::applog;
 use crate::model::helper_form::{AdvField, AdvancedForm};
@@ -540,7 +540,7 @@ impl WizardView {
         }
     }
 
-    /// 第 4 步「建立」：在背景寫出 profile 與 helper.toml。結果先寫進 gui.log 再更新畫面，
+    /// 第 4 步「建立」：在背景寫出 profile 與 kurabak.toml。結果先寫進 gui.log 再更新畫面，
     /// 精靈在這期間被關掉時結果仍留在 log，job 也照樣出現在總覽。
     fn create(&mut self, cx: &mut Context<Self>) {
         if self.creating || self.created.is_some() {
@@ -1153,7 +1153,7 @@ impl WizardView {
                 div().child(profile.display().to_string()),
             ))
             .child(Self::row(
-                "helper.toml",
+                "kurabak.toml",
                 div().child(helper.display().to_string()),
             ));
 
@@ -1204,7 +1204,7 @@ impl WizardView {
                             .gap_4()
                             .flex_wrap()
                             .child(open_link("open-profile", "用編輯器開啟 rustic profile", p))
-                            .child(open_link("open-helper", "用編輯器開啟 helper.toml", h)),
+                            .child(open_link("open-helper", "用編輯器開啟 kurabak.toml", h)),
                     )
                     .child(
                         h_flex()

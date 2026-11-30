@@ -16,7 +16,7 @@ pub fn run_value(exe: &Path) -> String {
 #[cfg(windows)]
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 #[cfg(windows)]
-const VALUE_NAME: &str = "rustic-helper";
+const VALUE_NAME: &str = "kurabak";
 
 /// 啟用：寫入目前 exe 的路徑；停用：刪除該值（本來就不存在也算成功）。其他平台不做事。
 #[cfg(windows)]
@@ -63,8 +63,8 @@ mod tests {
     #[::core::prelude::v1::test]
     fn run_value_quotes_path_and_background_flag() {
         assert_eq!(
-            run_value(Path::new(r"C:\Program Files\rh\rustic-helper-gui.exe")),
-            r#""C:\Program Files\rh\rustic-helper-gui.exe" --background"#
+            run_value(Path::new(r"C:\Program Files\Kurabak\kurabak.exe")),
+            r#""C:\Program Files\Kurabak\kurabak.exe" --background"#
         );
     }
 }

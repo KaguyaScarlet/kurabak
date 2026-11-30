@@ -1,4 +1,4 @@
-//! `helper.toml`：rustic 不管、但本工具需要的設定 —— 排程時間、init 與 prune 參數（DESIGN.md §6）。
+//! `kurabak.toml`：rustic 不管、但本工具需要的設定 —— 排程時間、init 與 prune 參數（DESIGN.md §6）。
 //!
 //! 其餘設定都在 rustic 自己的 profile 裡，由 [`crate::profile`] 讀取。
 
@@ -10,7 +10,7 @@ use jiff::civil::{Date, DateTime};
 use jiff::Span;
 use serde::Deserialize;
 
-/// `helper.toml` 的內容。
+/// `kurabak.toml` 的內容。
 ///
 /// `deny_unknown_fields` 讓打錯的 key 直接報錯而非靜默沿用預設值（DESIGN.md 決策 8）。
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -126,7 +126,7 @@ pub fn parse_weekday(s: &str) -> Result<u8> {
         .ok_or_else(|| anyhow!("{s:?} 不是星期名稱，可用：sun、mon、tue、wed、thu、fri、sat"))
 }
 
-/// 排程的頻率與時刻。`helper.toml` 裡寫成一行字串，格式見 [`Schedule::parse`]。
+/// 排程的頻率與時刻。`kurabak.toml` 裡寫成一行字串，格式見 [`Schedule::parse`]。
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
 pub struct Schedule {
@@ -256,7 +256,7 @@ impl fmt::Display for Schedule {
 }
 
 impl Job {
-    /// 讀取並驗證 `helper.toml`。`name` 是 job 目錄名。
+    /// 讀取並驗證 `kurabak.toml`。`name` 是 job 目錄名。
     pub fn load(path: &Path, name: &str) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("讀取 {} 失敗", path.display()))?;
@@ -306,7 +306,7 @@ pub fn check_max_unused(s: &str) -> Result<()> {
     Ok(())
 }
 
-/// 要寫回 `helper.toml` 的欄位；`None` 表示不動。
+/// 要寫回 `kurabak.toml` 的欄位；`None` 表示不動。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct JobEdit {
     pub backup: Option<Schedule>,
@@ -323,7 +323,7 @@ impl Job {
     /// 結果再跑一次 [`Job::parse`]，寫出去的檔案和手寫的走同一道檢查。
     pub fn apply_edit(text: &str, name: &str, edit: &JobEdit) -> Result<String> {
         let old = Self::parse(text, name)?;
-        let mut doc: toml_edit::DocumentMut = text.parse().context("解析 helper.toml 失敗")?;
+        let mut doc: toml_edit::DocumentMut = text.parse().context("解析 kurabak.toml 失敗")?;
         let root = doc.as_table_mut();
 
         for (key, new, old) in [
@@ -369,7 +369,7 @@ impl Job {
         }
 
         let out = doc.to_string();
-        Self::parse(&out, name).context("修改後的 helper.toml 沒通過檢查")?;
+        Self::parse(&out, name).context("修改後的 kurabak.toml 沒通過檢查")?;
         Ok(out)
     }
 }
@@ -382,7 +382,7 @@ fn table<'a>(
     root.entry(key)
         .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()))
         .as_table_like_mut()
-        .ok_or_else(|| anyhow!("helper.toml 的 {key} 不是 table"))
+        .ok_or_else(|| anyhow!("kurabak.toml 的 {key} 不是 table"))
 }
 
 /// 設定或移除（`None`）一個 key。既有 key 原地換值並保留值兩側的空白與行尾註解。
@@ -416,7 +416,7 @@ fn string_value(s: &str) -> toml_edit::Value {
     s.into()
 }
 
-/// 讀進來的 `helper.toml` 連同原文。存檔時拿原文比對，判斷檔案在這之間是否被別人改過。
+/// 讀進來的 `kurabak.toml` 連同原文。存檔時拿原文比對，判斷檔案在這之間是否被別人改過。
 #[derive(Debug, Clone)]
 pub struct JobFile {
     pub job: Job,
@@ -536,7 +536,7 @@ chunk-size = "2MiB"
         assert_eq!(job.init.chunk_size.as_deref(), Some("2MiB"));
     }
 
-    /// 失敗代表沒寫 [prune] 的既有 helper.toml 維護時退回 rustic 的 5%，
+    /// 失敗代表沒寫 [prune] 的既有 kurabak.toml 維護時退回 rustic 的 5%，
     /// 雲端 repo 會為了回收少量空間重傳大量 pack。
     #[test]
     fn max_unused_defaults_to_20_percent_and_can_be_overridden() {
@@ -612,7 +612,7 @@ chunk-size = "2MiB"
         assert_eq!(parse_weekday("THU").unwrap(), 4);
     }
 
-    /// wizard 用 Display 寫出 helper.toml，再由 parse 讀回來；兩邊格式一旦分歧，
+    /// wizard 用 Display 寫出 kurabak.toml，再由 parse 讀回來；兩邊格式一旦分歧，
     /// `new` 產生的檔案自己就讀不回來。
     #[test]
     fn schedule_display_round_trips_through_parse() {
@@ -650,7 +650,7 @@ chunk-size = "2MiB"
         }
     }
 
-    /// 少了這道檢查，舊格式的 helper.toml 只會得到 unknown field，看不出要怎麼改。
+    /// 少了這道檢查，舊格式的 kurabak.toml 只會得到 unknown field，看不出要怎麼改。
     #[test]
     fn old_schedule_keys_get_a_migration_hint() {
         let old = "backup-at = '02:00'\n[maintain-at]\nday = 'Sunday'\ntime = '04:00'\n";
@@ -666,9 +666,9 @@ chunk-size = "2MiB"
         assert!(err.contains("every 3 days"), "{err}");
     }
 
-    /// `new` 產生的 helper.toml：寫回要面對的就是這份滿是註解的檔案。
+    /// `new` 產生的 kurabak.toml：寫回要面對的就是這份滿是註解的檔案。
     fn template_helper() -> String {
-        include_str!("../templates/default/helper.toml")
+        include_str!("../templates/default/kurabak.toml")
             .replace("{{profile}}", "d.toml")
             .replace("{{backup}}", "daily 02:00")
             .replace("{{maintain}}", "weekly sun 04:00")
@@ -778,7 +778,7 @@ chunk-size = "2MiB"
         }
     }
 
-    /// 失敗代表不合法的值會被寫進檔案，等到排程時才發現 helper.toml 讀不進來。
+    /// 失敗代表不合法的值會被寫進檔案，等到排程時才發現 kurabak.toml 讀不進來。
     #[test]
     fn edit_rejects_values_that_fail_validation() {
         let edit = JobEdit {
@@ -800,7 +800,7 @@ chunk-size = "2MiB"
     #[test]
     fn save_refuses_when_file_changed_since_load() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("helper.toml");
+        let path = dir.path().join("kurabak.toml");
         std::fs::write(&path, MINIMAL).unwrap();
         let file = JobFile::load(&path, "d").unwrap();
         std::fs::write(&path, MINIMAL.replace("02:00", "05:00")).unwrap();
@@ -819,7 +819,7 @@ chunk-size = "2MiB"
     #[test]
     fn save_writes_and_returns_the_new_state() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("helper.toml");
+        let path = dir.path().join("kurabak.toml");
         std::fs::write(&path, MINIMAL).unwrap();
         let file = JobFile::load(&path, "d").unwrap();
 
@@ -891,7 +891,7 @@ chunk-size = "2MiB"
     #[test]
     fn save_leaves_crlf_file_alone_when_nothing_changed() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("helper.toml");
+        let path = dir.path().join("kurabak.toml");
         let text = template_helper().replace('\n', "\r\n");
         std::fs::write(&path, &text).unwrap();
         let file = JobFile::load(&path, "d").unwrap();
@@ -903,11 +903,11 @@ chunk-size = "2MiB"
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     }
 
-    /// 失敗代表 job 被移除後，GUI 存檔會重新建出 helper.toml。
+    /// 失敗代表 job 被移除後，GUI 存檔會重新建出 kurabak.toml。
     #[test]
     fn save_fails_when_file_was_removed() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("helper.toml");
+        let path = dir.path().join("kurabak.toml");
         std::fs::write(&path, MINIMAL).unwrap();
         let file = JobFile::load(&path, "d").unwrap();
         std::fs::remove_file(&path).unwrap();

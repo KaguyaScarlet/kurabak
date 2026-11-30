@@ -8,8 +8,8 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::*;
 use gpui_kit::*;
 use jiff::civil::DateTime;
-use rustic_helper::paths::Layout;
-use rustic_helper::process::Cancel;
+use kurabak_core::paths::Layout;
+use kurabak_core::process::Cancel;
 use smol::channel::Receiver;
 
 use crate::applog;

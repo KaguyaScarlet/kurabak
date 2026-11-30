@@ -1,9 +1,9 @@
 //! job 頁（設計 §5.5）的資料：概況各欄的文字與最近任務。
 
 use jiff::civil::DateTime;
-use rustic_helper::paths::Layout;
-use rustic_helper::verbs::load_profile;
-use rustic_helper::verbs::portable::ExportSource;
+use kurabak_core::paths::Layout;
+use kurabak_core::verbs::load_profile;
+use kurabak_core::verbs::portable::ExportSource;
 
 use super::overview::{JobRow, load_row, month_day};
 use super::query::{RepoUsage, human_size};
@@ -59,7 +59,7 @@ pub fn load_page(layout: &Layout, name: &str, now: DateTime) -> JobPage {
     }
 }
 
-/// `[forget]` 的 `keep-*`（[`rustic_helper::profile::Profile::keep_rules`]）轉成畫面用字，
+/// `[forget]` 的 `keep-*`（[`kurabak_core::profile::Profile::keep_rules`]）轉成畫面用字，
 /// 例如 `每日 14、每週 8、每月 12`。沒有設定任何一項時為 `未設定`。
 pub fn keep_text(rules: &[(String, i64)]) -> String {
     let parts: Vec<String> = rules

@@ -7,8 +7,8 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rustic_helper::paths::Layout;
-use rustic_helper::verbs::portable::{ExportPlan, export_plan};
+use kurabak_core::paths::Layout;
+use kurabak_core::verbs::portable::{ExportPlan, export_plan};
 
 use crate::applog;
 use crate::ui::error_panel::{ErrorPanel, sync_panel};

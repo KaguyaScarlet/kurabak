@@ -4,8 +4,8 @@
 //! 第一次備份時才爆。`rustic-rs` 只是 dev-dependency，它不是公開 API，跨版本壞掉
 //! 是 CI 紅燈而不是使用者的事。
 
-use rustic_helper::paths::Layout;
-use rustic_helper::template::{Template, Vars, TEMPLATES};
+use kurabak_core::paths::Layout;
+use kurabak_core::template::{Template, Vars, TEMPLATES};
 use rustic_rs::RusticConfig;
 
 fn render(t: &Template) -> String {

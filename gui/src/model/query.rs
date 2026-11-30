@@ -5,8 +5,8 @@
 use std::path::Path;
 
 use anyhow::{Context as _, Result, bail};
-use rustic_helper::paths::Layout;
-use rustic_helper::rustic::{Run, Rustic, strip_ansi};
+use kurabak_core::paths::Layout;
+use kurabak_core::rustic::{Run, Rustic, strip_ansi};
 use serde::Deserialize;
 
 use crate::applog;
@@ -268,14 +268,14 @@ mod tests {
         assert_eq!(human_size(5 * 1024 * 1024 * 1024), "5.0 GB");
     }
 
-    /// 整合測試：只在 `RUSTIC_HELPER_IT=1` 時執行，需要本機 rustic 與計畫「手動驗證環境」
-    /// 建好的測試 repo（`RUSTIC_HELPER_ROOT`／`RUSTIC_HELPER_RUSTIC_CONFIG_DIR` 指向它）。
+    /// 整合測試：只在 `KURABAK_IT=1` 時執行，需要本機 rustic 與計畫「手動驗證環境」
+    /// 建好的測試 repo（`KURABAK_ROOT`／`KURABAK_RUSTIC_CONFIG_DIR` 指向它）。
     /// 失敗代表 GUI 用的 rustic 指令或路徑轉換在真實 repo 上不成立：
     /// 讀不到快照、ls 建不出樹、dry-run 的計數不對、還原資料夾沒有建立同名子資料夾，
     /// 或密碼錯誤時錯誤面板認不出「repo 密碼錯誤」。
     #[test]
     fn it_snapshots_ls_and_restore() {
-        if std::env::var("RUSTIC_HELPER_IT").as_deref() != Ok("1") {
+        if std::env::var("KURABAK_IT").as_deref() != Ok("1") {
             return;
         }
         let layout = Layout::discover().unwrap();
@@ -355,7 +355,7 @@ mod tests {
         let bad_layout = Layout::new(bad.path().join("root"), bad.path());
         let err = snapshots(&bad_layout, &job).err().expect("密碼錯了卻成功");
         assert_eq!(
-            rustic_helper::rustic::explain_error(&err),
+            kurabak_core::rustic::explain_error(&err),
             Some("repo 密碼錯誤"),
             "{err}"
         );

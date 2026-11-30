@@ -37,23 +37,23 @@
 | 1 | 多個備份工作是否同機共存 | 是 | 三顆碟在同一台 Windows |
 | 2 | repo 拓樸 | **每個 job 一個獨立 repository** | init 參數（chunk／pack／compression）只能在 init 時決定且全 repo 共用；不同性質的資料需要不同調校。跨碟去重收益接近零 |
 | 3 | job 粒度 | 一組來源路徑，可以是整顆碟，也可以是單一資料夾 | |
-| 4 | 設定來源 | **rustic 自己的 profile 就是設定**，直接編輯；rustic 不管的排程時間、init 與 prune 參數放 `helper.toml` | 每個值只存在一處，而且那一處就是 rustic 讀的檔案。見 §6 |
+| 4 | 設定來源 | **rustic 自己的 profile 就是設定**，直接編輯；rustic 不管的排程時間、init 與 prune 參數放 `kurabak.toml` | 每個值只存在一處，而且那一處就是 rustic 讀的檔案。見 §6 |
 | 5 | 命名 | 一個 job 名稱推導 profile 名、label 與 job 目錄 | 見 §5 |
 | 6 | 排除清單 | 共用清單庫 `<root>\excludes\`，profile 以 `iglob-files` 直接引用多份 | 系統層級的排除規則沒理由存在三份；rustic 本來就接受多份清單，不必合併 |
-| 7 | 交付形式 | **Rust 單一執行檔，只有 GUI** | serde 的 `deny_unknown_fields` 驗證 `helper.toml`，且能直接重用 rustic 自己的設定型別在測試裡驗證模板（§3.6）。所有操作（建立 job、init、備份、維護、verify、檢查、離線保存、匯入、移除）都在 GUI 裡，排程由 GUI 常駐執行（決策 15、18）。不另出命令列版：Windows 的 exe 只能二選一 subsystem，GUI 版無法正常輸出到終端機，主控台版每次啟動都會跳出主控台視窗 |
-| 8 | `helper.toml` 格式 | **TOML** | 與 rustic profile 同格式，少一套語法要記；`deny_unknown_fields` 讓打錯 key 直接報錯而非靜默忽略；可寫註解 |
+| 7 | 交付形式 | **Rust 單一執行檔，只有 GUI** | serde 的 `deny_unknown_fields` 驗證 `kurabak.toml`，且能直接重用 rustic 自己的設定型別在測試裡驗證模板（§3.6）。所有操作（建立 job、init、備份、維護、verify、檢查、離線保存、匯入、移除）都在 GUI 裡，排程由 GUI 常駐執行（決策 15、18）。不另出命令列版：Windows 的 exe 只能二選一 subsystem，GUI 版無法正常輸出到終端機，主控台版每次啟動都會跳出主控台視窗 |
+| 8 | `kurabak.toml` 格式 | **TOML** | 與 rustic profile 同格式，少一套語法要記；`deny_unknown_fields` 讓打錯 key 直接報錯而非靜默忽略；可寫註解 |
 | 9 | 模板 | **帶註解的 rustic profile 原文，新增 job 時只做佔位符代換** | profile 的註解（「為什麼是這個參數」）是這個工具一半的價值，而使用者之後直接編輯的就是那份檔案。模板在測試裡用 `RusticConfig` 反序列化驗證，見 §14 |
 | 10 | rustic 呼叫方式 | **呼叫 `rustic.exe` 子行程**，不直接用 `rustic_core` | 保留 `rustic -P d-drive snapshots` 這條手動逃生口；`rustic_core` 的 API 自述 early stage 會變。見 §17 |
 | 11 | VSS | **不支援** | 使用場景不需要。連帶讓排程不需要管理員權限，整個 SYSTEM／ACL 安全模型消失（§10）。代價見 §11 |
 | 12 | 設定檔落地 | **各留原生位置 + 絕對路徑**，零副本 | 見 §4 |
 | 13 | 後端抽象 | 每種後端一份模板 | Drive 專屬的 `RCLONE_DRIVE_*` 換後端就無意義甚至有害 |
-| 14 | init 參數 | 由模板給預設，寫在 `helper.toml` 的 `[init]`，init 前可改 | 見 §7 |
+| 14 | init 參數 | 由模板給預設，寫在 `kurabak.toml` 的 `[init]`，init 前可改 | 見 §7 |
 | 15 | 併發控制 | **不跨 job 上鎖**，改為新增 job 時自動錯開排程時間；同一 job 同時只有一個作業 | 見 §12 |
 | 16 | 手改的保護 | **「檢查設定」（`verbs::doctor`）與執行前檢查**，抓 rustic 不會報錯的手改錯誤 | 見 §9 |
 | 17 | perfolder 模式 | **刪除** | 不在使用場景；`layout` 這個維度會乘進精靈、模板與測試 |
 | 18 | 排程方式與執行身分 | **GUI 常駐工作列、自帶排程器，以登入使用者身分執行，不用 SYSTEM、不用 Windows 工作排程器**；只在登入且程式開著時備份，錯過的排程不補跑 | 不用 VSS 就不需要管理員權限；使用者只需要登入時備份，不需要服務。取代原先的工作排程器方案（logon type 的取捨見 §3.7）。設計見 `docs/superpowers/specs/2026-11-10-gui-resident-scheduler-design.md` |
 | 19 | 工具安裝方式 | **單一 exe，放哪都可以**；登入時啟動的登錄值在 GUI 每次啟動時改寫為目前 exe 的路徑 | 見 §10 |
-| 20 | 工作根目錄 `<root>` | **`%LOCALAPPDATA%\rustic-helper\data\`** | 使用者設定檔目錄預設只有本人讀得到，密碼檔不必另鎖 ACL；不用 Roaming 是因為 `cache\` 可達數 GB。見 §4、§10 |
+| 20 | 工作根目錄 `<root>` | **`%LOCALAPPDATA%\kurabak\data\`** | 使用者設定檔目錄預設只有本人讀得到，密碼檔不必另鎖 ACL；不用 Roaming 是因為 `cache\` 可達數 GB。見 §4、§10 |
 
 ---
 
@@ -91,7 +91,7 @@ rclone 的環境變數通則（`--config` → `RCLONE_CONFIG`）成立，且是*
 
 `RusticConfig`、`GlobalOptions`、`[backup]`、`[forget]`、`[repository]` 等全部標了 `#[serde(deny_unknown_fields)]`，多一個欄位就啟動失敗。
 
-所以**排程時間、init 與 prune 參數必然放在獨立的 `helper.toml`**，不能塞進 rustic 的 profile。唯一能自由放 key 的是型別為 `BTreeMap<String,String>` 的幾個表：`[global.env]`、`[repository.options]`、`[global.metrics-labels]` —— 拿它們存工具的設定會變成 rustic 的環境變數或後端參數，不採用。
+所以**排程時間、init 與 prune 參數必然放在獨立的 `kurabak.toml`**，不能塞進 rustic 的 profile。唯一能自由放 key 的是型別為 `BTreeMap<String,String>` 的幾個表：`[global.env]`、`[repository.options]`、`[global.metrics-labels]` —— 拿它們存工具的設定會變成 rustic 的環境變數或後端參數，不採用。
 
 ### 3.5 支援的後端與字串格式
 
@@ -137,17 +137,17 @@ GUI 常駐排程的效果等同 `INTERACTIVE_TOKEN`：使用者未登入時不�
 原則：**每個檔案只有一份**，位置各有理由。`%PROGRAMDATA%\rustic\config\` 與 `C:\Windows\System32\config\systemprofile\AppData\Roaming\rclone\` 兩個位置**完全不再使用**。
 
 ```
-<任意位置>\rustic-helper-gui.exe    ← 工具本身，單一檔案
+<任意位置>\kurabak.exe    ← 工具本身，單一檔案
 rustic.exe                          ← PATH 上任何位置
 
-%LOCALAPPDATA%\rustic-helper\data\  ← 即 <root>，可用 RUSTIC_HELPER_ROOT 覆寫
+%LOCALAPPDATA%\kurabak\data\  ← 即 <root>，可用 KURABAK_ROOT 覆寫
   excludes\                         ← 排除清單庫，新增 job 時寫入內建清單（已存在不覆寫）
     common.iglobs                     各 job 的 profile 以絕對路徑引用，改一份影響所有引用者
     dev-artifacts.iglobs
     ...
   jobs\
     d-drive\
-      helper.toml                   ← 排程時間、init 與 prune 參數（手改）
+      kurabak.toml                   ← 排程時間、init 與 prune 參數（手改）
       secrets\
         repo-password.txt
         repo-config.json            ← init 時匯出，可讀性參考
@@ -158,7 +158,7 @@ rustic.exe                          ← PATH 上任何位置
       ...
 
 %APPDATA%\rustic\config\
-  d-drive.toml                      ← rustic profile（手改）。rustic-helper 以絕對路徑 `-P` 指它，
+  d-drive.toml                      ← rustic profile（手改）。Kurabak 以絕對路徑 `-P` 指它，
   photos.toml                         你也可以 rustic -P d-drive 手動操作
 
 %APPDATA%\rclone\rclone.conf        ← 原地不動
@@ -173,7 +173,7 @@ rustic.exe                          ← PATH 上任何位置
 | 檔案 | 遺失的後果 |
 |---|---|
 | `%APPDATA%\rustic\config\<job>.toml` | 重新新增 job 再把手改的部分補回去；`repository` 與 `label` 必須填回原值 |
-| `jobs\<job>\helper.toml` | 重新新增 job |
+| `jobs\<job>\kurabak.toml` | 重新新增 job |
 | `jobs\<job>\secrets\repo-password.txt` | **資料永久無法還原**，rustic 無救援機制 |
 | `%APPDATA%\rclone\rclone.conf` | 重新 OAuth 授權即可，不會失去資料 |
 | profile 引用的 `*.iglobs` | 只影響排除規則，不影響還原 |
@@ -221,7 +221,7 @@ label 寫在使用者手改的 profile 裡，所以「不可改」只能靠檢�
 
 **rustic profile**（`%APPDATA%\rustic\config\<job>.toml`）：rustic 讀的一切 —— repository、密碼檔、cache、log、來源、排除清單、保留策略、rclone 環境變數。它就是 rustic 原生的設定檔，文件看 rustic 的；`rustic -P <job>` 直接可用。頻寬上限寫成 `[global.env]` 的 `RCLONE_BWLIMIT`，per-job 而非帳號級共享：目的地不一定是 Google Drive，且通常只有首次種子備份容易撞 750 GB/日。
 
-**`helper.toml`**（`<root>\jobs\<job>\helper.toml`）：rustic 不管、但本工具需要的東西。
+**`kurabak.toml`**（`<root>\jobs\<job>\kurabak.toml`）：rustic 不管、但本工具需要的東西。
 
 ```toml
 backup = 'daily 02:00'
@@ -246,13 +246,13 @@ max-unused = '20%'
 
 排程字串只有四種形式：`daily HH:MM`、`every N days HH:MM`（1–365）、`weekly mon,thu HH:MM`、`monthly D HH:MM`（1–28）。由 GUI 的內建排程器解讀（`job::Schedule::next_after`，規則見設計文件 `docs/superpowers/specs/2026-11-10-gui-resident-scheduler-design.md` §3.2）。每月只到 28 號，因為 29–31 號在小月份不存在。「每 N 天」以該 job 最近一次執行的開始時間為基準，沒有紀錄時用程式啟動時間。
 
-`helper.toml` 的 Rust 結構標 `#[serde(deny_unknown_fields, rename_all = "kebab-case")]`：`chunck-size` 打錯一個字母會直接報錯並指出行號，而不是靜默沿用預設值。job 名稱不寫在檔案裡，由目錄名決定，所以不會有「檔案裡的名字和目錄名不一致」這種狀態。
+`kurabak.toml` 的 Rust 結構標 `#[serde(deny_unknown_fields, rename_all = "kebab-case")]`：`chunck-size` 打錯一個字母會直接報錯並指出行號，而不是靜默沿用預設值。job 名稱不寫在檔案裡，由目錄名決定，所以不會有「檔案裡的名字和目錄名不一致」這種狀態。
 
 ---
 
 ## 7. 模板
 
-每份模板是 `templates/<name>/` 下的兩個檔案：帶註解的 `rustic.toml` 與 `helper.toml`。新增 job 時只做 `{{…}}` 佔位符代換（名稱、來源、remote、repo 路徑、備份時間、幾個絕對路徑）後原樣寫出。模板決定的是預設值：後端專屬環境變數、init 參數、引用哪幾份排除清單、保留策略。這些精靈預設不問（收在「進階」區），寫在檔案裡讓使用者直接改。
+每份模板是 `templates/<name>/` 下的兩個檔案：帶註解的 `rustic.toml` 與 `kurabak.toml`。新增 job 時只做 `{{…}}` 佔位符代換（名稱、來源、remote、repo 路徑、備份時間、幾個絕對路徑）後原樣寫出。模板決定的是預設值：後端專屬環境變數、init 參數、引用哪幾份排除清單、保留策略。這些精靈預設不問（收在「進階」區），寫在檔案裡讓使用者直接改。
 
 | 模板 | 後端 env | init 參數 | 預設排除 | 適用 |
 |---|---|---|---|---|
@@ -275,8 +275,8 @@ max-unused = '20%'
 
 | 作業 | 實作 | 作用 |
 |---|---|---|
-| 新增 job | `new::create_job` | 精靈：選模板 → 問名稱、來源、目的地、排程 → 寫出 profile 與 `helper.toml`（不動遠端） |
-| 建立 repository | `run::init_with` | chunk／pack／compression 只能在這一步決定，取自 `helper.toml` 的 `[init]` |
+| 新增 job | `new::create_job` | 精靈：選模板 → 問名稱、來源、目的地、排程 → 寫出 profile 與 `kurabak.toml`（不動遠端） |
+| 建立 repository | `run::init_with` | chunk／pack／compression 只能在這一步決定，取自 `kurabak.toml` 的 `[init]` |
 | 沿用既有 repository | `run::adopt_repo` | 放入原本的密碼檔，確認打得開 |
 | 備份 | `run::backup_with` | 增量備份；首次備份失敗或中止後再備份一次即可，已上傳的資料會沿用 |
 | 維護 | `run::maintain_with` | forget + prune + check |
@@ -287,7 +287,7 @@ max-unused = '20%'
 
 其餘 rustic 操作（`snapshots`、`ls`、`restore`…）直接用 `rustic -P <job>`，不經本工具轉發。
 
-有幾個決定**只能在 init 時做且事後不可改**（chunk size、compression、pack size —— 改了只影響新資料，舊 pack 要全量 repack 等於重傳整個 repo）。它們的選值理由寫在 `helper.toml` 的註解裡，精靈的「進階」區可以在建立 job 前修改。
+有幾個決定**只能在 init 時做且事後不可改**（chunk size、compression、pack size —— 改了只影響新資料，舊 pack 要全量 repack 等於重傳整個 repo）。它們的選值理由寫在 `kurabak.toml` 的註解裡，精靈的「進階」區可以在建立 job 前修改。
 
 ---
 
@@ -317,11 +317,11 @@ profile 是使用者直接編輯的檔案。rustic 自己會擋掉打錯的欄�
 - 登入時啟動寫在 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，單一實體與通知也都是一般使用者權限；不必存任何密碼（歷史上的 logon type 取捨見 §3.7）
 - repo 密碼在 `<root>\jobs\<job>\secrets\`。`<root>` 位於使用者設定檔目錄下，繼承 `C:\Users\<user>` 的預設 ACL（本人、SYSTEM、Administrators），其他一般使用者讀不到，工具不另外設定 ACL
 
-**不得把 `<root>` 改到使用者設定檔目錄之外**（例如 `C:\rustic` 或 exe 旁邊）而不補上 ACL：`C:\` 底下新建的目錄預設 Users 群組讀得到，密碼檔會對機器上所有使用者公開。`RUSTIC_HELPER_ROOT` 指到別處時，這件事由使用者自己負責。
+**不得把 `<root>` 改到使用者設定檔目錄之外**（例如 `C:\rustic` 或 exe 旁邊）而不補上 ACL：`C:\` 底下新建的目錄預設 Users 群組讀得到，密碼檔會對機器上所有使用者公開。`KURABAK_ROOT` 指到別處時，這件事由使用者自己負責。
 
 備份內部呼叫 `rustic -P C:\Users\<user>\AppData\Roaming\rustic\config\d-drive.toml ...`。代價是綁定到特定使用者的 profile 路徑；換使用者要把 profile 搬到新使用者的 `%APPDATA%\rustic\config\`。
 
-GUI 的登入時啟動登錄值形如 `"C:\Tools\rustic-helper-gui.exe" --background`，每次啟動都改寫為目前 exe 的路徑，所以搬動 exe 後開啟一次即可。設計見 `docs/superpowers/specs/2026-11-10-gui-resident-scheduler-design.md`。
+GUI 的登入時啟動登錄值形如 `"C:\Tools\kurabak.exe" --background`，每次啟動都改寫為目前 exe 的路徑，所以搬動 exe 後開啟一次即可。設計見 `docs/superpowers/specs/2026-11-10-gui-resident-scheduler-design.md`。
 
 ---
 
@@ -367,7 +367,7 @@ GUI 的登入時啟動登錄值形如 `"C:\Tools\rustic-helper-gui.exe" --backgr
 | 6 | `.toml` 不可含 BOM、`.iglobs` 行尾不可變動 | Rust 寫檔預設無 BOM；寫檔時明確寫 `\n` 而非依賴平台預設，並在 `.gitattributes` 對 `templates/` 標 `-text` |
 | 7 | iglobs 每一行都必須以 `!` 開頭，否則變成白名單、其餘檔案全被排除 | 備份前與檢查設定驗證 profile 引用的每份清單，違反就中止 |
 | 8 | `sources` 用雙引號寫 `"D:\"` 會是 TOML 語法錯誤，寫 `"D:\temp"` 則 `\t` 被轉義成 tab | 精靈寫出時一律用 literal string（單引號）；備份前驗證每個 source 路徑存在 |
-| 9 | 手改 `helper.toml` 時把新的頂層 key 加在 `[init]` 之後，該 key 會被解成 `init` 的欄位並報錯（§6） | 錯誤訊息要指出「這個 key 目前屬於哪個 table」，而不是只說 unknown field |
+| 9 | 手改 `kurabak.toml` 時把新的頂層 key 加在 `[init]` 之後，該 key 會被解成 `init` 的欄位並報錯（§6） | 錯誤訊息要指出「這個 key 目前屬於哪個 table」，而不是只說 unknown field |
 | 10 | 子行程的 stderr 含進度輸出，不等於失敗 | 以 exit code 判定成敗；stderr 原文寫進 `state\` 供事後追查 |
 
 ---
@@ -375,16 +375,16 @@ GUI 的登入時啟動登錄值形如 `"C:\Tools\rustic-helper-gui.exe" --backgr
 ## 14. 專案結構與依賴
 
 ```
-gui/                  ← GUI（rustic-helper-gui），出貨的 exe
+gui/                  ← GUI（kurabak），出貨的 exe
 src/                  ← library：GUI 呼叫的備份邏輯
-  job.rs              ← helper.toml 的結構、驗證、識別字推導
+  job.rs              ← kurabak.toml 的結構、驗證、識別字推導
   profile.rs          ← 讀取 rustic profile，以及 §9 的檢查
   template.rs         ← 內建模板與佔位符代換
   rustic.rs           ← 呼叫 rustic.exe 的封裝
   verbs/              ← 各作業（新增 job、init、備份、維護、verify、檢查、離線保存、移除）
 templates/
   <name>/rustic.toml  ← 以 include_str! 編進 exe
-  <name>/helper.toml
+  <name>/kurabak.toml
   excludes/*.iglobs
 tests/
   templates.rs        ← 每份模板代換後 → RusticConfig 反序列化
@@ -394,7 +394,7 @@ tests/
 
 | crate | 用途 |
 |---|---|
-| `serde` + `toml` | `helper.toml` 與讀取 rustic profile |
+| `serde` + `toml` | `kurabak.toml` 與讀取 rustic profile |
 | `anyhow` | 錯誤 |
 | `rustic-rs`（**dev-dependency**） | 只為 `config::RusticConfig` 型別，用於測試驗證 |
 
@@ -438,13 +438,13 @@ rustic -P gdrive snapshots --json | ConvertFrom-Json |
 
 在 GUI 按「新增 job」：模板 `gdrive-media`、名稱 `d-drive`。
 
-目的地填**既有值**：remote `gdrive`、repo 路徑 `rustic/d-drive`。repo 已 init 過，精靈做到「確認並建立檔案」就關閉，**不要建立 repository**，`helper.toml` 的 `[init]` 對它沒有作用。
+目的地填**既有值**：remote `gdrive`、repo 路徑 `rustic/d-drive`。repo 已 init 過，精靈做到「確認並建立檔案」就關閉，**不要建立 repository**，`kurabak.toml` 的 `[init]` 對它沒有作用。
 
 ### 階段 3 — 搬移狀態（搬移，不是重建）
 
 ```powershell
 # cache 重建的話第一次跑要從 Drive 重抓整份索引（10 TB 規模可能數小時）
-$job = "$env:LOCALAPPDATA\rustic-helper\data\jobs\d-drive"
+$job = "$env:LOCALAPPDATA\kurabak\data\jobs\d-drive"
 Move-Item C:\rustic\cache "$job\cache"
 
 Move-Item C:\rustic\secrets\repo-password.txt "$job\secrets\"
@@ -502,7 +502,7 @@ Remove-Item C:\rustic -Recurse
 
 在 job 頁按「離線保存…」，存到離線位置。
 
-之後 GUI 依 `helper.toml` 排程。**不移除舊的排程，舊排程與 GUI 就會同時對同一個 repo 備份。**
+之後 GUI 依 `kurabak.toml` 排程。**不移除舊的排程，舊排程與 GUI 就會同時對同一個 repo 備份。**
 
 ---
 
@@ -533,10 +533,10 @@ Remove-Item C:\rustic -Recurse
 | 方案 | 否決理由 |
 |---|---|
 | 全部 job 共用一個 repository，用 label 區分 | chunk／pack／compression 只能 init 時決定且全 repo 共用，不同性質的資料無法各自調校；prune 一次要掃全部；任一碟的 forget 誤設會動到別碟；repo 損壞是全損。跨碟去重收益接近零 |
-| **繼續用 PowerShell 交付** | 原方案。它的優勢建立在「VSS、工作排程、icacls 在 PowerShell 裡是原生的」—— 不支援 VSS 且不需要 ACL 鎖工具之後，只剩工作排程一項，換不回 serde、`deny_unknown_fields` 的 `helper.toml` 驗證、以及重用 `RusticConfig` 驗證模板（§3.6）這三項收益 |
+| **繼續用 PowerShell 交付** | 原方案。它的優勢建立在「VSS、工作排程、icacls 在 PowerShell 裡是原生的」—— 不支援 VSS 且不需要 ACL 鎖工具之後，只剩工作排程一項，換不回 serde、`deny_unknown_fields` 的 `kurabak.toml` 驗證、以及重用 `RusticConfig` 驗證模板（§3.6）這三項收益 |
 | **直接用 `rustic_core`，不呼叫 `rustic.exe`** | 最有吸引力：沒有 toml 要產生、沒有 profile、`-P` 靜默 fallback（§3.1）與正斜線 scheme（§3.5）兩個陷阱一併消失。但要自己重做 `snapshots` / `repoinfo` / `ls` 等查詢指令，否則 §15 階段 5 沒有工具可用；且失去 `rustic -P d-drive snapshots` 這條手動逃生口。`rustic_core` 自述 API early stage 會變（目前 0.13.0，MSRV 1.91）。留給第二版 |
-| `helper.toml` 用 `.psd1` | 原方案。`Import-PowerShellDataFile` 零依賴且能寫註解，但打錯的 key 被靜默忽略，而且它綁定 PowerShell 交付 |
-| `helper.toml` 用 `.json` | 不能寫註解，而這個工具的價值有一半在註解裡 |
+| `kurabak.toml` 用 `.psd1` | 原方案。`Import-PowerShellDataFile` 零依賴且能寫註解，但打錯的 key 被靜默忽略，而且它綁定 PowerShell 交付 |
+| `kurabak.toml` 用 `.json` | 不能寫註解，而這個工具的價值有一半在註解裡 |
 | `rustic-rs` 當正式依賴，在執行期驗證 profile | 「模板欄位寫錯」是開發期錯誤，測試就抓得到；正式依賴要背整套 CLI 依賴樹，而 `rustic-rs` 的 lib 不是公開 API（§3.6）。執行期改用唯讀 rustic 指令探測，對手改的情況也有效（§14） |
 | 模板編在程式裡（`match` 分支） | 模板本身就是使用者要讀的 profile 原文，放成獨立檔案才讀得到、測得到 |
 | 允許外部目錄覆寫內建模板 | 模板只影響新增 job 時寫出的第一份檔案；要做出第二個相似的 job，複製既有的 profile 改就好 |

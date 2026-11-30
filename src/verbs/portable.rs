@@ -16,7 +16,7 @@ use crate::rustic::Status;
 use super::{load_job, load_profile};
 
 /// zip 裡的檔名（`<job>/` 之後的部分），import 靠它辨識每個成員。
-const NAME_HELPER: &str = "helper.toml";
+const NAME_HELPER: &str = "kurabak.toml";
 const NAME_PROFILE: &str = "rustic-profile.toml";
 const NAME_PASSWORD: &str = "repo-password.txt";
 const NAME_RCLONE: &str = "rclone.conf";
@@ -123,7 +123,7 @@ pub fn export_to(layout: &Layout, name: &str, dir: &Path) -> Result<PathBuf> {
 
     std::fs::create_dir_all(dir).with_context(|| format!("建立 {} 失敗", dir.display()))?;
     let dest = dir.join(format!(
-        "rustic-helper-{name}-{}.zip",
+        "kurabak-{name}-{}.zip",
         now.strftime("%Y%m%d-%H%M%S")
     ));
     std::fs::write(&dest, archive).with_context(|| format!("寫入 {} 失敗", dest.display()))?;
@@ -203,7 +203,7 @@ pub struct Imported {
     pub rclone_target: String,
 }
 
-/// 解開備份包並還原成 job。既有的 profile、helper.toml、密碼檔一律不覆寫。
+/// 解開備份包並還原成 job。既有的 profile、kurabak.toml、密碼檔一律不覆寫。
 /// 成功後記錄 `import`。
 pub fn import_from(layout: &Layout, file: &Path) -> Result<Imported> {
     let bytes = std::fs::read(file).with_context(|| format!("讀取 {} 失敗", file.display()))?;
@@ -243,7 +243,7 @@ pub fn import_from(layout: &Layout, file: &Path) -> Result<Imported> {
 
     let helper = take(NAME_HELPER)?;
     crate::job::Job::parse(&String::from_utf8_lossy(&helper), &name)
-        .context("備份包裡的 helper.toml 解析失敗")?;
+        .context("備份包裡的 kurabak.toml 解析失敗")?;
     let profile_bytes = take(NAME_PROFILE)?;
     let profile_path = layout.rustic_profile(&name);
     let profile = Profile::parse(&profile_path, &String::from_utf8_lossy(&profile_bytes))?;
@@ -370,7 +370,7 @@ mod tests {
         let f = dir.path().join("a.txt");
         std::fs::write(&f, b"hello").unwrap();
         let bytes = build_zip(
-            &[("d-drive/helper.toml".to_string(), f)],
+            &[("d-drive/kurabak.toml".to_string(), f)],
             &jiff::ZonedDateTime::now(),
         )
         .unwrap();
@@ -378,7 +378,7 @@ mod tests {
         let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
         assert_eq!(archive.len(), 1);
         let mut entry = archive.by_index(0).unwrap();
-        assert_eq!(entry.name().unwrap(), "d-drive/helper.toml");
+        assert_eq!(entry.name().unwrap(), "d-drive/kurabak.toml");
         let mut content = String::new();
         entry.read_to_string(&mut content).unwrap();
         assert_eq!(content, "hello");

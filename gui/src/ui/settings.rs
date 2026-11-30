@@ -75,8 +75,7 @@ impl SettingsView {
         cx.spawn(async move |this, cx| {
             let res = cx
                 .background_spawn(async move {
-                    let text =
-                        telegram::message("rustic-helper 測試訊息", "Telegram 通知設定正確。");
+                    let text = telegram::message("Kurabak 測試訊息", "Telegram 通知設定正確。");
                     telegram::send(&tg, &text)
                 })
                 .await;

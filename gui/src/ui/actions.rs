@@ -6,11 +6,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use rustic_helper::paths::Layout;
-use rustic_helper::process::Cancel;
-use rustic_helper::report::{Reporter, Stream};
-use rustic_helper::verbs::portable::export_to;
-use rustic_helper::verbs::run::{
+use kurabak_core::paths::Layout;
+use kurabak_core::process::Cancel;
+use kurabak_core::report::{Reporter, Stream};
+use kurabak_core::verbs::portable::export_to;
+use kurabak_core::verbs::run::{
     adopt_repo, backup_with, init_with, maintain_with, remove_job, verify_with,
 };
 use smol::channel::{Receiver, Sender, unbounded};
@@ -155,11 +155,11 @@ mod tests {
         assert!(matches!(evs[0], OpEvent::Progress(p) if p.percent == 25.0));
     }
 
-    /// 整合測試：只在 `RUSTIC_HELPER_IT=1` 時執行，需要計畫「手動驗證環境」建好的測試 repo。
+    /// 整合測試：只在 `KURABAK_IT=1` 時執行，需要計畫「手動驗證環境」建好的測試 repo。
     /// 失敗代表在真實 repo 上空間用量讀不到、備份沒有送出任何 JSON 進度，或 verify 失敗。
     #[test]
     fn it_usage_backup_verify() {
-        if std::env::var("RUSTIC_HELPER_IT").as_deref() != Ok("1") {
+        if std::env::var("KURABAK_IT").as_deref() != Ok("1") {
             return;
         }
         let layout = Layout::discover().unwrap();

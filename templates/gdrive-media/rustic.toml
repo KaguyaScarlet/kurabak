@@ -3,7 +3,7 @@
 # 這是 rustic 自己的設定檔，由 GUI 的新增 job 精靈從模板複製而來，之後直接修改即可生效。
 # 手動操作：rustic -P {{name}} snapshots
 # 改完在 GUI 的 job 頁按「檢查設定」。
-# 排程時間與 init 參數不在這裡，在 {{job_dir}}/helper.toml。
+# 排程時間與 init 參數不在這裡，在 {{job_dir}}/kurabak.toml。
 #
 # 撞到 Drive 的 750 GB/日上傳配額時，rclone 會直接停止而不是無止境重試，
 # 詳見下方 RCLONE_DRIVE_STOP_ON_UPLOAD_LIMIT。

@@ -1,6 +1,6 @@
-//! helper.toml 編輯表單與精靈「進階」欄位的模型（不依賴 GPUI）。
+//! kurabak.toml 編輯表單與精靈「進階」欄位的模型（不依賴 GPUI）。
 
-use rustic_helper::job::{InitParams, JobEdit, check_max_unused};
+use kurabak_core::job::{InitParams, JobEdit, check_max_unused};
 
 use super::wizard::ScheduleForm;
 
@@ -143,8 +143,8 @@ impl AdvancedForm {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustic_helper::job::{Job, Schedule};
-    use rustic_helper::template::TEMPLATES;
+    use kurabak_core::job::{Job, Schedule};
+    use kurabak_core::template::TEMPLATES;
 
     /// 失敗代表空白或錯誤的 max-unused 被當成合法，或前後空白讓合法值被擋。
     #[test]
@@ -218,7 +218,7 @@ mod tests {
         assert!(errs.iter().any(|(k, _)| *k == AdvField::MaxUnused));
     }
 
-    /// 失敗代表在 job 頁沒改任何值就按「儲存」，helper.toml 仍會被改寫（spec §5）。
+    /// 失敗代表在 job 頁沒改任何值就按「儲存」，kurabak.toml 仍會被改寫（spec §5）。
     #[test]
     fn unchanged_form_round_trips_to_same_text() {
         let fill = |helper: &str, backup: &str, maintain: &str| {

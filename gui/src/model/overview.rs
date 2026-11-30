@@ -3,13 +3,13 @@
 
 use jiff::Span;
 use jiff::civil::{Date, DateTime};
-use rustic_helper::history::{self, TaskKind, TaskRecord, TaskResult};
-use rustic_helper::job::{self, Every, OVERDUE_GRACE_HOURS, Schedule};
-use rustic_helper::paths::Layout;
-use rustic_helper::rustic::Status;
-use rustic_helper::task::{self, RunningTask};
-use rustic_helper::verbs::load_job;
-use rustic_helper::verbs::portable::{ExportSource, last_exported};
+use kurabak_core::history::{self, TaskKind, TaskRecord, TaskResult};
+use kurabak_core::job::{self, Every, OVERDUE_GRACE_HOURS, Schedule};
+use kurabak_core::paths::Layout;
+use kurabak_core::rustic::Status;
+use kurabak_core::task::{self, RunningTask};
+use kurabak_core::verbs::load_job;
+use kurabak_core::verbs::portable::{ExportSource, last_exported};
 
 use super::card::{maintain_outcome, relative};
 
@@ -273,9 +273,9 @@ pub struct JobRow {
     pub latest_failed: bool,
     /// 歷程中無法解析而略過的行數。
     pub bad_lines: usize,
-    /// helper.toml 的備份排程，格式同 [`Schedule::parse`] 的輸入。
+    /// kurabak.toml 的備份排程，格式同 [`Schedule::parse`] 的輸入。
     pub backup_schedule: Option<String>,
-    /// helper.toml 的維護排程，格式同上。
+    /// kurabak.toml 的維護排程，格式同上。
     pub maint_schedule: Option<String>,
     /// repository 密碼檔已存在；GUI 只替已初始化的 job 排程。
     pub initialized: bool,
@@ -353,7 +353,7 @@ pub struct Line {
 
 const WEEKDAYS_ZH: [&str; 7] = ["日", "一", "二", "三", "四", "五", "六"];
 
-/// helper.toml 的排程字串（[`Schedule::parse`] 的格式）轉成畫面用字，例如 `每週日 04:00`、
+/// kurabak.toml 的排程字串（[`Schedule::parse`] 的格式）轉成畫面用字，例如 `每週日 04:00`、
 /// `每週一、四 02:00`、`每 3 天 02:00`、`每月 1 日 02:00`。無法解析時原樣回傳。
 pub fn schedule_text(raw: &str) -> String {
     let Ok(s) = Schedule::parse(raw) else {
@@ -594,9 +594,9 @@ fn build_row(layout: &Layout, name: &str, now: DateTime) -> JobRow {
 mod tests {
     use super::*;
     use jiff::civil::{Date, date, datetime};
-    use rustic_helper::history::{TaskKind, TaskRecord, TaskResult};
-    use rustic_helper::job::Schedule;
-    use rustic_helper::rustic::{RunRecord, Status};
+    use kurabak_core::history::{TaskKind, TaskRecord, TaskResult};
+    use kurabak_core::job::Schedule;
+    use kurabak_core::rustic::{RunRecord, Status};
 
     fn now() -> DateTime {
         datetime(2026, 11, 9, 14, 0, 0, 0)
@@ -891,7 +891,7 @@ mod tests {
         );
     }
 
-    /// 失敗代表逾期文字裡的排程顯示成 helper.toml 的英文原文，或某種排程格式沒有轉換。
+    /// 失敗代表逾期文字裡的排程顯示成 kurabak.toml 的英文原文，或某種排程格式沒有轉換。
     #[::core::prelude::v1::test]
     fn schedule_text_forms() {
         assert_eq!(schedule_text("weekly sun 04:00"), "每週日 04:00");

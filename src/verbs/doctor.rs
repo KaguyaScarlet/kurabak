@@ -52,7 +52,7 @@ fn run_checks(layout: &Layout, name: &str) -> JobChecks {
     let paths = layout.job(name);
 
     match load_job(layout, name) {
-        Ok(_) => check("helper.toml 讀得進來", Ok(())),
+        Ok(_) => check("kurabak.toml 讀得進來", Ok(())),
         Err(e) => check("", Err(e)),
     }
 

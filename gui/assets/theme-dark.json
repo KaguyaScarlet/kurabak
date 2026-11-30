@@ -1,8 +1,8 @@
 {
-  "name": "rustic-helper",
+  "name": "kurabak",
   "themes": [
     {
-      "name": "rustic-helper Dark",
+      "name": "Kurabak Dark",
       "mode": "dark",
       "colors": {
         "accent.background": "#1f2630",

@@ -10,8 +10,8 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use jiff::civil::DateTime;
-use rustic_helper::history::TaskKind;
-use rustic_helper::paths::Layout;
+use kurabak_core::history::TaskKind;
+use kurabak_core::paths::Layout;
 
 use crate::app::AppState;
 use crate::applog;
@@ -71,7 +71,7 @@ fn next_backup_text(
         (None, Err(_)) => return (Some(Tone::Muted), "—".to_string(), None),
         (Some(SlotView::Waiting { .. }), _) => "排程等待中",
         (Some(SlotView::NotInitialized), _) => "尚未 init",
-        (Some(SlotView::Unreadable(_)), _) => "無法讀取 helper.toml",
+        (Some(SlotView::Unreadable(_)), _) => "無法讀取 kurabak.toml",
         (Some(SlotView::Next(_)), _) | (None, Ok(())) => {
             let (tone, text) = slot_text(view, health, now);
             return (tone, text, None);
@@ -574,7 +574,7 @@ impl Render for Overview {
                     .flex_shrink_0()
                     .text_lg()
                     .font_weight(FontWeight::BOLD)
-                    .child("rustic-helper"),
+                    .child("Kurabak"),
             )
             .child(
                 div()
@@ -780,7 +780,7 @@ mod tests {
                 "排程等待中",
             ),
             (SlotView::NotInitialized, "尚未 init"),
-            (SlotView::Unreadable("壞了".into()), "無法讀取 helper.toml"),
+            (SlotView::Unreadable("壞了".into()), "無法讀取 kurabak.toml"),
         ] {
             let (tone, full) = slot_text(Some(&view), Ok(()), now);
             assert_eq!(

@@ -1,4 +1,4 @@
-//! `rustic-helper`：圍繞 rustic 自己的 profile 運作的備份工作管理工具。
+//! Kurabak：圍繞 rustic 自己的 profile 運作的備份工作管理工具。
 //!
 //! 每個決策的完整理由記在 `DESIGN.md`，程式碼註解會指出對應的章節編號。
 

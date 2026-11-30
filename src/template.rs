@@ -1,6 +1,6 @@
 //! 內建模板與排除清單庫（DESIGN.md §7）。
 //!
-//! 每份模板是兩個文字檔：帶註解的 rustic profile 與 `helper.toml`。`new` 把
+//! 每份模板是兩個文字檔：帶註解的 rustic profile 與 `kurabak.toml`。`new` 把
 //! `{{…}}` 佔位符換成這個 job 的值後原樣寫出，之後由使用者直接編輯。
 
 use std::path::Path;
@@ -21,7 +21,7 @@ macro_rules! builtin {
         Template {
             name: $name,
             rustic: include_str!(concat!("../templates/", $name, "/rustic.toml")),
-            helper: include_str!(concat!("../templates/", $name, "/helper.toml")),
+            helper: include_str!(concat!("../templates/", $name, "/kurabak.toml")),
         }
     };
 }
@@ -74,14 +74,14 @@ impl Template {
         self.rustic.contains("{{remote}}")
     }
 
-    /// 模板 helper.toml 的 `[init]` 與 `[prune].max-unused`（排程佔位符以固定值代入後解析）。
+    /// 模板 kurabak.toml 的 `[init]` 與 `[prune].max-unused`（排程佔位符以固定值代入後解析）。
     pub fn helper_defaults(&self) -> (InitParams, String) {
         let text = self
             .helper
             .replace("{{profile}}", "x.toml")
             .replace("{{backup}}", "daily 02:00")
             .replace("{{maintain}}", "weekly sun 04:00");
-        let job = Job::parse(&text, "x").expect("內建模板的 helper.toml 必須能解析");
+        let job = Job::parse(&text, "x").expect("內建模板的 kurabak.toml 必須能解析");
         (job.init, job.prune.max_unused)
     }
 }
@@ -219,8 +219,9 @@ mod tests {
             assert_eq!(p.sources(), v.sources, "模板 {}", t.name);
 
             let helper = v.render(t.helper).unwrap();
-            Job::parse(&helper, "d-drive")
-                .unwrap_or_else(|e| panic!("模板 {} 的 helper.toml：{e:#}\n---\n{helper}", t.name));
+            Job::parse(&helper, "d-drive").unwrap_or_else(|e| {
+                panic!("模板 {} 的 kurabak.toml：{e:#}\n---\n{helper}", t.name)
+            });
         }
     }
 
@@ -276,7 +277,7 @@ mod tests {
         }
     }
 
-    /// 失敗代表模板改了 [init] 而精靈顯示的預設沒跟上，或某份模板的 helper.toml 解析不了。
+    /// 失敗代表模板改了 [init] 而精靈顯示的預設沒跟上，或某份模板的 kurabak.toml 解析不了。
     #[test]
     fn helper_defaults_match_template_files() {
         for t in TEMPLATES {

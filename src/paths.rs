@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, Context, Result};
 
 /// 覆寫工作根目錄（預設見 [`default_root`]）。
-pub const ROOT_ENV: &str = "RUSTIC_HELPER_ROOT";
+pub const ROOT_ENV: &str = "KURABAK_ROOT";
 
 /// 覆寫 rustic 設定檔目錄（預設與 rustic 自己的第一順位搜尋目錄相同）。
-pub const CONFIG_DIR_ENV: &str = "RUSTIC_HELPER_RUSTIC_CONFIG_DIR";
+pub const CONFIG_DIR_ENV: &str = "KURABAK_RUSTIC_CONFIG_DIR";
 
 /// 工具認得的所有目錄。
 #[derive(Debug, Clone)]
@@ -73,7 +73,7 @@ impl Layout {
         &self.rustic_config_dir
     }
 
-    /// 列出所有 job 名稱（有 `helper.toml` 的目錄才算）。
+    /// 列出所有 job 名稱（有 `kurabak.toml` 的目錄才算）。
     pub fn job_names(&self) -> Result<Vec<String>> {
         let dir = self.jobs_dir();
         if !dir.exists() {
@@ -112,7 +112,7 @@ impl JobPaths {
 
     /// 排程時間與 init 參數，rustic 不管的東西（DESIGN.md §6）。
     pub fn helper_file(&self) -> PathBuf {
-        self.dir.join("helper.toml")
+        self.dir.join("kurabak.toml")
     }
 
     pub fn secrets_dir(&self) -> PathBuf {
@@ -232,13 +232,13 @@ pub fn rclone_config_path() -> Option<PathBuf> {
     directories::BaseDirs::new().map(|d| d.config_dir().join("rclone").join("rclone.conf"))
 }
 
-/// Windows 上是 `%LOCALAPPDATA%\rustic-helper\data`。
+/// Windows 上是 `%LOCALAPPDATA%\kurabak\data`。
 ///
 /// 不得改為 `data_dir()`（Roaming）：`cache\` 可達數 GB，漫遊設定檔會在每次登入登出時同步它。
 /// 密碼檔的保護也靠這個位置 —— 使用者設定檔目錄預設只有本人、SYSTEM 與 Administrators
 /// 讀得到（DESIGN.md §10）。
 fn default_root() -> Result<PathBuf> {
-    let dirs = directories::ProjectDirs::from("", "", "rustic-helper")
+    let dirs = directories::ProjectDirs::from("", "", "kurabak")
         .ok_or_else(|| anyhow!("無法決定資料目錄，請設定 {ROOT_ENV}"))?;
     Ok(dirs.data_local_dir().to_path_buf())
 }

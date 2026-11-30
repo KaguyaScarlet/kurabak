@@ -179,7 +179,7 @@ impl TaskRun {
         let _ = f.flush();
     }
 
-    /// rustic-helper 自己的訊息，多行逐行寫。
+    /// Kurabak 自己的訊息，多行逐行寫。
     pub fn line(&self, text: &str) {
         self.write_lines(text);
     }

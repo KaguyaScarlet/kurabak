@@ -72,7 +72,7 @@ pub fn install(cx: &mut App) -> anyhow::Result<Tray> {
     let menu = Menu::with_items(&[&open, &quit])?;
     let tray = TrayIconBuilder::new()
         .with_icon(icon)
-        .with_tooltip("rustic-helper")
+        .with_tooltip("Kurabak")
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
         .build()?;

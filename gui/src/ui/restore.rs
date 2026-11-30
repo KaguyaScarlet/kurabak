@@ -12,8 +12,8 @@ use gpui_kit::component::tree::*;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rustic_helper::paths::Layout;
-use rustic_helper::rustic::explain_error;
+use kurabak_core::paths::Layout;
+use kurabak_core::rustic::explain_error;
 
 use crate::applog;
 use crate::model::query::{self, SnapshotInfo, human_size};

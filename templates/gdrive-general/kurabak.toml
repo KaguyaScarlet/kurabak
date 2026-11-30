@@ -1,4 +1,4 @@
-# rustic-helper 的排程與 init 參數。rustic 本身的設定在 {{profile}}。
+# Kurabak 的排程與 init 參數。rustic 本身的設定在 {{profile}}。
 # 打錯的 key 會直接報錯而不是被忽略。
 
 # 排程。可用的寫法：

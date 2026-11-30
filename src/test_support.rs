@@ -6,7 +6,7 @@ use std::sync::{Mutex, MutexGuard};
 use crate::paths::Layout;
 use crate::rustic::RUSTIC_EXE_ENV;
 
-/// `RUSTIC_HELPER_RUSTIC_EXE` 是行程共用的，測試平行執行時必須序列化。
+/// `KURABAK_RUSTIC_EXE` 是行程共用的，測試平行執行時必須序列化。
 static EXE_ENV_GUARD: Mutex<()> = Mutex::new(());
 
 /// 持有期間 [`RUSTIC_EXE_ENV`] 指向一個假的 rustic；放掉時移除該環境變數。

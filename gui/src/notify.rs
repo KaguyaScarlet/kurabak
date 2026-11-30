@@ -4,11 +4,11 @@
 pub mod telegram;
 
 use jiff::civil::DateTime;
-use rustic_helper::history::{TaskKind, TaskRecord};
+use kurabak_core::history::{TaskKind, TaskRecord};
 
 use crate::ui::ops::OpKind;
 
-pub const CLOSE_HINT_TITLE: &str = "rustic-helper 仍在背景執行";
+pub const CLOSE_HINT_TITLE: &str = "Kurabak 仍在背景執行";
 pub const CLOSE_HINT_BODY: &str = "排程將照常執行。如需結束程式，請使用工作列圖示的「結束」。";
 
 /// 與 lib 的 `history::TIME_FORMAT` 相同（lib 未公開）。
@@ -95,8 +95,8 @@ mod win {
     use crate::applog;
 
     /// 未封裝（unpackaged）的 exe 沒有 AUMID；在 HKCU 註冊後通知的來源顯示為 `DISPLAY_NAME`。
-    const APP_ID: &str = "rustic-helper";
-    const DISPLAY_NAME: &str = "rustic-helper";
+    const APP_ID: &str = "kurabak";
+    const DISPLAY_NAME: &str = "Kurabak";
 
     fn register() -> std::io::Result<()> {
         let path = format!(r"Software\Classes\AppUserModelId\{APP_ID}");
@@ -139,7 +139,7 @@ mod win {
 mod tests {
     use super::*;
     use jiff::civil::datetime;
-    use rustic_helper::history::TaskResult;
+    use kurabak_core::history::TaskResult;
 
     fn rec(kind: TaskKind, started: &str, reason: Option<&str>, error: Option<&str>) -> TaskRecord {
         TaskRecord {

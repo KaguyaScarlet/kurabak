@@ -1,6 +1,6 @@
-# rustic-helper
+# Kurabak
 
-Windows 上的 [rustic](https://rustic.cli.rs/) 備份工作管理工具，是單一的圖形介面程式（`rustic-helper-gui.exe`）。
+Windows 上的 [rustic](https://rustic.cli.rs/) 備份工作管理工具，是單一的圖形介面程式（`kurabak.exe`）。
 rustic 負責備份本身，這個工具補上它沒有的部分：
 
 - 建立 job 的精靈，附帶調校過的模板（Google Drive、本機磁碟、其他 rclone remote）
@@ -20,8 +20,8 @@ rustic 負責備份本身，這個工具補上它沒有的部分：
 
 | 需要 | 說明 |
 |---|---|
-| `rustic-helper-gui.exe` | 到 [Releases](../../releases) 下載，放到固定位置（例如 `C:\Tools\`）。也可以[自己編譯](#建置) |
-| [rustic](https://github.com/rustic-rs/rustic/releases) 0.11.4 以上 | 放進 `PATH`，或用環境變數 `RUSTIC_HELPER_RUSTIC_EXE` 指定位置 |
+| `kurabak.exe` | 到 [Releases](../../releases) 下載，放到固定位置（例如 `C:\Tools\`）。也可以[自己編譯](#建置) |
+| [rustic](https://github.com/rustic-rs/rustic/releases) 0.11.4 以上 | 放進 `PATH`，或用環境變數 `KURABAK_RUSTIC_EXE` 指定位置 |
 | [rclone](https://rclone.org/downloads/) | 備份到 Google Drive 或其他雲端時需要，放進 `PATH`。備份到本機磁碟／NAS 不需要 |
 
 備份到雲端的話，先用 rclone 建好 remote（Google Drive 會開瀏覽器做 OAuth 授權）：
@@ -33,7 +33,7 @@ rclone lsd gdrive:     # 列得出目錄就代表授權成功
 
 ### 2. 建立 job
 
-開啟 `rustic-helper-gui.exe`，在總覽頁按「新增 job」，依精靈一步一步做完（選模板、基本資料、排程、確認並建立檔案、
+開啟 `kurabak.exe`，在總覽頁按「新增 job」，依精靈一步一步做完（選模板、基本資料、排程、確認並建立檔案、
 repository、離線保存）。精靈到「確認並建立檔案」才會寫入檔案。已經有別台機器 export 出來的備份包時，
 改按總覽頁的「匯入」（見[換新機器](#還原)）。
 
@@ -62,13 +62,13 @@ repository、離線保存）。精靈到「確認並建立檔案」才會寫入�
 | 檔案 | 內容 |
 |---|---|
 | `%APPDATA%\rustic\config\d-drive.toml` | **rustic profile**：來源、排除清單、保留策略、後端參數。rustic 原生的設定檔，`rustic -P d-drive snapshots` 直接可用 |
-| `%LOCALAPPDATA%\rustic-helper\data\jobs\d-drive\helper.toml` | 排程時間、init 與 prune 參數，也就是 rustic 不管的部分。同一個目錄下還有 repo 密碼、cache 與 log |
+| `%LOCALAPPDATA%\kurabak\data\jobs\d-drive\kurabak.toml` | 排程時間、init 與 prune 參數，也就是 rustic 不管的部分。同一個目錄下還有 repo 密碼、cache 與 log |
 
-**兩個檔案都帶註解，下一步之前請先看過一遍。** 特別是 `helper.toml` 的 `[init]`（chunk、pack 大小、壓縮等級），這些參數只能在 init 時決定，之後改不了。
+**兩個檔案都帶註解，下一步之前請先看過一遍。** 特別是 `kurabak.toml` 的 `[init]`（chunk、pack 大小、壓縮等級），這些參數只能在 init 時決定，之後改不了。
 
 ### 3. 檢查
 
-job 頁按「檢查設定」。要改設定時，按「用編輯器開啟 rustic profile」或「用編輯器開啟 helper.toml」，存檔後再按「檢查設定」。
+job 頁按「檢查設定」。要改設定時，按「用編輯器開啟 rustic profile」或「用編輯器開啟 kurabak.toml」，存檔後再按「檢查設定」。
 
 會檢查 label、密碼檔、repository 路徑、排除清單、來源路徑、rclone remote，並讓 rustic 驗證一次 profile。每次手改設定後都建議跑一次。
 
@@ -85,7 +85,7 @@ repo 已經存在（例如重灌後）則在精靈選「沿用既有的 reposito
 精靈在 repository 步驟之後接著做（按「離線保存…」，或「稍後再做」）；也可以隨時到 job 頁按「離線保存…」。
 已經用別的方式保存過的話，在 job 頁按「我已經離線保存過」。沒做過的 job，總覽頁和 job 頁會一直顯示提醒。
 
-**這一步不能省。** repo 密碼遺失，資料就永遠無法還原。離線保存會把密碼、profile、`helper.toml`、排除清單與 rclone.conf 打包，
+**這一步不能省。** repo 密碼遺失，資料就永遠無法還原。離線保存會把密碼、profile、`kurabak.toml`、排除清單與 rclone.conf 打包，
 成一個 `.zip` 檔案。**備份包未加密**，拿到它就能存取整個備份目的地，請存放在安全的地方（例如加密的隨身碟或密碼管理器）。
 換機器時在總覽頁按「匯入」還原（見[換新機器](#還原)）。
 
@@ -106,7 +106,7 @@ repo 已經存在（例如重灌後）則在精靈選「沿用既有的 reposito
 ## 日常使用
 
 GUI 開著（或登入時自動啟動）就會依排程備份與維護，見 [GUI](#gui)。維護是 forget + prune + check；
-prune 帶 `helper.toml` 的 `[prune].max-unused`（預設 20%）。
+prune 帶 `kurabak.toml` 的 `[prune].max-unused`（預設 20%）。
 
 查詢快照等其餘操作直接用 rustic：`rustic -P <job> snapshots`、`ls`、`restore`…，`-P <job>` 會帶上 repo 位置、密碼與 rclone 設定。
 
@@ -180,13 +180,13 @@ rclone 的輸出會轉發到 rustic 的 log 裡，所以 rustic 的等級要是 
 ## GUI
 
 GUI 是常駐工作列的程式：負責依排程自動備份與維護，也可以看狀態與還原檔案。到 GitHub Releases 下載
-`rustic-helper-gui.exe`，放在任意位置雙擊即可。job 在 GUI 建立與管理
+`kurabak.exe`，放在任意位置雙擊即可。job 在 GUI 建立與管理
 （總覽頁「新增 job」、「匯入」，job 頁的檢查、改設定、離線保存、移除）。
 
 ### 常駐與排程
 
 - **登入時啟動**：預設開啟，可在總覽上方的「設定」畫面關閉。開啟時會在登錄 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
-  寫入 `rustic-helper` 一值，指向目前這個 exe 並帶 `--background`；自動啟動只放工作列圖示、不顯示視窗。
+  寫入 `kurabak` 一值，指向目前這個 exe 並帶 `--background`；自動啟動只放工作列圖示、不顯示視窗。
   不需要管理員權限。每次啟動都會重寫這個值，所以搬動 exe 之後開啟一次即可更新路徑。
   使用者設定存放於 `<root>\settings.toml`。
 - **深色模式**：在「設定」畫面切換，立即生效，預設關閉。
@@ -194,7 +194,7 @@ GUI 是常駐工作列的程式：負責依排程自動備份與維護，也可�
   工作列圖示左鍵或選單的「開啟」叫回視窗；要結束程式，從選單選「結束」。結束時若有作業正在執行，會先詢問，確認後中止。
 - **只開一個**：再開第二次 exe 不會有第二個圖示，只會叫出原本的視窗。這避免兩個排程器同時對同一個 job 備份。
   單一實體以 `<root>\gui.lock` 與 `<root>\gui.port` 判斷；檢查失敗時顯示錯誤，確認後結束程式（登入時自動啟動則直接結束，原因記在 `gui.log`）。
-- **排程**：沿用各 job 的 `helper.toml` 的 `backup`、`maintain`。程式約每 30 秒檢查一次，時間到就啟動作業，
+- **排程**：沿用各 job 的 `kurabak.toml` 的 `backup`、`maintain`。程式約每 30 秒檢查一次，時間到就啟動作業，
   與按「立即備份」「立即維護」走同一條路，因此有進度、也寫進任務頁。
   - **只在登入且程式開著時執行**。關機、睡眠或程式沒開而錯過的排程**不補跑**：醒來或開啟時，超過排程時間 2 小時就略過，
     2 小時內仍會執行。
@@ -203,7 +203,7 @@ GUI 是常駐工作列的程式：負責依排程自動備份與維護，也可�
   - 同一個 job 同時只有一個作業。排程時間到了但被擋下（同一 job 在備份、維護、verify、空間用量等）時會等待並顯示
     `排程等待中`，擋住它的作業結束後，在下一次檢查時執行一次（約 30 秒內）；等待中若手動按了「立即備份」，那次手動執行取代等待中的排程。
   - verify 不排程。
-  - 修改 `helper.toml` 的排程、新增或刪除 job，下一次檢查就會依新設定重算；不補跑存檔前剛過的時刻，「每 N 天」的週期也不會因為存檔而重新起算。
+  - 修改 `kurabak.toml` 的排程、新增或刪除 job，下一次檢查就會依新設定重算；不補跑存檔前剛過的時刻，「每 N 天」的週期也不會因為存檔而重新起算。
 - **失敗通知**：備份或維護失敗時（排程或手動皆然）跳出 Windows 通知，標題 `<job> 備份失敗`／`<job> 維護失敗`，內文為原因。
   程式執行中點通知會打開任務頁並選取該次任務；成功不通知。
 
@@ -245,14 +245,14 @@ GUI 是常駐工作列的程式：負責依排程自動備份與維護，也可�
 總覽點 job 名稱進入。內容：
 
 - **概況**：上次成功備份、維護狀態、備份與維護的排程與下次執行時間（`下次備份`、`下次維護`；等待中時寫 `排程等待中`，
-  `helper.toml` 讀不到時寫出原因）、備份來源、保留策略、頻寬上限、空間用量。
-- **編輯排程**：概況右上角的按鈕，就地修改備份排程、維護排程與 max-unused，按「儲存」寫回 `helper.toml`
+  `kurabak.toml` 讀不到時寫出原因）、備份來源、保留策略、頻寬上限、空間用量。
+- **編輯排程**：概況右上角的按鈕，就地修改備份排程、維護排程與 max-unused，按「儲存」寫回 `kurabak.toml`
   （只改動到的那幾行，註解與其他寫法照舊），「下次備份」「下次維護」立即更新。編輯時也會列出 init 參數，
   但只能看不能改（建立 job 時才能填）。編輯期間檔案被別處改過時不會覆寫，按「重新載入」改用檔案裡的新內容。
-  `helper.toml` 有問題時按鈕停用，請用編輯器修正。
+  `kurabak.toml` 有問題時按鈕停用，請用編輯器修正。
 - **建立 repository**：還沒 init 的 job 顯示「建立 repository」與「沿用既有 repository…」。init 失敗過（密碼檔已產生）的 job
   也會顯示「建立 repository」，重試時沿用同一份密碼檔；失敗的 init 也能在任務頁按「重試」。
-- **設定**：「用編輯器開啟 rustic profile」、「用編輯器開啟 helper.toml」用系統預設程式開啟設定檔；存檔後按「檢查設定」。
+- **設定**：「用編輯器開啟 rustic profile」、「用編輯器開啟 kurabak.toml」用系統預設程式開啟設定檔；存檔後按「檢查設定」。
 - **離線保存**：上次離線保存的時間；「離線保存…」建立備份包；從沒保存過時顯示提醒與「我已經離線保存過」。
 - **移除 job…**：刪掉 job 目錄（含密碼檔）與 rustic profile，不動遠端資料；要輸入 job 名稱確認。
 - **操作**：立即備份、立即維護、verify（還原演練，取回 5 個檔案比對）、查詢空間用量，以及還原（進入還原畫面）。
@@ -287,7 +287,7 @@ GUI 一律還原到你選的資料夾，不會直接還原回原位置。
 
 ### GUI 的 log
 
-GUI 自己的錯誤與操作記錄在 `<root>\gui.log`（root 預設 `%LOCALAPPDATA%\rustic-helper\data`）。
+GUI 自己的錯誤與操作記錄在 `<root>\gui.log`（root 預設 `%LOCALAPPDATA%\kurabak\data`）。
 總覽的「開啟 log 資料夾」可以直接開啟。
 
 ---
@@ -309,14 +309,14 @@ GUI 自己的錯誤與操作記錄在 `<root>\gui.log`（root 預設 `%LOCALAPPD
 
 ## 建置
 
-不想自己編譯的話，可以到 GitHub Releases 下載 `rustic-helper-gui.exe`（推 `v*` tag 時由 CI 產生），
+不想自己編譯的話，可以到 GitHub Releases 下載 `kurabak.exe`（推 `v*` tag 時由 CI 產生），
 或到 Actions 頁面下載任一次 main 建置的 artifact。
 
 ```
 cargo build --release --workspace
 ```
 
-產生 `target/release/rustic-helper-gui.exe`。
+產生 `target/release/kurabak.exe`。
 
 交付形式是單一執行檔：模板與排除清單庫都以 `include_str!` 編進 exe，把它複製到任意固定位置就是全部的安裝步驟。
 
@@ -342,9 +342,9 @@ cargo test
 
 | 環境變數 | 覆寫 |
 |---|---|
-| `RUSTIC_HELPER_ROOT` | 工作根目錄（預設 `%LOCALAPPDATA%\rustic-helper\data`，macOS 為 `~/Library/Application Support/rustic-helper`）。指到使用者目錄之外時，密碼檔的存取權限要自己管 |
-| `RUSTIC_HELPER_RUSTIC_CONFIG_DIR` | rustic 設定檔目錄（預設與 rustic 自己的第一順位搜尋目錄相同） |
-| `RUSTIC_HELPER_RUSTIC_EXE` | rustic 執行檔位置（預設走 PATH） |
+| `KURABAK_ROOT` | 工作根目錄（預設 `%LOCALAPPDATA%\kurabak\data`，macOS 為 `~/Library/Application Support/kurabak`）。指到使用者目錄之外時，密碼檔的存取權限要自己管 |
+| `KURABAK_RUSTIC_CONFIG_DIR` | rustic 設定檔目錄（預設與 rustic 自己的第一順位搜尋目錄相同） |
+| `KURABAK_RUSTIC_EXE` | rustic 執行檔位置（預設走 PATH） |
 
 library 的 Windows 專屬部分（子行程的 Job Object、隱藏主控台）要靠交叉編譯檢查：
 
@@ -356,8 +356,8 @@ cargo check --target x86_64-pc-windows-msvc --lib
 `--all-targets` 在非 Windows 主機上會失敗，因為 dev-dependency 傳遞依賴的 `ring`
 需要 C 工具鏈才能為 Windows 目標建置。出貨的 exe 不含它，`--lib` 通過就夠。
 
-GUI crate（`rustic-helper-gui`）的建置腳本會編譯 GPUI，在 macOS 上無法交叉編譯到 Windows，只有 CI 會建置 Windows 版。
-GUI 在 macOS 上開發時用 `cargo run -p rustic-helper-gui`：工作列圖示（選單列）與內建排程照常運作；
+GUI crate（`kurabak`）的建置腳本會編譯 GPUI，在 macOS 上無法交叉編譯到 Windows，只有 CI 會建置 Windows 版。
+GUI 在 macOS 上開發時用 `cargo run -p kurabak`：工作列圖示（選單列）與內建排程照常運作；
 「登入時啟動」顯示「此平台不支援」並停用，失敗通知只寫進 `gui.log`。
 
 ## 尚未實測的部分
@@ -366,5 +366,5 @@ GUI 的下列部分只在 Windows 上才有作用，尚未在實機驗證：
 
 - 工作列圖示：左鍵與選單「開啟」「結束」，有作業執行時結束會先詢問。
 - 通知：備份或維護失敗的通知與點擊後進入任務頁；第一次關閉視窗的「仍在背景執行」提示。
-- 登入時啟動：登錄 `Run\rustic-helper` 的寫入與刪除、登入後只出現工作列圖示、不開視窗。
+- 登入時啟動：登錄 `Run\kurabak` 的寫入與刪除、登入後只出現工作列圖示、不開視窗。
 - 隱藏視窗後內建排程仍照常計時，以及睡眠醒來後的行為。

@@ -5196,6 +5196,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "kurabak"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "embed-resource",
+ "gethostname",
+ "gpui-kit",
+ "jiff 1.0.3",
+ "kurabak-core",
+ "png 0.18.1",
+ "serde",
+ "serde_json",
+ "smol",
+ "tauri-winrt-notification",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "tray-icon",
+ "ureq",
+ "winreg",
+]
+
+[[package]]
+name = "kurabak-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytesize",
+ "directories",
+ "dunce",
+ "getrandom 0.3.4",
+ "jiff 1.0.3",
+ "rustic-rs",
+ "rustic_core",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "toml_edit 0.25.15+spec-1.1.0",
+ "windows-sys 0.61.2",
+ "zip 9.8.1",
+]
+
+[[package]]
 name = "kurbo"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8904,50 +8948,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92"
 dependencies = [
  "semver",
-]
-
-[[package]]
-name = "rustic-helper"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bytesize",
- "directories",
- "dunce",
- "getrandom 0.3.4",
- "jiff 1.0.3",
- "rustic-rs",
- "rustic_core",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
- "toml_edit 0.25.15+spec-1.1.0",
- "windows-sys 0.61.2",
- "zip 9.8.1",
-]
-
-[[package]]
-name = "rustic-helper-gui"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "embed-resource",
- "gethostname",
- "gpui-kit",
- "jiff 1.0.3",
- "png 0.18.1",
- "rustic-helper",
- "serde",
- "serde_json",
- "smol",
- "tauri-winrt-notification",
- "tempfile",
- "toml 0.9.12+spec-1.1.0",
- "tray-icon",
- "ureq",
- "winreg",
 ]
 
 [[package]]
