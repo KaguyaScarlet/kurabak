@@ -464,7 +464,7 @@ pub fn render_footer(cx: &mut App) -> AnyElement {
         .child(
             div()
                 .flex_shrink_0()
-                .child(format!("Kurabak v{}", update::current())),
+                .child(format!("v{}", update::current())),
         )
         .child(div().flex_1())
         .children(badge)
