@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::button::*;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::progress::Progress;
+use gpui_kit::component::searchable_list::SearchableListItem;
+use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -151,6 +153,39 @@ fn load(layout: &Layout) -> Loaded {
     }
 }
 
+/// 任務篩選下拉框的選項；`job` 為 `None` 即「所有任務」。
+#[derive(Clone)]
+struct JobOption {
+    job: Option<String>,
+    title: SharedString,
+}
+
+impl SearchableListItem for JobOption {
+    type Value = Option<String>;
+
+    fn title(&self) -> SharedString {
+        self.title.clone()
+    }
+
+    fn value(&self) -> &Self::Value {
+        &self.job
+    }
+}
+
+/// 「所有任務」排第一，其後為各任務。
+fn job_options(jobs: &[String]) -> Vec<JobOption> {
+    let all = JobOption {
+        job: None,
+        title: "所有任務".into(),
+    };
+    std::iter::once(all)
+        .chain(jobs.iter().map(|j| JobOption {
+            job: Some(j.clone()),
+            title: j.clone().into(),
+        }))
+        .collect()
+}
+
 type Key = (String, String);
 
 fn key_of(it: &TaskItem) -> Key {
@@ -165,6 +200,9 @@ pub struct TasksView {
     only_failed: bool,
     items: Vec<TaskItem>,
     jobs: Vec<String>,
+    job_select: Entity<SelectState<Vec<JobOption>>>,
+    /// `jobs` 已變更、尚未同步到 `job_select`（`set_items` 需要 `Window`，留到 render 時處理）
+    jobs_dirty: bool,
     sources: Sources,
     errors: Vec<String>,
     error_panel: Option<(String, Entity<ErrorPanel>)>,
@@ -204,6 +242,8 @@ impl TasksView {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("在 log 中搜尋…"));
+        let job_select =
+            cx.new(|cx| SelectState::new(job_options(&[]), None, window, cx).searchable(true));
         let poll = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(LOG_EVERY).await;
@@ -219,6 +259,14 @@ impl TasksView {
                     this.sync_log_filter(cx);
                 }
             }),
+            cx.subscribe_in(
+                &job_select,
+                window,
+                |this, _, ev: &SelectEvent<Vec<JobOption>>, window, cx| {
+                    let SelectEvent::Confirm(job) = ev;
+                    this.set_filter(job.clone().flatten(), this.only_failed, window, cx);
+                },
+            ),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.refresh(cx);
@@ -240,6 +288,8 @@ impl TasksView {
             only_failed: false,
             items: vec![],
             jobs: vec![],
+            job_select,
+            jobs_dirty: true,
             sources: HashMap::new(),
             errors: vec![],
             error_panel: None,
@@ -342,7 +392,10 @@ impl TasksView {
         }
         self.items = loaded.items;
         self.errors = loaded.errors;
-        self.jobs = loaded.jobs;
+        if loaded.jobs != self.jobs {
+            self.jobs = loaded.jobs;
+            self.jobs_dirty = true;
+        }
         self.sources = loaded.sources;
         self.loaded = true;
         self.rebuild_rows();
@@ -548,6 +601,17 @@ impl TasksView {
         .detach();
     }
 
+    fn sync_job_select(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.jobs_dirty) {
+            return;
+        }
+        let (options, filter) = (job_options(&self.jobs), self.job_filter.clone());
+        self.job_select.update(cx, |s, cx| {
+            s.set_items(options, window, cx);
+            s.set_selected_value(&filter, window, cx);
+        });
+    }
+
     fn sync_error_panel(&mut self, cx: &mut Context<Self>) {
         let Some(text) = errors_text(&self.errors) else {
             self.error_panel = None;
@@ -574,29 +638,6 @@ impl TasksView {
             Back::Job(j) => format!("← {j}"),
         };
         let back = self.back.screen();
-        let mut chips = vec![
-            Button::new("job-all")
-                .small()
-                .label("所有任務")
-                .selected(self.job_filter.is_none())
-                .toggled(self.job_filter.is_none())
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.set_filter(None, this.only_failed, window, cx)
-                })),
-        ];
-        for (ix, j) in self.jobs.iter().enumerate() {
-            let name = j.clone();
-            chips.push(
-                Button::new(("job-chip", ix))
-                    .small()
-                    .label(j.clone())
-                    .selected(self.job_filter.as_ref() == Some(j))
-                    .toggled(self.job_filter.as_ref() == Some(j))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.set_filter(Some(name.clone()), this.only_failed, window, cx)
-                    })),
-            );
-        }
         h_flex()
             .gap_2()
             .px_3()
@@ -625,7 +666,15 @@ impl TasksView {
                     .truncate()
                     .children(self.notice.clone()),
             )
-            .child(h_flex().flex_shrink_0().gap_1().children(chips))
+            // Select 的最外層是 `size_full()`，`.w()` 只套到內層輸入框，寬度要由外層 div 限制
+            .child(
+                div().flex_shrink_0().w(rems(12.)).child(
+                    Select::new(&self.job_select)
+                        .small()
+                        .search_placeholder("搜尋任務…")
+                        .menu_max_h(rems(20.)),
+                ),
+            )
             .child(
                 Button::new("only-failed")
                     .flex_shrink_0()
@@ -931,7 +980,8 @@ impl TasksView {
 }
 
 impl Render for TasksView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_job_select(window, cx);
         self.sync_error_panel(cx);
         let bar = self.top_bar(cx);
         let body: AnyElement = if self.layout.is_none() {
