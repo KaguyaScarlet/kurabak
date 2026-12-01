@@ -553,14 +553,14 @@ impl Overview {
 }
 
 impl Overview {
-    /// 按鈕列最右側的「⋯」選單：不常用的設定、重新整理與開啟 log 資料夾。
+    /// 按鈕列最右側的齒輪選單：不常用的設定、重新整理與開啟 log 資料夾。
     fn more_menu(&self, root: Option<PathBuf>, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
         Button::new("more")
             .flex_shrink_0()
             .small()
             .ghost()
-            .icon(IconName::Ellipsis)
+            .icon(IconName::Settings)
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let settings = view.clone();
                 let refresh = view.clone();
