@@ -47,7 +47,12 @@ pub struct Shell {
     _events: Subscription,
     /// 更新狀態改變時重繪頁腳與卡片
     _updater: Subscription,
+    _bounds: Subscription,
+    /// 調整視窗大小停止 [`SAVE_SIZE_AFTER`] 後才寫檔；替換時取消前一次
+    save_size: Task<()>,
 }
+
+const SAVE_SIZE_AFTER: std::time::Duration = std::time::Duration::from_millis(500);
 
 impl Shell {
     /// 還原畫面的 dry-run／還原正在進行
@@ -74,6 +79,15 @@ impl Shell {
             this.go(screen.clone(), window, cx);
         });
         confirm_close_when_restoring(cx.weak_entity(), window, cx);
+        let bounds = cx.observe_window_bounds(window, |this, window, cx| {
+            let Some(size) = app::window_size_to_save(window) else {
+                return;
+            };
+            this.save_size = cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(SAVE_SIZE_AFTER).await;
+                cx.update(|cx| app::save_window_size(size, cx));
+            });
+        });
         Self {
             layout: kept,
             ops,
@@ -88,6 +102,8 @@ impl Shell {
             import: None,
             _events: events,
             _updater: cx.observe(&updater, |_, _, cx| cx.notify()),
+            _bounds: bounds,
+            save_size: Task::ready(()),
         }
     }
 

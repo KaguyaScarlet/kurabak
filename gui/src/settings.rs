@@ -18,6 +18,8 @@ pub struct Settings {
     pub dark_mode: bool,
     /// 備份、維護失敗時另送 Telegram 訊息。
     pub telegram: Telegram,
+    /// 主視窗上次的大小；尚未記錄時為 `None`，以預設大小開啟。
+    pub window: Option<WindowSize>,
 }
 
 impl Default for Settings {
@@ -27,8 +29,16 @@ impl Default for Settings {
             close_hint_shown: false,
             dark_mode: false,
             telegram: Telegram::default(),
+            window: None,
         }
     }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct WindowSize {
+    pub width: f32,
+    pub height: f32,
+    pub maximized: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
@@ -74,7 +84,8 @@ pub fn save(root: &Path, s: &Settings) -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
-    /// 失敗代表第一次使用時登入時啟動沒有預設開啟、未填 Telegram 卻視為啟用，或設定存不回去。
+    /// 失敗代表第一次使用時登入時啟動沒有預設開啟、未填 Telegram 卻視為啟用、
+    /// 尚未記錄視窗大小卻有值，或設定（含視窗大小）存不回去。
     #[::core::prelude::v1::test]
     fn settings_default_and_round_trip() {
         let dir = tempfile::tempdir().unwrap();
@@ -84,6 +95,7 @@ mod tests {
             close_hint_shown: false,
             dark_mode: false,
             telegram: Telegram::default(),
+            window: None,
         };
         assert_eq!(load(root).unwrap(), default);
         assert!(!default.telegram.enabled());
@@ -96,6 +108,11 @@ mod tests {
                 bot_token: "123:abc".into(),
                 chat_id: "-100".into(),
             },
+            window: Some(WindowSize {
+                width: 1200.5,
+                height: 700.,
+                maximized: true,
+            }),
         };
         save(root, &changed).unwrap();
         assert_eq!(load(root).unwrap(), changed);
@@ -110,6 +127,7 @@ mod tests {
                 close_hint_shown: true,
                 dark_mode: false,
                 telegram: Telegram::default(),
+                window: None,
             }
         );
 

@@ -13,7 +13,7 @@ use crate::applog;
 use crate::autostart;
 use crate::instance::Primary;
 use crate::notify;
-use crate::settings::{self, Settings, Telegram};
+use crate::settings::{self, Settings, Telegram, WindowSize};
 use crate::theme;
 use crate::tray::{self, Tray};
 use crate::ui::ops::OpsEvent;
@@ -320,6 +320,55 @@ pub fn close_hint(cx: &mut App) {
     }
 }
 
+/// 以上次記錄的大小在主螢幕置中；尚未記錄時為 1360×880。
+fn main_window_bounds(saved: Option<WindowSize>, cx: &App) -> WindowBounds {
+    let (w, h, maximized) =
+        saved.map_or((1360., 880., false), |s| (s.width, s.height, s.maximized));
+    let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
+    if maximized {
+        WindowBounds::Maximized(bounds)
+    } else {
+        WindowBounds::Windowed(bounds)
+    }
+}
+
+/// 要記錄的主視窗內容區大小；全螢幕時為 `None`，保留上次的視窗大小。
+///
+/// 開窗時給的大小是內容區，視窗模式不得改用 `window_bounds()` 的大小：macOS 上它是含標題列的
+/// NSWindow frame（gpui-pre-macos 0.3.14 `window.rs` 的 `bounds()`），存回去每次重開都會長高
+/// 一個標題列。最大化只有 Windows 會回報，其還原大小為內容區（gpui-pre-windows 0.3.14
+/// `calculate_window_bounds()`）。
+pub fn window_size_to_save(window: &Window) -> Option<WindowSize> {
+    let (size, maximized) = match window.window_bounds() {
+        WindowBounds::Windowed(_) => (window.viewport_size(), false),
+        WindowBounds::Maximized(restore) => (restore.size, true),
+        WindowBounds::Fullscreen(_) => return None,
+    };
+    Some(WindowSize {
+        width: size.width.as_f32(),
+        height: size.height.as_f32(),
+        maximized,
+    })
+}
+
+/// 記錄主視窗大小，下次開啟沿用。
+pub fn save_window_size(new: WindowSize, cx: &mut App) {
+    let state = cx.global_mut::<AppState>();
+    if state.settings.window == Some(new) {
+        return;
+    }
+    state.settings.window = Some(new);
+    if state.settings_error.is_some() {
+        return;
+    }
+    let Some(root) = state.layout.as_ref().map(|l| l.root().to_path_buf()) else {
+        return;
+    };
+    if let Err(e) = settings::save(&root, &state.settings) {
+        applog::line(&format!("無法儲存視窗大小：{e:#}"));
+    }
+}
+
 /// 有主視窗就叫到最上層，否則開一個新的。
 pub fn show_main_window(cx: &mut App) {
     if !cx.has_global::<AppState>() {
@@ -334,8 +383,9 @@ pub fn show_main_window(cx: &mut App) {
         cx.activate(true);
         return;
     }
+    let saved = cx.global::<AppState>().settings.window;
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(None, size(px(1360.), px(880.)), cx)),
+        window_bounds: Some(main_window_bounds(saved, cx)),
         titlebar: Some(TitlebarOptions {
             title: Some("Kurabak".into()),
             ..Default::default()
