@@ -8,6 +8,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::searchable_list::SearchableListItem;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -676,15 +677,14 @@ impl TasksView {
                 ),
             )
             .child(
-                Button::new("only-failed")
+                Switch::new("only-failed")
                     .flex_shrink_0()
                     .small()
                     .label("僅顯示失敗")
-                    .selected(self.only_failed)
-                    .toggled(self.only_failed)
-                    .on_click(cx.listener(|this, _, window, cx| {
+                    .checked(self.only_failed)
+                    .on_click(cx.listener(|this, on: &bool, window, cx| {
                         let job = this.job_filter.clone();
-                        this.set_filter(job, !this.only_failed, window, cx)
+                        this.set_filter(job, *on, window, cx)
                     })),
             )
     }
@@ -926,13 +926,13 @@ impl TasksView {
             .gap_2()
             .child(div().w(rems(13.75)).child(Input::new(&self.search).small()))
             .child(
-                Button::new("only-errors")
+                Switch::new("only-errors")
+                    .flex_shrink_0()
                     .small()
                     .label("僅顯示錯誤")
-                    .selected(self.only_errors)
-                    .toggled(self.only_errors)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.only_errors = !this.only_errors;
+                    .checked(self.only_errors)
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        this.only_errors = *on;
                         this.sync_log_filter(cx);
                     })),
             )
