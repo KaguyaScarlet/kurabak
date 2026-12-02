@@ -211,6 +211,25 @@ pub fn is_closed() -> bool {
     GLOBAL.is_closed()
 }
 
+/// 等到實際時鐘到達 `deadline`。[`kill_all`] 或 `cancel` 中止後約 1 秒內回傳 [`Aborted`]。
+///
+/// 以 `Timestamp::now()` 比對，不得改為以單調時鐘計算剩餘時間：電腦睡眠期間單調時鐘
+/// （macOS 的 `Instant`）可能不前進，醒來後會再等一段已經過去的時間。
+pub fn wait_until(deadline: jiff::Timestamp, cancel: Option<&Cancel>) -> Result<()> {
+    loop {
+        GLOBAL.ensure_open()?;
+        if let Some(c) = cancel {
+            c.ensure_open()?;
+        }
+        let left = jiff::Timestamp::now().duration_until(deadline);
+        if !left.is_positive() {
+            return Ok(());
+        }
+        let step = left.min(jiff::SignedDuration::from_secs(1));
+        std::thread::sleep(step.unsigned_abs());
+    }
+}
+
 /// spawn 後立刻登記，wait 結束後解除；回傳的 guard drop 時解除。
 /// [`kill_all`] 已呼叫過、或 `op` 已中止時，剛登記的子行程會立刻被結束。
 pub fn register(child: &Child, op: Option<&Cancel>) -> ChildGuard<'static> {
@@ -453,5 +472,31 @@ mod tests {
         assert!(child.wait().unwrap().success());
         reg.kill_all();
         assert!(stdout_closes_within_5s(&mut child));
+    }
+
+    /// 失敗代表電腦睡眠跨過截止時刻後，醒來仍要再等一段時間才重試。
+    #[test]
+    fn wait_until_past_deadline_returns_immediately() {
+        let start = Instant::now();
+        let past = jiff::Timestamp::now() - jiff::SignedDuration::from_secs(60);
+        assert!(wait_until(past, None).is_ok());
+        assert!(start.elapsed() < Duration::from_millis(100));
+    }
+
+    /// 失敗代表等待重試期間按「中止」後，備份仍要等到截止時刻才結束，或結束時不是「已中止」。
+    #[test]
+    fn wait_until_returns_aborted_when_cancelled() {
+        let cancel = Cancel::new();
+        let c = cancel.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            c.cancel();
+        });
+        let start = Instant::now();
+        let far = jiff::Timestamp::now() + jiff::SignedDuration::from_secs(600);
+        let err = wait_until(far, Some(&cancel)).unwrap_err();
+        assert!(is_aborted(&err));
+        assert!(start.elapsed() < Duration::from_secs(3));
+        t.join().unwrap();
     }
 }
