@@ -4,14 +4,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
+use jiff::SignedDuration;
 
 use crate::history::TaskKind;
 use crate::job::InitParams;
 use crate::paths::{write_text, JobPaths, Layout};
-use crate::process::Cancel;
+use crate::process::{self, Cancel};
 use crate::profile::check_repository;
 use crate::report::Reporter;
-use crate::rustic::{explain_failure, first_error_line, RunFailed, Rustic, Status};
+use crate::rustic::{explain_error, explain_failure, first_error_line, RunFailed, Rustic, Status};
 use crate::task::TaskRun;
 
 use super::portable::OFFLINE_KEYS;
@@ -326,12 +327,82 @@ pub fn backup_with(
     cancel: Option<Cancel>,
     r: Arc<dyn Reporter>,
 ) -> Result<()> {
-    let mut site = FailureSite::new("backup");
+    backup_attempts(
+        layout,
+        name,
+        manual,
+        cancel,
+        r,
+        BACKUP_RETRIES,
+        BACKUP_RETRY_DELAY,
+    )
+}
+
+/// 備份失敗後，在同一個任務內最多重試的次數。
+pub const BACKUP_RETRIES: u32 = 3;
+/// 備份失敗後，到下一次嘗試的間隔。
+pub const BACKUP_RETRY_DELAY: SignedDuration = SignedDuration::from_mins(10);
+
+/// 失敗後等 `delay` 再重跑，最多 `retries` 次；中止或程式結束後不再重試。
+/// 整個過程只有一個任務：一份 log、一筆歷程，結果取最後一次嘗試。
+fn backup_attempts(
+    layout: &Layout,
+    name: &str,
+    manual: bool,
+    cancel: Option<Cancel>,
+    r: Arc<dyn Reporter>,
+    retries: u32,
+    delay: SignedDuration,
+) -> Result<()> {
+    let cancel = cancel.as_ref();
     let (task, r) = begin_task(layout, name, TaskKind::Backup, manual, r);
-    let result = backup_inner(layout, name, &r, &task, cancel.as_ref(), &mut site);
-    let result = record_failure(layout, name, &site, result);
+    let mut retried = 0;
+    let result = loop {
+        let mut site = FailureSite::new("backup");
+        let result = ensure_attempt_open(cancel)
+            .and_then(|()| backup_inner(layout, name, &r, &task, cancel, &mut site));
+        let result = record_failure(layout, name, &site, result);
+        let Err(e) = &result else { break result };
+        if retried == retries
+            || process::is_aborted(e)
+            || process::is_closed()
+            || cancel.is_some_and(Cancel::is_cancelled)
+        {
+            break result;
+        }
+        let deadline = jiff::Timestamp::now() + delay;
+        let at = deadline
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .datetime();
+        let why = explain_error(e)
+            .map(str::to_string)
+            .or_else(|| RunFailed::headline_of(e))
+            .unwrap_or_else(|| format!("{e:#}").lines().next().unwrap_or("").to_string());
+        r.info(&format!(
+            "第 {} 次嘗試失敗：{why}。{} 分鐘後重試（{}）",
+            retried + 1,
+            delay.as_mins(),
+            at.strftime("%H:%M")
+        ));
+        r.retry_wait(at);
+        if let Err(e) = process::wait_until(deadline, cancel) {
+            break Err(e);
+        }
+        retried += 1;
+        r.info(&format!("── 第 {} 次嘗試 ──", retried + 1));
+    };
+    if retried > 0 {
+        if let Some(t) = &task {
+            t.set_retries(retried);
+        }
+    }
     finish_task(task, &result);
     result
+}
+
+fn ensure_attempt_open(cancel: Option<&Cancel>) -> Result<()> {
+    process::ensure_open()?;
+    cancel.map_or(Ok(()), Cancel::ensure_open)
 }
 
 fn backup_inner(
@@ -641,8 +712,8 @@ fn canonical_source(source: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::history::{self, TaskResult};
     use crate::report::{discard, Discard};
-    use crate::rustic::explain_error;
 
     /// 失敗代表 remove_job 沒刪掉 profile 或 job 目錄，或回報的路徑與實際刪掉的不符。
     #[test]
@@ -726,7 +797,16 @@ mod tests {
         let missing = dir.path().join("沒有這個來源");
         let layout =
             layout_with_profile(dir.path(), &format!("{:?}", missing.display().to_string()));
-        assert!(backup_with(&layout, "j", false, None, discard()).is_err());
+        assert!(backup_attempts(
+            &layout,
+            "j",
+            false,
+            None,
+            discard(),
+            0,
+            SignedDuration::ZERO
+        )
+        .is_err());
         let s = Status::try_load(&layout.job("j")).unwrap().unwrap();
         assert_ne!(s.last["backup"].exit_code, 0);
         assert!(s.last["backup"]
@@ -734,6 +814,58 @@ mod tests {
             .as_deref()
             .unwrap()
             .contains("來源路徑不存在"));
+    }
+
+    /// 失敗代表重試讓一次備份在執行紀錄裡變成多筆，或紀錄上看不出重試了幾次。
+    #[test]
+    fn backup_retries_in_one_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("沒有這個來源");
+        let layout =
+            layout_with_profile(dir.path(), &format!("{:?}", missing.display().to_string()));
+        let res = backup_attempts(
+            &layout,
+            "j",
+            false,
+            None,
+            discard(),
+            3,
+            SignedDuration::ZERO,
+        );
+        assert!(res.is_err());
+        let h = history::load(&layout.job("j")).unwrap();
+        assert_eq!(h.records.len(), 1);
+        let rec = &h.records[0];
+        assert_eq!(rec.result, TaskResult::Failed);
+        assert_eq!(rec.retries, Some(3));
+        let log = std::fs::read_to_string(layout.job("j").dir().join(&rec.log)).unwrap();
+        assert!(log.contains("第 1 次嘗試失敗"));
+        assert!(log.contains("── 第 4 次嘗試 ──"));
+        assert!(!log.contains("── 第 5 次嘗試 ──"));
+    }
+
+    /// 失敗代表按了「中止」之後，備份仍在稍後自行重試，或結果不是「已中止」。
+    #[test]
+    fn backup_stops_retrying_after_cancel() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("沒有這個來源");
+        let layout =
+            layout_with_profile(dir.path(), &format!("{:?}", missing.display().to_string()));
+        let cancel = Cancel::new();
+        cancel.cancel();
+        let res = backup_attempts(
+            &layout,
+            "j",
+            false,
+            Some(cancel),
+            discard(),
+            3,
+            SignedDuration::ZERO,
+        );
+        assert!(res.is_err());
+        let rec = &history::load(&layout.job("j")).unwrap().records[0];
+        assert_eq!(rec.result, TaskResult::Cancelled);
+        assert_eq!(rec.retries, None);
     }
 
     /// 失敗代表找不到可比對的檔案時，verify 的失敗沒有記進 status.toml。
@@ -783,7 +915,16 @@ mod tests {
     fn failure_on_unknown_job_creates_no_job_dir() {
         let dir = tempfile::tempdir().unwrap();
         let layout = Layout::new(dir.path().join("root"), dir.path().join("cfg"));
-        assert!(backup_with(&layout, "typo", false, None, discard()).is_err());
+        assert!(backup_attempts(
+            &layout,
+            "typo",
+            false,
+            None,
+            discard(),
+            0,
+            SignedDuration::ZERO
+        )
+        .is_err());
         assert!(!layout.job("typo").dir().exists());
     }
 
@@ -812,7 +953,8 @@ mod tests {
         let missing = dir.path().join("沒有這個來源");
         let layout =
             layout_with_profile(dir.path(), &format!("{:?}", missing.display().to_string()));
-        let err = backup_with(&layout, "j", true, None, discard()).unwrap_err();
+        let err = backup_attempts(&layout, "j", true, None, discard(), 0, SignedDuration::ZERO)
+            .unwrap_err();
 
         let history = crate::history::load(&layout.job("j")).unwrap();
         assert_eq!(history.records.len(), 1);
@@ -835,7 +977,8 @@ mod tests {
         std::fs::create_dir_all(&src).unwrap();
         let layout = layout_with_profile(dir.path(), &format!("{:?}", src.display().to_string()));
         let _fake = crate::test_support::FakeRustic::new(&[], &["[ERROR] boom"], 1);
-        let err = backup_with(&layout, "j", true, None, discard()).unwrap_err();
+        let err = backup_attempts(&layout, "j", true, None, discard(), 0, SignedDuration::ZERO)
+            .unwrap_err();
         assert!(
             format!("{err:#}").contains("[ERROR] boom"),
             "錯誤本身仍要帶 stderr 尾巴"

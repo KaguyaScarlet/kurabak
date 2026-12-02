@@ -78,6 +78,9 @@ pub struct TaskRecord {
     pub snapshot: Option<String>,
     #[serde(default)]
     pub summary: Option<String>,
+    /// 同一個任務內重試的次數；沒有重試時為 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retries: Option<u32>,
 }
 
 #[derive(Debug, Default)]
@@ -239,6 +242,7 @@ mod tests {
             added: None,
             snapshot: None,
             summary: None,
+            retries: None,
         }
     }
 
@@ -254,6 +258,17 @@ mod tests {
         let p = Layout::new(dir.path(), dir.path().join("cfg")).job("j");
         p.create_dirs().unwrap();
         p
+    }
+
+    /// 失敗代表更新後讀不到更新前寫的歷程（沒有 retries 欄位）。
+    #[test]
+    fn history_without_retries_field_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = job(&dir);
+        let mut v = serde_json::to_value(rec("a", &days_ago(0))).unwrap();
+        v.as_object_mut().unwrap().remove("retries");
+        std::fs::write(p.history_file(), format!("{v}\n")).unwrap();
+        assert_eq!(load(&p).unwrap().records[0].retries, None);
     }
 
     /// 持有期間 history.jsonl 仍可附加，但無法以 rename 取代（清理會失敗）。

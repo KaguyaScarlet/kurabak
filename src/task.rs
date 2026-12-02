@@ -41,6 +41,7 @@ struct Inner {
     added: Option<String>,
     snapshot: Option<String>,
     summary: Option<String>,
+    retries: Option<u32>,
 }
 
 /// 一個進行中的任務。以 `Arc` 在讀取子行程輸出的執行緒之間共用。
@@ -240,6 +241,10 @@ impl TaskRun {
         self.inner().summary = Some(s.into());
     }
 
+    pub fn set_retries(&self, n: u32) {
+        self.inner().retries = Some(n);
+    }
+
     /// 寫結尾行、附加歷程、移除執行中標記、清理舊 log。
     pub fn finish(&self, result: &anyhow::Result<()>) -> Result<TaskRecord> {
         let label = self.kind.label();
@@ -287,6 +292,7 @@ impl TaskRun {
                 added: inner.added.clone(),
                 snapshot: inner.snapshot.clone(),
                 summary: inner.summary.clone(),
+                retries: inner.retries,
             }
         };
         let appended = history::append(&self.paths, &rec);
@@ -329,6 +335,10 @@ impl Reporter for TaskReporter {
 
     fn rustic_line(&self, stream: Stream, line: &str) {
         self.inner.rustic_line(stream, line);
+    }
+
+    fn retry_wait(&self, at: jiff::civil::DateTime) {
+        self.inner.retry_wait(at);
     }
 }
 
@@ -409,6 +419,7 @@ pub fn running(paths: &JobPaths) -> Result<Vec<RunningTask>> {
                 added: None,
                 snapshot: None,
                 summary: None,
+                retries: None,
             };
             history::append(paths, &rec)?;
             if let Ok(mut f) = OpenOptions::new()

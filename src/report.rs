@@ -16,6 +16,8 @@ pub trait Reporter: Send + Sync {
     fn info(&self, text: &str);
     /// rustic 子行程即時轉發的一行
     fn rustic_line(&self, stream: Stream, line: &str);
+    /// 這次嘗試失敗，將於本地時刻 `at` 開始下一次嘗試。
+    fn retry_wait(&self, _at: jiff::civil::DateTime) {}
 }
 
 /// 丟棄所有輸出。給只需要 rustic 回傳值、不需要即時輸出的查詢。
