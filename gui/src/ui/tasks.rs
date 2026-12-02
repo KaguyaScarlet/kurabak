@@ -1058,6 +1058,7 @@ mod tests {
             added: None,
             snapshot: None,
             summary: None,
+            retries: None,
         }
     }
 

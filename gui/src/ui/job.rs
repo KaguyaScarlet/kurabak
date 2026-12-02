@@ -817,7 +817,7 @@ impl JobView {
             .ops
             .read(cx)
             .running(&self.name)
-            .map(|r| (r.kind, r.progress));
+            .map(|r| (r.kind, (r.progress, r.retry_at)));
         // 執行中標記在作業執行緒建立任務後才出現；頁面還沒重讀到時進任務頁不選取
         let running = self
             .page
@@ -832,8 +832,8 @@ impl JobView {
         };
 
         let backup = match gui.filter(|(k, _)| *k == OpKind::Backup) {
-            Some((_, progress)) => {
-                let (label, pct) = backup_run_label(progress);
+            Some((_, (progress, retry_at))) => {
+                let (label, pct) = backup_run_label(progress, retry_at);
                 run_button(
                     "backup-run",
                     label,

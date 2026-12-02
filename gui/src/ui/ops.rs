@@ -69,6 +69,8 @@ pub fn can_start(running: Option<OpKind>) -> Result<(), &'static str> {
 pub struct Running {
     pub kind: OpKind,
     pub progress: Option<BackupProgress>,
+    /// 備份等待重試中：下一次嘗試的本地開始時刻。下一次嘗試回報進度後清除。
+    pub retry_at: Option<DateTime>,
     started: DateTime,
     /// 空間用量與移除不能中止，為 None。
     cancel: Option<Cancel>,
@@ -230,6 +232,7 @@ impl Ops {
             Running {
                 kind,
                 progress: None,
+                retry_at: None,
                 started,
                 cancel: cancel.clone(),
             },
@@ -241,7 +244,11 @@ impl Ops {
     fn apply(&mut self, job: &str, ev: OpEvent, at: DateTime) -> Option<OpsEvent> {
         let run = self.running.get_mut(job)?;
         match ev {
-            OpEvent::Progress(p) => run.progress = Some(p),
+            OpEvent::Progress(p) => {
+                run.progress = Some(p);
+                run.retry_at = None;
+            }
+            OpEvent::RetryWait(t) => run.retry_at = Some(t),
             OpEvent::Exported(_) => {}
             OpEvent::Usage(u) => {
                 self.usage.insert(job.to_string(), Ok((u, at)));
@@ -395,7 +402,7 @@ impl OpsState {
                         break path.ok_or_else(|| "未回報備份包路徑（詳見 gui.log）".to_string());
                     }
                     Ok(OpEvent::Done(Err(e))) => break Err(e),
-                    Ok(OpEvent::Progress(_) | OpEvent::Usage(_)) => {}
+                    Ok(OpEvent::Progress(_) | OpEvent::RetryWait(_) | OpEvent::Usage(_)) => {}
                     Err(_) => {
                         let msg = "執行緒異常結束，未回報結果（詳見 gui.log）".to_string();
                         applog::line(&format!("{job}：{}{msg}", OpKind::Export.label()));
@@ -595,6 +602,24 @@ impl OpsState {
 mod tests {
     use super::*;
     use jiff::civil::datetime;
+
+    /// 失敗代表下一次嘗試開始後，按鈕仍停在「等待重試」，看不到進度。
+    #[::core::prelude::v1::test]
+    fn progress_clears_retry_wait() {
+        let at = datetime(2026, 12, 2, 2, 0, 0, 0);
+        let t = datetime(2026, 12, 2, 2, 10, 0, 0);
+        let mut ops = Ops::default();
+        ops.start("j", OpKind::Backup, at).unwrap();
+        ops.apply("j", OpEvent::RetryWait(t), at);
+        assert_eq!(ops.running.get("j").unwrap().retry_at, Some(t));
+        let p = BackupProgress {
+            percent: 1.0,
+            bytes_done: 1,
+            total_bytes: 100,
+        };
+        ops.apply("j", OpEvent::Progress(p), at);
+        assert_eq!(ops.running.get("j").unwrap().retry_at, None);
+    }
 
     /// 失敗代表移除 job 進行中時，排程器或按鈕還能對同一個 job 啟動作業（會重建剛刪掉的 job 目錄），
     /// 同一個 job 有作業時還能移除，移除可以被中止（刪到一半），或移除成功後還留著該 job 的空間用量。

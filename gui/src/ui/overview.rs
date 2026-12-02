@@ -98,8 +98,15 @@ fn running_count(rows: &[JobRow], running: impl Fn(&str) -> Option<OpKind>) -> u
         .count()
 }
 
-/// 備份執行中時按鈕的文字與填滿的百分比。`progress`：rustic 尚未回報進度時為 `None`。
-pub(crate) fn backup_run_label(progress: Option<BackupProgress>) -> (String, f32) {
+/// 備份執行中時按鈕的文字與填滿的百分比。`progress`：rustic 尚未回報進度時為 `None`；
+/// `retry_at`：等待重試時為下一次嘗試的開始時刻，優先於進度。
+pub(crate) fn backup_run_label(
+    progress: Option<BackupProgress>,
+    retry_at: Option<DateTime>,
+) -> (String, f32) {
+    if let Some(t) = retry_at {
+        return (format!("⟳ 等待重試 {}", t.strftime("%H:%M")), 0.);
+    }
     match progress {
         Some(p) => (format!("⟳ 備份中 {:.0}%", p.percent), p.percent as f32),
         None => ("⟳ 備份準備中…".to_string(), 0.),
@@ -530,7 +537,7 @@ impl Overview {
                 }))
                 .into_any_element();
         };
-        let (label, pct) = backup_run_label(gui.progress);
+        let (label, pct) = backup_run_label(gui.progress, gui.retry_at);
         // 執行中標記在作業執行緒建立任務後才出現；還沒重讀到時進任務頁不選取
         let task = row.running.iter().find(|t| t.kind == TaskKind::Backup);
         let screen = Screen::Tasks {
@@ -734,6 +741,20 @@ mod tests {
             init_failed: false,
             exported: None,
         }
+    }
+
+    /// 失敗代表等待重試期間，按鈕顯示的不是下一次嘗試的時刻。
+    #[::core::prelude::v1::test]
+    fn run_label_shows_retry_time() {
+        let t = jiff::civil::date(2026, 12, 2).at(3, 10, 0, 0);
+        assert_eq!(
+            backup_run_label(None, Some(t)),
+            ("⟳ 等待重試 03:10".to_string(), 0.)
+        );
+        assert_eq!(
+            backup_run_label(None, None),
+            ("⟳ 備份準備中…".to_string(), 0.)
+        );
     }
 
     /// 失敗代表任務按鈕的 ⟳N 漏算執行中的作業，或把空間用量算成任務。

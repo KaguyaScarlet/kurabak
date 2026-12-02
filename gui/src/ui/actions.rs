@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use jiff::civil::DateTime;
 use kurabak_core::paths::Layout;
 use kurabak_core::process::Cancel;
 use kurabak_core::report::{Reporter, Stream};
@@ -25,6 +26,8 @@ pub const VERIFY_COUNT: usize = 5;
 
 pub enum OpEvent {
     Progress(BackupProgress),
+    /// 備份這次嘗試失敗，將於此本地時刻重試
+    RetryWait(DateTime),
     Usage(RepoUsage),
     /// 備份包已寫好，在 `Done` 之前送出
     Exported(PathBuf),
@@ -43,6 +46,10 @@ impl Reporter for ChannelReporter {
         if let Some(p) = parse_progress_line(line) {
             let _ = self.0.try_send(OpEvent::Progress(p));
         }
+    }
+
+    fn retry_wait(&self, at: DateTime) {
+        let _ = self.0.try_send(OpEvent::RetryWait(at));
     }
 }
 

@@ -37,10 +37,12 @@ pub struct TaskItem {
     pub added: Option<String>,
     pub snapshot: Option<String>,
     pub summary: Option<String>,
+    pub retries: Option<u32>,
 }
 
 impl TaskItem {
-    /// 列表與詳細共用的一句結果；成功時為備份的新增量或 verify 的摘要，手動的接 `（手動）`。
+    /// 列表與詳細共用的一句結果；成功時為備份的新增量或 verify 的摘要，
+    /// 後接括號註明「手動」「重試 N 次」。
     pub fn result_text(&self) -> String {
         match self.state {
             TaskState::Ok => {
@@ -49,11 +51,19 @@ impl TaskItem {
                     TaskKind::Verify => self.summary.as_deref(),
                     TaskKind::Init | TaskKind::Maintain => None,
                 };
-                format!(
-                    "{}{}",
-                    detail.unwrap_or(""),
-                    if self.manual { "（手動）" } else { "" }
-                )
+                let mut notes = Vec::new();
+                if self.manual {
+                    notes.push("手動".to_string());
+                }
+                if let Some(n) = self.retries {
+                    notes.push(format!("重試 {n} 次"));
+                }
+                let notes = if notes.is_empty() {
+                    String::new()
+                } else {
+                    format!("（{}）", notes.join("，"))
+                };
+                format!("{}{notes}", detail.unwrap_or(""))
             }
             TaskState::Failed => self.failure_text().unwrap_or_default(),
             TaskState::Running => "執行中".to_string(),
@@ -63,7 +73,11 @@ impl TaskItem {
     }
 
     fn failure_text(&self) -> Option<String> {
-        self.reason.clone().or_else(|| self.error.clone())
+        let why = self.reason.clone().or_else(|| self.error.clone())?;
+        Some(match self.retries {
+            Some(n) => format!("{why}（已重試 {n} 次）"),
+            None => why,
+        })
     }
 
     pub fn title(&self) -> String {
@@ -121,6 +135,7 @@ fn finished_item(layout: &Layout, job: &str, r: TaskRecord) -> Result<TaskItem, 
         added: r.added,
         snapshot: r.snapshot,
         summary: r.summary,
+        retries: r.retries,
     })
 }
 
@@ -141,6 +156,7 @@ fn running_item(layout: &Layout, job: &str, r: RunningTask) -> Result<TaskItem, 
         added: None,
         snapshot: None,
         summary: None,
+        retries: None,
     })
 }
 
@@ -329,6 +345,7 @@ mod tests {
             added: None,
             snapshot: None,
             summary: None,
+            retries: None,
         }
     }
 
@@ -455,5 +472,24 @@ mod tests {
 
         let crashed = item("nas", TaskKind::Maintain, TaskState::Crashed, t);
         assert_eq!(crashed.title(), "✘ nas 維護異常中斷");
+
+        let mut retried = item("photos", TaskKind::Backup, TaskState::Ok, t);
+        retried.added = Some("412 MB".into());
+        retried.retries = Some(1);
+        assert_eq!(retried.result_text(), "412 MB（重試 1 次）");
+        retried.manual = true;
+        assert_eq!(retried.result_text(), "412 MB（手動，重試 1 次）");
+
+        let mut gave_up = item("photos", TaskKind::Backup, TaskState::Failed, t);
+        gave_up.reason = Some("Google Drive 儲存空間已滿".into());
+        gave_up.retries = Some(3);
+        assert_eq!(
+            gave_up.result_text(),
+            "Google Drive 儲存空間已滿（已重試 3 次）"
+        );
+        assert_eq!(
+            gave_up.title(),
+            "✘ photos 備份失敗：Google Drive 儲存空間已滿（已重試 3 次）"
+        );
     }
 }
