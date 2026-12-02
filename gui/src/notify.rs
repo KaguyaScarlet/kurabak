@@ -161,7 +161,7 @@ mod tests {
     /// 失敗代表點通知打開的不是失敗的那一次，或通知內文沒有白話原因。
     #[::core::prelude::v1::test]
     fn failure_toast_picks_this_run() {
-        let quota = "已達 Google Drive 每日上傳上限，次日自動恢復";
+        let quota = "Google Drive 儲存空間已滿";
         let history = vec![
             rec(TaskKind::Backup, "2026-11-10 10:00:00", Some("舊的"), None),
             rec(

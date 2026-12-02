@@ -438,10 +438,10 @@ mod tests {
     fn titles_and_results() {
         let t = datetime(2026, 11, 9, 3, 0, 0, 0);
         let mut failed = item("photos", TaskKind::Backup, TaskState::Failed, t);
-        failed.reason = Some("已達 Google Drive 每日上傳上限".into());
+        failed.reason = Some("Google Drive 儲存空間已滿".into());
         assert_eq!(
             failed.title(),
-            "✘ photos 備份失敗：已達 Google Drive 每日上傳上限"
+            "✘ photos 備份失敗：Google Drive 儲存空間已滿"
         );
 
         let mut ok = item("photos", TaskKind::Backup, TaskState::Ok, t);

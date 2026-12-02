@@ -444,14 +444,15 @@ const REMOTE_MISSING: &[&str] = &[
 ];
 /// Google Drive 授權失效。
 const AUTH: &[&str] = &["access_denied", "invalid_grant"];
-const QUOTA: &[&str] = &[
-    "quotaexceeded",
-    "userratelimitexceeded",
+/// Google Drive 儲存空間已滿。必須在 [`UPLOAD_REJECTED`] 之前比對：`storagequotaexceeded` 含有 `quotaexceeded`。
+const STORAGE_FULL: &[&str] = &[
     "storagequotaexceeded",
-    "upload limit",
-    "daily limit",
-    "403: the user's drive storage quota has been exceeded",
+    "the user's drive storage quota has been exceeded",
 ];
+/// Google Drive 拒絕上傳。`userRateLimitExceeded` 同時用於每日 750 GB 上傳上限與每使用者請求速率超限，
+/// rclone 的 `--drive-stop-on-upload-limit` 只憑訊息文字區分兩者（rclone `backend/drive/drive.go` 的
+/// `shouldRetry`），因此訊息不得斷定是哪一種。`ratelimitexceeded` 涵蓋 `userratelimitexceeded`。
+const UPLOAD_REJECTED: &[&str] = &["ratelimitexceeded", "dailylimitexceeded", "quotaexceeded"];
 
 fn contains_any(lower: &str, markers: &[&str]) -> bool {
     markers.iter().any(|m| lower.contains(m))
@@ -498,10 +499,40 @@ pub fn explain_failure(stderr: &str) -> Option<&'static str> {
     if contains_any(&lower, AUTH) {
         return Some("Google Drive 授權已失效，請執行 rclone config reconnect");
     }
-    if contains_any(&lower, QUOTA) {
-        return Some("已達 Google Drive 每日上傳上限，次日自動恢復");
+    explain_failed_requests(&lower)
+}
+
+/// 配額、空間這類單一請求被拒的錯誤，只認 rustic 最終放棄的請求：rustic 與 rclone 都會重試，
+/// log 前段被拒的請求可能稍後已成功，與這次失敗無關。找不到最終失敗的請求時不歸因。
+fn explain_failed_requests(lower: &str) -> Option<&'static str> {
+    let ids = failed_request_ids(lower);
+    let related: Vec<&str> = lower
+        .lines()
+        .filter(|l| ids.iter().any(|id| l.contains(id)))
+        .collect();
+    if related.iter().any(|l| contains_any(l, STORAGE_FULL)) {
+        return Some("Google Drive 儲存空間已滿");
+    }
+    if related.iter().any(|l| contains_any(l, UPLOAD_REJECTED)) {
+        return Some(
+            "Google Drive 拒絕上傳：可能已達帳號每日 750 GB 上傳上限，或 client_id 的請求配額已用盡",
+        );
     }
     None
+}
+
+/// rustic 最終放棄的請求，取 URL 最後一段（檔案 id，rclone 的 log 以此指稱同一個檔案）。
+/// rustic 0.11.4 重試時印 `Error ... for url (...) at 1s, retrying`，放棄時的錯誤沒有 `retrying`。
+fn failed_request_ids(lower: &str) -> Vec<&str> {
+    lower
+        .lines()
+        .filter(|l| !l.contains("retrying"))
+        .filter_map(|l| {
+            let url = l.split_once("for url (")?.1;
+            let url = &url[..url.find(')')?];
+            url.rsplit('/').next().filter(|id| !id.is_empty())
+        })
+        .collect()
 }
 
 /// stderr 裡第一個 `error:` 之後的同一行內容（去掉 ANSI 色碼）；沒有就回傳最後一個非空行。
@@ -926,10 +957,6 @@ mod tests {
             Some("repo 密碼錯誤")
         );
         assert_eq!(
-            explain_failure("googleapi: Error 403: quotaExceeded"),
-            Some("已達 Google Drive 每日上傳上限，次日自動恢復")
-        );
-        assert_eq!(
             explain_failure("oauth2: \"invalid_grant\""),
             Some("Google Drive 授權已失效，請執行 rclone config reconnect")
         );
@@ -940,5 +967,47 @@ mod tests {
             first_error_line("[INFO] x\n\u{1b}[31merror:\u{1b}[0m boom\nmore").as_deref(),
             Some("boom")
         );
+    }
+
+    /// 取自 rustic 0.11.4 + rclone 1.70.2 的備份 log：rclone 拒絕上傳快照檔，rustic 重試後放棄。
+    const REJECTED_LOG: &str = "\
+[INFO] rclone output: 2026/11/30 02:00:18 ERROR : Google drive root 'kaguya/rustic/test': Received upload limit error: googleapi: Error 403: User rate limit exceeded., userRateLimitExceeded
+[INFO] rclone output: 2026/11/30 02:00:18 ERROR : snapshots/81ae0dac: Post request rcat error: googleapi: Error 403: User rate limit exceeded., userRateLimitExceeded
+[WARN] Error HTTP status server error (500 Internal Server Error) for url (http://127.0.0.1:64238/snapshots/81ae0dac) at 1s, retrying
+[INFO] rclone output: 2026/11/30 02:00:54 ERROR : snapshots/81ae0dac: Post request rcat error: googleapi: Error 403: User rate limit exceeded., userRateLimitExceeded
+[ERROR] error backing up D:\\abyss: `rustic_core` experienced an error related to `the backend`.
+Caused by:
+HTTP status server error (500 Internal Server Error) for url (http://127.0.0.1:64238/snapshots/81ae0dac)
+error: Not all snapshots were generated successfully!";
+
+    /// 失敗代表 rustic 放棄的請求被 Drive 拒絕時，使用者看不到配額或空間的白話原因。
+    #[test]
+    fn explain_rejected_request() {
+        assert_eq!(
+            explain_failure(REJECTED_LOG),
+            Some(
+                "Google Drive 拒絕上傳：可能已達帳號每日 750 GB 上傳上限，或 client_id 的請求配額已用盡"
+            )
+        );
+        let full = REJECTED_LOG.replace(
+            "User rate limit exceeded., userRateLimitExceeded",
+            "The user's Drive storage quota has been exceeded., storageQuotaExceeded",
+        );
+        assert_eq!(explain_failure(&full), Some("Google Drive 儲存空間已滿"));
+    }
+
+    /// 失敗代表重試後已成功的請求曾被拒，就把其他原因造成的失敗說成配額問題。
+    #[test]
+    fn rejected_request_that_recovered_is_not_the_reason() {
+        let recovered = "\
+[INFO] rclone output: ERROR : data/ab/ab12cd: Post request rcat error: googleapi: Error 403: User rate limit exceeded., userRateLimitExceeded
+[WARN] Error HTTP status server error (500 Internal Server Error) for url (http://127.0.0.1:64238/data/ab12cd) at 1s, retrying
+[ERROR] error backing up D:\\abyss: `rustic_core` experienced an error related to `the backend`.
+Caused by:
+HTTP status server error (500 Internal Server Error) for url (http://127.0.0.1:64238/snapshots/81ae0dac)
+error: Not all snapshots were generated successfully!";
+        assert_eq!(explain_failure(recovered), None);
+        // 沒有 rustic 放棄的請求，無從歸因
+        assert_eq!(explain_failure("googleapi: Error 403: quotaExceeded"), None);
     }
 }
