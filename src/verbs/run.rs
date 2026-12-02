@@ -390,6 +390,7 @@ fn backup_attempts(
         }
         retried += 1;
         r.info(&format!("── 第 {} 次嘗試 ──", retried + 1));
+        r.retry_start();
     };
     if retried > 0 {
         if let Some(t) = &task {
@@ -842,6 +843,41 @@ mod tests {
         assert!(log.contains("第 1 次嘗試失敗"));
         assert!(log.contains("── 第 4 次嘗試 ──"));
         assert!(!log.contains("── 第 5 次嘗試 ──"));
+    }
+
+    /// 失敗代表下一次嘗試開始時沒有通知 GUI，按鈕停在已過的「等待重試」時刻。
+    #[test]
+    fn each_retry_reports_wait_then_start() {
+        #[derive(Default)]
+        struct Events(std::sync::Mutex<Vec<&'static str>>);
+        impl Reporter for Events {
+            fn info(&self, _text: &str) {}
+            fn rustic_line(&self, _stream: crate::report::Stream, _line: &str) {}
+            fn retry_wait(&self, _at: jiff::civil::DateTime) {
+                self.0.lock().unwrap().push("wait");
+            }
+            fn retry_start(&self) {
+                self.0.lock().unwrap().push("start");
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("沒有這個來源");
+        let layout =
+            layout_with_profile(dir.path(), &format!("{:?}", missing.display().to_string()));
+        let events = Arc::new(Events::default());
+        let _ = backup_attempts(
+            &layout,
+            "j",
+            false,
+            None,
+            events.clone(),
+            2,
+            SignedDuration::ZERO,
+        );
+        assert_eq!(
+            *events.0.lock().unwrap(),
+            ["wait", "start", "wait", "start"]
+        );
     }
 
     /// 失敗代表按了「中止」之後，備份仍在稍後自行重試，或結果不是「已中止」。

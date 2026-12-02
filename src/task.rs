@@ -340,6 +340,10 @@ impl Reporter for TaskReporter {
     fn retry_wait(&self, at: jiff::civil::DateTime) {
         self.inner.retry_wait(at);
     }
+
+    fn retry_start(&self) {
+        self.inner.retry_start();
+    }
 }
 
 /// 1024 進位，一位小數；小於 1 KiB 顯示位元組。

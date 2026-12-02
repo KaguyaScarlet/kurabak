@@ -249,6 +249,10 @@ impl Ops {
                 run.retry_at = None;
             }
             OpEvent::RetryWait(t) => run.retry_at = Some(t),
+            OpEvent::RetryStart => {
+                run.retry_at = None;
+                run.progress = None;
+            }
             OpEvent::Exported(_) => {}
             OpEvent::Usage(u) => {
                 self.usage.insert(job.to_string(), Ok((u, at)));
@@ -402,7 +406,12 @@ impl OpsState {
                         break path.ok_or_else(|| "未回報備份包路徑（詳見 gui.log）".to_string());
                     }
                     Ok(OpEvent::Done(Err(e))) => break Err(e),
-                    Ok(OpEvent::Progress(_) | OpEvent::RetryWait(_) | OpEvent::Usage(_)) => {}
+                    Ok(
+                        OpEvent::Progress(_)
+                        | OpEvent::RetryWait(_)
+                        | OpEvent::RetryStart
+                        | OpEvent::Usage(_),
+                    ) => {}
                     Err(_) => {
                         let msg = "執行緒異常結束，未回報結果（詳見 gui.log）".to_string();
                         applog::line(&format!("{job}：{}{msg}", OpKind::Export.label()));
@@ -619,6 +628,30 @@ mod tests {
         };
         ops.apply("j", OpEvent::Progress(p), at);
         assert_eq!(ops.running.get("j").unwrap().retry_at, None);
+    }
+
+    /// 失敗代表下一次嘗試在回報進度前（開啟 repo、讀取雲端 index）或回報前就失敗時，
+    /// 按鈕仍顯示已過的重試時刻或上一次嘗試的進度。
+    #[::core::prelude::v1::test]
+    fn retry_start_clears_wait_and_old_progress() {
+        let at = datetime(2026, 12, 2, 2, 0, 0, 0);
+        let mut ops = Ops::default();
+        ops.start("j", OpKind::Backup, at).unwrap();
+        let p = BackupProgress {
+            percent: 37.0,
+            bytes_done: 37,
+            total_bytes: 100,
+        };
+        ops.apply("j", OpEvent::Progress(p), at);
+        ops.apply(
+            "j",
+            OpEvent::RetryWait(datetime(2026, 12, 2, 2, 10, 0, 0)),
+            at,
+        );
+        ops.apply("j", OpEvent::RetryStart, at);
+        let run = ops.running.get("j").unwrap();
+        assert_eq!(run.retry_at, None);
+        assert!(run.progress.is_none());
     }
 
     /// 失敗代表移除 job 進行中時，排程器或按鈕還能對同一個 job 啟動作業（會重建剛刪掉的 job 目錄），

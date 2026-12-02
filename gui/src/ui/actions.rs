@@ -28,6 +28,8 @@ pub enum OpEvent {
     Progress(BackupProgress),
     /// 備份這次嘗試失敗，將於此本地時刻重試
     RetryWait(DateTime),
+    /// 等待結束，下一次嘗試開始
+    RetryStart,
     Usage(RepoUsage),
     /// 備份包已寫好，在 `Done` 之前送出
     Exported(PathBuf),
@@ -50,6 +52,10 @@ impl Reporter for ChannelReporter {
 
     fn retry_wait(&self, at: DateTime) {
         let _ = self.0.try_send(OpEvent::RetryWait(at));
+    }
+
+    fn retry_start(&self) {
+        let _ = self.0.try_send(OpEvent::RetryStart);
     }
 }
 
