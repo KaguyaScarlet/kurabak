@@ -1,0 +1,100 @@
+<style>
+  .win { border:1px solid #888; border-radius:8px; overflow:hidden; font-size:13px; background:var(--bg-primary, #fff); }
+  .bar { display:flex; gap:8px; align-items:center; padding:8px 10px; border-bottom:1px solid #8884; font-weight:600; }
+  .bar .sp { flex:1; }
+  .ok { color:#1a7f37; } .bad { color:#cf222e; } .warn { color:#9a6700; } .mut { opacity:.6; }
+  .btn { display:inline-block; border:1px solid #8888; border-radius:5px; padding:2px 8px; font-size:12px; font-weight:400; }
+  .btn.p { background:#0969da; color:#fff; border-color:#0969da; }
+  .cards3 { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; padding:10px; }
+  .jc { border:1px solid #8885; border-radius:8px; padding:10px; display:flex; flex-direction:column; gap:4px; }
+  .jc .name { font-weight:700; font-size:14px; }
+  .jc.err { border-color:#cf222e; }
+  .side { display:flex; min-height:230px; }
+  .side .list { width:170px; border-right:1px solid #8884; }
+  .side .item { padding:8px 10px; border-bottom:1px solid #8882; }
+  .side .item.sel { background:#0969da22; }
+  .side .main { flex:1; padding:10px; display:flex; flex-direction:column; gap:6px; }
+  .ph { border:1px dashed #8888; border-radius:6px; flex:1; display:flex; align-items:center; justify-content:center; opacity:.6; }
+  table.t { width:100%; border-collapse:collapse; }
+  table.t th, table.t td { text-align:left; padding:6px 10px; border-bottom:1px solid #8883; white-space:nowrap; }
+  table.t th { font-weight:600; opacity:.7; font-size:12px; }
+</style>
+
+<h2>首頁要長什麼樣子？</h2>
+<p class="subtitle">三種擺法，資料都一樣：每個 job 最近一次備份／維護的時間與成敗（讀本機的 status.toml，打開就有，不必連 Google Drive）。點一個你覺得對的。</p>
+
+<div class="options">
+
+  <div class="option" data-choice="a" onclick="toggleSelect(this)">
+    <div class="letter">A</div>
+    <div class="content">
+      <h3>卡片：首頁只看狀態，點進去才是還原畫面</h3>
+      <div class="win">
+        <div class="bar">rustic-helper<span class="sp"></span><span class="btn">開啟 log 資料夾</span></div>
+        <div class="cards3">
+          <div class="jc">
+            <div class="name">gdrive</div>
+            <div class="ok">✔ 備份　今天 03:00（5 小時前）</div>
+            <div class="ok">✔ 維護　11/02 04:00</div>
+            <div class="mut">下次備份　明天 03:00</div>
+            <div style="margin-top:6px"><span class="btn p">還原檔案</span> <span class="btn">空間用量</span></div>
+          </div>
+          <div class="jc err">
+            <div class="name">photos</div>
+            <div class="bad">✘ 備份　昨天 03:00 失敗</div>
+            <div class="bad" style="font-size:12px">rclone：配額已用完</div>
+            <div class="ok">✔ 維護　11/01 04:00</div>
+            <div style="margin-top:6px"><span class="btn p">還原檔案</span> <span class="btn">看 log</span></div>
+          </div>
+          <div class="jc">
+            <div class="name">nas</div>
+            <div class="warn">⚠ 備份　9 天前（應該每天跑）</div>
+            <div class="ok">✔ 維護　10/28 04:00</div>
+            <div class="mut">排程未註冊</div>
+            <div style="margin-top:6px"><span class="btn p">還原檔案</span> <span class="btn">空間用量</span></div>
+          </div>
+        </div>
+      </div>
+      <p>一眼看出哪個 job 有問題；還原要多點一下。</p>
+    </div>
+  </div>
+
+  <div class="option" data-choice="b" onclick="toggleSelect(this)">
+    <div class="letter">B</div>
+    <div class="content">
+      <h3>側欄：左邊 job 清單帶狀態，右邊直接是還原畫面</h3>
+      <div class="win">
+        <div class="side">
+          <div class="list">
+            <div class="item sel"><b>gdrive</b><br><span class="ok">✔ 5 小時前</span></div>
+            <div class="item"><b>photos</b><br><span class="bad">✘ 昨天失敗</span></div>
+            <div class="item"><b>nas</b><br><span class="warn">⚠ 9 天前</span></div>
+          </div>
+          <div class="main">
+            <div><b>gdrive</b>　<span class="ok">✔ 備份 今天 03:00</span>　<span class="ok">✔ 維護 11/02</span>　<span class="btn">空間用量</span></div>
+            <div class="ph">快照列表 ＋ 目錄樹 ＋ 搜尋（跟試作一樣）</div>
+          </div>
+        </div>
+      </div>
+      <p>跟試作最像，還原少點一下；狀態細節比較擠。</p>
+    </div>
+  </div>
+
+  <div class="option" data-choice="c" onclick="toggleSelect(this)">
+    <div class="letter">C</div>
+    <div class="content">
+      <h3>表格：一個 job 一列</h3>
+      <div class="win">
+        <div class="bar">rustic-helper</div>
+        <table class="t">
+          <tr><th>Job</th><th>最近備份</th><th>最近維護</th><th>排程</th><th></th></tr>
+          <tr><td><b>gdrive</b></td><td class="ok">✔ 今天 03:00</td><td class="ok">✔ 11/02 04:00</td><td>每天 03:00</td><td><span class="btn p">還原</span> <span class="btn">用量</span></td></tr>
+          <tr><td><b>photos</b></td><td class="bad">✘ 昨天 03:00</td><td class="ok">✔ 11/01 04:00</td><td>每天 03:00</td><td><span class="btn p">還原</span> <span class="btn">log</span></td></tr>
+          <tr><td><b>nas</b></td><td class="warn">⚠ 9 天前</td><td class="ok">✔ 10/28 04:00</td><td class="mut">未註冊</td><td><span class="btn p">還原</span> <span class="btn">用量</span></td></tr>
+        </table>
+      </div>
+      <p>最緊湊、像 <code>rustic-helper list</code> 的圖形版；失敗原因放不下。</p>
+    </div>
+  </div>
+
+</div>

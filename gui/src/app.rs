@@ -1,0 +1,508 @@
+//! App 層級的狀態：關掉視窗後程式繼續執行（設計 §3.1），所以操作狀態不屬於視窗，
+//! 主視窗可以關掉再重新開啟。
+
+use std::time::Duration;
+
+use gpui_kit::*;
+use kurabak_core::history;
+use kurabak_core::paths::Layout;
+use smol::channel::Sender;
+
+use crate::Shell;
+use crate::applog;
+use crate::autostart;
+use crate::instance::Primary;
+use crate::notify;
+use crate::settings::{self, Settings, Telegram, WindowSize};
+use crate::theme;
+use crate::tray::{self, Tray};
+use crate::ui::ops::OpsEvent;
+use crate::ui::ops::OpsState;
+use crate::ui::scheduler::Scheduler;
+use crate::ui::updater::Updater;
+use crate::ui::{Back, Screen};
+
+pub struct AppState {
+    pub layout: Option<Layout>,
+    /// `layout` 為 None 時的原因，主視窗開啟時顯示。
+    pub layout_error: Option<String>,
+    pub ops: Entity<OpsState>,
+    /// 只有 Primary 實體有排程器；找不到資料目錄時是不排程的原因。
+    pub scheduler: Result<Entity<Scheduler>, String>,
+    /// 持有它才能保住 `gui.lock`；找不到資料目錄時為 None。
+    _primary: Option<Primary>,
+    _tray: Option<Tray>,
+    /// 建立工作列圖示失敗的原因，顯示在總覽頂端。
+    pub tray_error: Option<String>,
+    /// 讀取 `settings.toml` 失敗時為預設值。此時 `settings_error` 有值，不得寫回檔案，
+    /// 否則會蓋掉使用者還讀得到的內容。
+    pub settings: Settings,
+    /// 讀取 `settings.toml` 失敗的原因，設定畫面與總覽顯示。
+    pub settings_error: Option<String>,
+    /// 啟動時寫入登入時啟動的登錄失敗的原因，設定畫面顯示。
+    pub autostart_error: Option<String>,
+    pub updater: Entity<Updater>,
+    main: Option<MainWindow>,
+    quit_asking: bool,
+}
+
+impl Global for AppState {}
+
+actions!(kurabak, [Quit]);
+
+/// macOS 的 Cmd+Q 走 [`request_quit`]，有作業時先確認（設計 §3.1）。
+pub fn bind_quit(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+    cx.on_action(|_: &Quit, cx| request_quit(cx));
+}
+
+#[derive(Clone)]
+struct MainWindow {
+    handle: AnyWindowHandle,
+    shell: WeakEntity<Shell>,
+}
+
+impl AppState {
+    /// `primary` 為 Err 時是沒有成為 Primary 實體的原因，此時不建立排程器。
+    pub fn new(
+        layout: anyhow::Result<Layout>,
+        primary: Result<Primary, String>,
+        cx: &mut App,
+    ) -> Self {
+        let (layout, layout_error) = match layout {
+            Ok(l) => (Some(l), None),
+            Err(e) => (None, Some(format!("{e:#}"))),
+        };
+        let ops = cx.new(|_| OpsState::new(layout.clone()));
+        let scheduler = match &primary {
+            Ok(_) => Ok(cx.new(|cx| Scheduler::new(layout.clone(), ops.clone(), cx))),
+            Err(e) => Err(e.clone()),
+        };
+        let (settings, settings_error) = match layout.as_ref().map(|l| settings::load(l.root())) {
+            Some(Ok(s)) => (s, None),
+            Some(Err(e)) => {
+                let msg = format!("{e:#}");
+                applog::line(&format!("設定檔無法讀取：{msg}"));
+                (Settings::default(), Some(msg))
+            }
+            None => (Settings::default(), None),
+        };
+        // 每次啟動都重寫，exe 搬動後登錄的路徑才會更新。讀不到設定時不知道使用者要不要啟用，不動登錄。
+        let autostart_error = if primary.is_ok() && layout.is_some() && settings_error.is_none() {
+            autostart::apply(settings.autostart).err().map(|e| {
+                let msg = format!("{e:#}");
+                applog::line(&format!("登入時啟動：套用失敗：{msg}"));
+                msg
+            })
+        } else {
+            None
+        };
+        let updater = cx.new(Updater::new);
+        Self {
+            layout,
+            layout_error,
+            ops,
+            scheduler,
+            _primary: primary.ok(),
+            _tray: None,
+            tray_error: None,
+            settings,
+            settings_error,
+            autostart_error,
+            updater,
+            main: None,
+            quit_asking: false,
+        }
+    }
+}
+
+/// 設定畫面切換「登入時啟動」：先寫登錄，再存檔；存檔失敗時把登錄還原，
+/// 讓登錄與檔案一致。失敗原因（已寫入 `gui.log`）回傳給畫面顯示，設定維持原狀。
+pub fn set_autostart(enabled: bool, cx: &mut App) -> Result<(), String> {
+    let state = cx.global::<AppState>();
+    if state.settings_error.is_some() {
+        return Err("設定檔無法讀取".to_string());
+    }
+    let Some(root) = state.layout.as_ref().map(|l| l.root().to_path_buf()) else {
+        return Err("找不到資料目錄，無法儲存設定".to_string());
+    };
+    let old = state.settings.clone();
+    let new = Settings {
+        autostart: enabled,
+        ..old.clone()
+    };
+    if let Err(e) = autostart::apply(enabled) {
+        let msg = format!("無法設定登入時啟動：{e:#}");
+        applog::line(&msg);
+        return Err(msg);
+    }
+    if let Err(e) = settings::save(&root, &new) {
+        let mut msg = format!("無法儲存設定：{e:#}");
+        if let Err(e2) = autostart::apply(old.autostart) {
+            msg.push_str(&format!("；登入時啟動也無法還原：{e2:#}"));
+        }
+        applog::line(&msg);
+        return Err(msg);
+    }
+    let state = cx.global_mut::<AppState>();
+    state.settings = new;
+    state.autostart_error = None;
+    applog::line(&format!(
+        "登入時啟動：{}",
+        if enabled { "開啟" } else { "關閉" }
+    ));
+    Ok(())
+}
+
+/// 設定畫面切換深色主題：立即套用；存檔失敗（或設定檔讀不到而不寫回）時本次執行仍有效，
+/// 原因回傳給畫面顯示。
+pub fn set_dark_mode(dark: bool, cx: &mut App) -> Result<(), String> {
+    theme::apply(dark, cx);
+    let state = cx.global_mut::<AppState>();
+    state.settings.dark_mode = dark;
+    if state.settings_error.is_some() {
+        return Err("設定檔無法讀取，本次選擇將不會保存".to_string());
+    }
+    let Some(root) = state.layout.as_ref().map(|l| l.root().to_path_buf()) else {
+        return Err("找不到資料目錄，本次選擇將不會保存".to_string());
+    };
+    settings::save(&root, &state.settings).map_err(|e| {
+        let msg = format!("無法儲存設定：{e:#}");
+        applog::line(&msg);
+        msg
+    })
+}
+
+/// 設定畫面儲存 Telegram 設定：立即生效；存檔失敗（或設定檔讀不到而不寫回）時本次執行仍有效，
+/// 原因回傳給畫面顯示。
+pub fn set_telegram(telegram: Telegram, cx: &mut App) -> Result<(), String> {
+    let state = cx.global_mut::<AppState>();
+    state.settings.telegram = telegram;
+    if state.settings_error.is_some() {
+        return Err("設定檔無法讀取，本次設定將不會保存".to_string());
+    }
+    let Some(root) = state.layout.as_ref().map(|l| l.root().to_path_buf()) else {
+        return Err("找不到資料目錄，本次設定將不會保存".to_string());
+    };
+    settings::save(&root, &state.settings).map_err(|e| {
+        let msg = format!("無法儲存設定：{e:#}");
+        applog::line(&msg);
+        msg
+    })
+}
+
+/// 建立工作列圖示並保存在 [`AppState`]。失敗時關閉視窗後就無法再叫出視窗，
+/// 所以除了寫 `gui.log`，也在總覽頂端顯示。
+pub fn install_tray(cx: &mut App) {
+    match tray::install(cx) {
+        Ok(t) => cx.global_mut::<AppState>()._tray = Some(t),
+        Err(e) => {
+            let msg = format!("{e:#}");
+            applog::line(&format!("無法建立工作列圖示：{msg}"));
+            cx.global_mut::<AppState>().tray_error = Some(msg);
+        }
+    }
+}
+
+/// 本程式執行的備份、維護失敗時發通知（設計 §3.3）。訂閱放在 App 層級，沒有開視窗時也會通知。
+/// 通知的點擊回呼可能在別的執行緒上執行，經 channel 回到 gpui 再開視窗。
+pub fn install_notifications(cx: &mut App) {
+    let (tx, rx) = smol::channel::unbounded::<Screen>();
+    let ops = cx.global::<AppState>().ops.clone();
+    cx.subscribe(&ops, move |_, ev: &OpsEvent, cx| {
+        notify_failure(ev, &tx, cx)
+    })
+    .detach();
+    cx.spawn(async move |cx| {
+        while let Ok(screen) = rx.recv().await {
+            applog::line("點擊通知：開啟主視窗");
+            cx.update(|cx| open_screen(screen, cx));
+        }
+    })
+    .detach();
+}
+
+fn notify_failure(ev: &OpsEvent, tx: &Sender<Screen>, cx: &mut App) {
+    let OpsEvent::Finished {
+        job,
+        kind,
+        result,
+        started,
+        aborted,
+    } = ev;
+    // 使用者中止的作業（「中止」或「中止並結束」）會以 Err 結束；不為它發通知。
+    if *aborted || kurabak_core::process::is_closed() {
+        return;
+    }
+    let (Err(err), Some(task_kind)) = (result, notify::notified_kind(*kind)) else {
+        return;
+    };
+    let records = match &cx.global::<AppState>().layout {
+        Some(layout) => history::load(&layout.job(job))
+            .map(|h| h.records)
+            .unwrap_or_else(|e| {
+                applog::line(&format!(
+                    "{job}：通知：歷程讀取失敗，點擊通知只開啟總覽：{e:#}"
+                ));
+                vec![]
+            }),
+        None => vec![],
+    };
+    let rec = notify::failed_task(&records, task_kind, *started);
+    let (title, body) = notify::failure_toast(job, *kind, rec, err);
+    let screen = match rec {
+        Some(r) => Screen::Tasks {
+            job: Some(job.clone()),
+            select: Some(r.id.clone()),
+            back: Back::Overview,
+        },
+        None => Screen::Overview,
+    };
+    let tx = tx.clone();
+    let on_click: Box<dyn FnOnce() + Send> = Box::new(move || {
+        if tx.try_send(screen).is_err() {
+            applog::line("點擊通知：程式正在結束，不開啟視窗");
+        }
+    });
+    if let Err(e) = notify::show(&title, &body, Some(on_click)) {
+        applog::line(&format!("無法顯示通知「{title}」：{e:#}"));
+    }
+    let telegram = &cx.global::<AppState>().settings.telegram;
+    if telegram.enabled() {
+        notify::telegram::spawn(telegram.clone(), notify::telegram::message(&title, &body));
+    }
+}
+
+/// 開啟主視窗並切換到 `screen`。還原進行中時不切換，切換會丟掉還原畫面。
+fn open_screen(screen: Screen, cx: &mut App) {
+    show_main_window(cx);
+    let Some(main) = cx.global::<AppState>().main.clone() else {
+        return;
+    };
+    let Some(shell) = main.shell.upgrade() else {
+        applog::line("點擊通知：主視窗已關閉，不切換畫面");
+        return;
+    };
+    if shell.read(cx).restoring(cx) {
+        applog::line("點擊通知：還原進行中，不切換畫面");
+        return;
+    }
+    let res = main.handle.update(cx, |_, window, cx| {
+        shell.update(cx, |s, cx| s.go(screen, window, cx));
+    });
+    if let Err(e) = res {
+        applog::line(&format!("點擊通知：無法切換畫面：{e:#}"));
+    }
+}
+
+/// 第一次關閉主視窗時提示程式仍在背景執行（設計 §3.1），之後不再提示。
+/// 設定檔讀不到時仍提示，但不寫回，以免蓋掉使用者的設定檔；本次執行期間不再提示。
+/// 通知失敗時不記為已提示，下次關閉再試。
+pub fn close_hint(cx: &mut App) {
+    if cx.global::<AppState>().settings.close_hint_shown {
+        return;
+    }
+    if let Err(e) = notify::show(notify::CLOSE_HINT_TITLE, notify::CLOSE_HINT_BODY, None) {
+        applog::line(&format!("無法顯示關閉視窗的提示：{e:#}"));
+        return;
+    }
+    let state = cx.global_mut::<AppState>();
+    state.settings.close_hint_shown = true;
+    if state.settings_error.is_some() {
+        applog::line("設定檔無法讀取，不記錄已提示關閉視窗");
+        return;
+    }
+    let Some(root) = state.layout.as_ref().map(|l| l.root().to_path_buf()) else {
+        return;
+    };
+    if let Err(e) = settings::save(&root, &state.settings) {
+        applog::line(&format!("無法儲存設定：{e:#}"));
+    }
+}
+
+/// 以上次記錄的大小在主螢幕置中；尚未記錄時為 1360×880。
+fn main_window_bounds(saved: Option<WindowSize>, cx: &App) -> WindowBounds {
+    let (w, h, maximized) =
+        saved.map_or((1360., 880., false), |s| (s.width, s.height, s.maximized));
+    let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
+    if maximized {
+        WindowBounds::Maximized(bounds)
+    } else {
+        WindowBounds::Windowed(bounds)
+    }
+}
+
+/// 要記錄的主視窗內容區大小；全螢幕時為 `None`，保留上次的視窗大小。
+///
+/// 開窗時給的大小是內容區，視窗模式不得改用 `window_bounds()` 的大小：macOS 上它是含標題列的
+/// NSWindow frame（gpui-pre-macos 0.3.14 `window.rs` 的 `bounds()`），存回去每次重開都會長高
+/// 一個標題列。最大化只有 Windows 會回報，其還原大小為內容區（gpui-pre-windows 0.3.14
+/// `calculate_window_bounds()`）。
+pub fn window_size_to_save(window: &Window) -> Option<WindowSize> {
+    let (size, maximized) = match window.window_bounds() {
+        WindowBounds::Windowed(_) => (window.viewport_size(), false),
+        WindowBounds::Maximized(restore) => (restore.size, true),
+        WindowBounds::Fullscreen(_) => return None,
+    };
+    Some(WindowSize {
+        width: size.width.as_f32(),
+        height: size.height.as_f32(),
+        maximized,
+    })
+}
+
+/// 記錄主視窗大小，下次開啟沿用。
+pub fn save_window_size(new: WindowSize, cx: &mut App) {
+    let state = cx.global_mut::<AppState>();
+    if state.settings.window == Some(new) {
+        return;
+    }
+    state.settings.window = Some(new);
+    if state.settings_error.is_some() {
+        return;
+    }
+    let Some(root) = state.layout.as_ref().map(|l| l.root().to_path_buf()) else {
+        return;
+    };
+    if let Err(e) = settings::save(&root, &state.settings) {
+        applog::line(&format!("無法儲存視窗大小：{e:#}"));
+    }
+}
+
+/// 有主視窗就叫到最上層，否則開一個新的。
+pub fn show_main_window(cx: &mut App) {
+    if !cx.has_global::<AppState>() {
+        return;
+    }
+    if let Some(main) = cx.global::<AppState>().main.clone()
+        && main
+            .handle
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
+    {
+        cx.activate(true);
+        return;
+    }
+    let saved = cx.global::<AppState>().settings.window;
+    let options = WindowOptions {
+        window_bounds: Some(main_window_bounds(saved, cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Kurabak".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    match gpui_kit::open_window(options, cx, |window, cx| {
+        cx.new(|cx| Shell::new(window, cx))
+    }) {
+        Ok((handle, shell)) => {
+            cx.global_mut::<AppState>().main = Some(MainWindow {
+                handle,
+                shell: shell.downgrade(),
+            });
+            cx.activate(true);
+        }
+        Err(e) => applog::line(&format!("無法開啟主視窗：{e:#}")),
+    }
+}
+
+/// 被中止的操作要寫進 status.toml（lib 在子行程結束後記錄），所以中止後先等它們收尾再結束程式。
+pub(crate) const ABORT_WAIT: Duration = Duration::from_secs(5);
+
+/// 還原的 dry-run 與 restore 也會啟動 rustic；Windows 上父行程結束時子行程不會跟著結束，
+/// 沒確認就結束會留下繼續寫檔的 rustic（設計 §5.4）。
+pub fn quit_needs_confirm(ops_running: bool, restoring: bool) -> bool {
+    ops_running || restoring
+}
+
+/// 開啟（或叫到最上層）主視窗並在其上詢問；結果為是否選了第一個按鈕。
+/// 主視窗無法開啟時回傳 None。視窗可能在詢問前被使用者關掉，所以每次都取當下的視窗。
+pub(crate) fn confirm_in_main(
+    message: &str,
+    answers: &[&str],
+    cx: &mut App,
+) -> Option<impl Future<Output = bool> + use<>> {
+    show_main_window(cx);
+    let main = cx.global::<AppState>().main.clone()?;
+    let answer = main
+        .handle
+        .update(cx, |_, window, cx| {
+            window.prompt(PromptLevel::Warning, message, None, answers, cx)
+        })
+        .ok()?;
+    Some(async move { answer.await == Ok(0) })
+}
+
+/// 主視窗的還原畫面正在 dry-run 或還原。
+pub(crate) fn restoring(cx: &App) -> bool {
+    cx.global::<AppState>()
+        .main
+        .as_ref()
+        .and_then(|m| m.shell.upgrade())
+        .is_some_and(|s| s.read(cx).restoring(cx))
+}
+
+/// 結束程式或更新前要先確認、確認後要等它們收尾。
+pub(crate) fn busy(cx: &App) -> bool {
+    let ops_running = cx.global::<AppState>().ops.read(cx).any_running();
+    quit_needs_confirm(ops_running, restoring(cx))
+}
+
+/// 結束程式。有作業或還原進行中時先在主視窗確認；確認後中止所有 rustic 子行程，
+/// 等它們收尾（最多 [`ABORT_WAIT`]）再結束。
+pub fn request_quit(cx: &mut App) {
+    if !busy(cx) {
+        applog::line("結束程式");
+        // 不算「執行中」的查詢（快照清單、ls）也可能還有 rustic 在跑，Windows 上父行程
+        // 結束時它不會跟著結束。kill_all 不可復原，所以只在確定結束時呼叫。
+        kurabak_core::process::kill_all();
+        cx.quit();
+        return;
+    }
+    show_main_window(cx);
+    if cx.global::<AppState>().quit_asking {
+        return;
+    }
+    let Some(main) = cx.global::<AppState>().main.clone() else {
+        applog::line("結束程式：有作業正在執行，但無法開啟主視窗詢問，不結束");
+        return;
+    };
+    applog::line("結束程式：有作業正在執行，詢問是否中止");
+    let answer = main.handle.update(cx, |_, window, cx| {
+        window.prompt(
+            PromptLevel::Warning,
+            "有任務正在執行，結束程式將中止執行。",
+            None,
+            &["中止並結束", "取消"],
+            cx,
+        )
+    });
+    let answer = match answer {
+        Ok(a) => a,
+        Err(e) => {
+            applog::line(&format!("結束程式：無法在主視窗詢問，不結束：{e:#}"));
+            return;
+        }
+    };
+    cx.global_mut::<AppState>().quit_asking = true;
+    cx.spawn(async move |cx| {
+        if answer.await != Ok(0) {
+            applog::line("使用者取消結束");
+            cx.update(|cx| cx.global_mut::<AppState>().quit_asking = false);
+            return;
+        }
+        applog::line("使用者確認結束：中止所有 rustic 子行程");
+        kurabak_core::process::kill_all();
+        let step = Duration::from_millis(100);
+        let mut waited = Duration::ZERO;
+        while waited < ABORT_WAIT && cx.update(|cx| busy(cx)) {
+            cx.background_executor().timer(step).await;
+            waited += step;
+        }
+        if waited >= ABORT_WAIT {
+            applog::line("等候被中止的操作收尾逾時，直接結束");
+        }
+        cx.update(|cx| cx.quit());
+    })
+    .detach();
+}

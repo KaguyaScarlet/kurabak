@@ -1,0 +1,42 @@
+[package]
+name = "kurabak"
+version = "0.1.10"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+
+[dependencies]
+kurabak-core = { path = ".." }
+gpui-kit = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+jiff = "1"
+smol = "2"
+# 0.25 起 rust-version 為 1.90，高於本 crate 的 1.89
+tray-icon = { version = "0.24", default-features = false }
+png = "0.18"
+toml = "0.9"
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+gethostname = "1"
+# 1.0.28 的 rust-version 為 1.68
+semver = "1"
+sha2 = "0.10"
+# 1.5.1 的 rust-version 為 1.63
+self-replace = "1.5"
+
+[target.'cfg(windows)'.dependencies]
+# 0.56 的 rust-version 為 1.60；登錄只在 Windows 上存取
+winreg = "0.56"
+# 0.8 的 rust-version 為 1.82
+tauri-winrt-notification = "0.8"
+
+[build-dependencies]
+embed-resource = "3"
+
+[dev-dependencies]
+tempfile = "3"
+
+[[test]]
+name = "tree_timing"
+harness = false

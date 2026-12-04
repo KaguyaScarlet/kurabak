@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{anyhow, bail, Context, Result};
 
 pub struct Profile {
     pub path: PathBuf,
@@ -52,6 +52,11 @@ impl Profile {
         rest.split_once(':').map(|(r, _)| r)
     }
 
+    /// `[global] log-file`。
+    pub fn log_file(&self) -> Option<&str> {
+        self.str_at("global", "log-file")
+    }
+
     /// `[global.env]` 裡的值。
     pub fn env(&self, name: &str) -> Option<&str> {
         self.value.get("global")?.get("env")?.get(name)?.as_str()
@@ -75,6 +80,24 @@ impl Profile {
             .collect()
     }
 
+    /// `[forget]` 有設定的 `keep-*` 整數值，依 last、hourly、daily、weekly、monthly、yearly 排列。
+    pub fn keep_rules(&self) -> Vec<(String, i64)> {
+        const KEYS: [&str; 6] = [
+            "keep-last",
+            "keep-hourly",
+            "keep-daily",
+            "keep-weekly",
+            "keep-monthly",
+            "keep-yearly",
+        ];
+        let Some(forget) = self.value.get("forget") else {
+            return Vec::new();
+        };
+        KEYS.iter()
+            .filter_map(|k| Some((k.to_string(), forget.get(*k)?.as_integer()?)))
+            .collect()
+    }
+
     /// `[backup]` 與每個 `[[backup.snapshots]]` 引用的排除清單。
     pub fn iglob_files(&self) -> Vec<String> {
         let mut out: Vec<String> =
@@ -83,7 +106,11 @@ impl Profile {
                 .map(str::to_string)
                 .collect();
         for s in self.snapshots() {
-            out.extend(Self::strings_at(s.get("iglob-files")).into_iter().map(str::to_string));
+            out.extend(
+                Self::strings_at(s.get("iglob-files"))
+                    .into_iter()
+                    .map(str::to_string),
+            );
         }
         out
     }
@@ -98,16 +125,20 @@ impl Profile {
         let label = self.str_at("backup", "label");
         if label != Some(name) {
             bail!(
-                "{} 的 [backup].label 是 {label:?}，必須是 job 名稱 {name:?}。\n\
-                 forget 靠 label 認出這個 job 的快照。",
+                "{} 的 [backup].label 是 {label:?}，必須是任務名稱 {name:?}。\n\
+                 forget 靠 label 認出此任務的快照。",
                 self.path.display()
             );
         }
-        let filter = Self::strings_at(self.value.get("forget").and_then(|f| f.get("filter-labels")));
+        let filter = Self::strings_at(
+            self.value
+                .get("forget")
+                .and_then(|f| f.get("filter-labels")),
+        );
         if filter != [name] {
             bail!(
                 "{} 的 [forget].filter-labels 是 {filter:?}，必須是 [{name:?}]。\n\
-                 少了它，forget 會把保留策略套到不屬於這個 job 的快照上。",
+                 少了它，forget 會把保留策略套到不屬於此任務的快照上。",
                 self.path.display()
             );
         }
@@ -151,8 +182,9 @@ impl Profile {
     /// 每份排除清單都存在，且每一行都以 `!` 開頭。
     pub fn check_iglobs(&self) -> Result<()> {
         for f in self.iglob_files() {
-            let text = std::fs::read_to_string(&f)
-                .with_context(|| format!("讀取排除清單 {f} 失敗（profile 的 iglob-files 引用了它）"))?;
+            let text = std::fs::read_to_string(&f).with_context(|| {
+                format!("讀取排除清單 {f} 失敗（profile 的 iglob-files 引用了它）")
+            })?;
             validate_iglobs(&text, &f)?;
         }
         Ok(())
@@ -169,14 +201,26 @@ impl Profile {
         let missing: Vec<String> = sources
             .into_iter()
             .filter(|s| !Path::new(s).exists())
-            .map(|s| format!("{s:?}"))
             .collect();
         if !missing.is_empty() {
-            bail!("以下來源路徑不存在：{}", missing.join("、"));
+            return Err(SourcesMissing(missing).into());
         }
         Ok(())
     }
 }
+
+/// [`Profile::check_sources_exist`] 找到不存在的來源路徑。
+#[derive(Debug)]
+pub struct SourcesMissing(pub Vec<String>);
+
+impl std::fmt::Display for SourcesMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let quoted: Vec<String> = self.0.iter().map(|s| format!("{s:?}")).collect();
+        write!(f, "以下來源路徑不存在：{}", quoted.join("、"))
+    }
+}
+
+impl std::error::Error for SourcesMissing {}
 
 /// 兩個路徑字串是否指向同一處。只正規化分隔字元與大小寫（Windows 路徑不分大小寫）。
 fn same_path(a: &str, b: &Path) -> bool {
@@ -294,6 +338,41 @@ keep-last = 3
         assert!(p.env("RCLONE_CONFIG").is_some());
     }
 
+    /// 失敗代表 doctor 不會提醒既有 job 的 rustic.log 已經多餘。
+    #[test]
+    fn profile_reads_log_file() {
+        assert_eq!(profile(PROFILE).log_file(), None);
+        let p = profile("[global]\nlog-file = 'x'\n");
+        assert_eq!(p.log_file(), Some("x"));
+    }
+
+    /// 失敗代表 job 頁的保留策略順序與 profile 的書寫順序有關、漏列某個 keep-*，
+    /// 或把沒設定的、非 keep-* 的鍵列出來。
+    #[test]
+    fn keep_rules_in_fixed_order() {
+        let p = profile(
+            "[forget]\nfilter-labels = ['x']\nkeep-yearly = 5\nkeep-monthly = 12\n\
+             keep-daily = 14\nkeep-weekly = 8\nkeep-last = 3\nkeep-hourly = 24\n",
+        );
+        let rules: Vec<(String, i64)> = [
+            ("keep-last", 3),
+            ("keep-hourly", 24),
+            ("keep-daily", 14),
+            ("keep-weekly", 8),
+            ("keep-monthly", 12),
+            ("keep-yearly", 5),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        assert_eq!(p.keep_rules(), rules);
+        assert_eq!(
+            profile(PROFILE).keep_rules(),
+            vec![("keep-last".to_string(), 3)]
+        );
+        assert!(profile("[backup]\nlabel = 'x'\n").keep_rules().is_empty());
+    }
+
     /// 手改 profile 時最危險的錯：forget 不再只動自己的快照。
     #[test]
     fn label_checks_catch_a_mismatch() {
@@ -324,11 +403,17 @@ keep-last = 3
     #[test]
     fn password_file_comparison_ignores_separator_and_case() {
         let p = profile(PROFILE);
-        p.check_password_file(Path::new(r"C:\rustic\jobs\d-drive\secrets\repo-password.txt"))
-            .unwrap();
-        p.check_password_file(Path::new(r"c:\RUSTIC\jobs\d-drive\secrets\repo-password.txt"))
-            .unwrap();
-        assert!(p.check_password_file(Path::new(r"D:\elsewhere.txt")).is_err());
+        p.check_password_file(Path::new(
+            r"C:\rustic\jobs\d-drive\secrets\repo-password.txt",
+        ))
+        .unwrap();
+        p.check_password_file(Path::new(
+            r"c:\RUSTIC\jobs\d-drive\secrets\repo-password.txt",
+        ))
+        .unwrap();
+        assert!(p
+            .check_password_file(Path::new(r"D:\elsewhere.txt"))
+            .is_err());
     }
 
     /// `C:/rustic/repo` 會被 rustic 判成 scheme "C"。
@@ -348,7 +433,12 @@ keep-last = 3
 
     #[test]
     fn remote_repositories_pass() {
-        for r in ["rclone:gdrive:rustic/x", "rest:http://h:8000/", "opendal:s3", r"local:E:\x"] {
+        for r in [
+            "rclone:gdrive:rustic/x",
+            "rest:http://h:8000/",
+            "opendal:s3",
+            r"local:E:\x",
+        ] {
             check_repository(r).unwrap_or_else(|e| panic!("{r}: {e:#}"));
         }
     }

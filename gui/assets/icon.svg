@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a7c080"/>
+      <stop offset="1" stop-color="#7f9f6c"/>
+    </linearGradient>
+    <clipPath id="base">
+      <rect x="74" y="150" width="108" height="50"/>
+    </clipPath>
+  </defs>
+  <rect x="16" y="16" width="224" height="224" rx="52" fill="url(#bg)"/>
+  <!-- 白壁 -->
+  <rect x="74" y="104" width="108" height="96" fill="#fefcee"/>
+  <!-- なまこ壁 -->
+  <g clip-path="url(#base)">
+    <rect x="74" y="150" width="108" height="50" fill="#475258"/>
+    <g stroke="#fefcee" stroke-width="5">
+      <path d="M44 150 l60 60 M68 150 l60 60 M92 150 l60 60 M116 150 l60 60 M140 150 l60 60 M164 150 l60 60"/>
+      <path d="M212 150 l-60 60 M188 150 l-60 60 M164 150 l-60 60 M140 150 l-60 60 M116 150 l-60 60 M92 150 l-60 60"/>
+    </g>
+  </g>
+  <!-- 屋根 -->
+  <path d="M48 112 Q78 106 94 72 H162 Q178 106 208 112 Z" fill="#2d353b" stroke="#2d353b" stroke-width="6" stroke-linejoin="round"/>
+  <rect x="84" y="58" width="88" height="16" rx="5" fill="#2d353b"/>
+  <!-- 扉 -->
+  <rect x="112" y="136" width="32" height="64" rx="3" fill="#e69875"/>
+  <rect x="64" y="196" width="128" height="12" rx="6" fill="#2d353b"/>
+</svg>

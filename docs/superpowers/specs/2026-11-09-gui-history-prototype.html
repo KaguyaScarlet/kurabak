@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>rustic-helper 草圖</title>
+<style>
+  :root { --bg:#fff; --fg:#1f2328; --mut:#59636e; --line:#d1d9e0; --soft:#f6f8fa; --ok:#1a7f37; --okc:#2da44e; --bad:#cf222e; --warn:#9a6700; --warnc:#d4a72c; --acc:#0969da; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0d1117; --fg:#e6edf3; --mut:#9198a1; --line:#30363d; --soft:#151b23; --ok:#3fb950; --okc:#2ea043; --bad:#f85149; --warn:#d29922; --acc:#4493f8; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--soft); color:var(--fg); font:13px/1.45 -apple-system,"Segoe UI","Microsoft JhengHei","PingFang TC",sans-serif; }
+  .note { max-width:1100px; margin:14px auto 8px; color:var(--mut); padding:0 4px; }
+  .win { max-width:1100px; height:680px; margin:0 auto 30px; background:var(--bg); border:1px solid var(--line); border-radius:10px; overflow:hidden; display:flex; flex-direction:column; box-shadow:0 8px 30px #0002; }
+  .bar { display:flex; gap:8px; align-items:center; padding:9px 12px; border-bottom:1px solid var(--line); font-weight:600; flex-shrink:0; }
+  .bar .sp { flex:1; }
+  button { font:inherit; font-size:12px; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:3px 10px; cursor:pointer; }
+  button:hover { background:var(--soft); }
+  button.p { background:var(--acc); border-color:var(--acc); color:#fff; }
+  button.on { background:var(--acc); border-color:var(--acc); color:#fff; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); } .mut { color:var(--mut); }
+  .body { flex:1; min-height:0; overflow:auto; }
+  .banner { margin:12px; padding:9px 12px; border-radius:8px; font-weight:600; }
+  .banner.okb { background:color-mix(in srgb,var(--okc) 14%,transparent); color:var(--ok); }
+  .banner.badb { background:color-mix(in srgb,var(--bad) 12%,transparent); color:var(--bad); }
+  table.t { width:100%; border-collapse:collapse; }
+  table.t th, table.t td { padding:9px 12px; border-bottom:1px solid var(--line); text-align:left; white-space:nowrap; }
+  table.t th { font-size:12px; color:var(--mut); font-weight:600; }
+  table.t td.wrap { white-space:normal; min-width:150px; }
+  button.runbtn { position:relative; overflow:hidden; width:104px; text-align:left; border-color:var(--acc); color:var(--acc); }
+  button.runbtn .fill { position:absolute; left:0; top:0; bottom:0; background:color-mix(in srgb,var(--acc) 22%,transparent); transition:width .5s; }
+  button.runbtn .lbl { position:relative; }
+  .jp { padding:12px; display:grid; grid-template-columns:1fr 1fr; gap:12px; align-content:start; }
+  .jp .sec { border:1px solid var(--line); border-radius:8px; padding:12px; min-width:0; }
+  .jp .opsbar { grid-column:1 / -1; }
+  .jp .col { display:flex; flex-direction:column; gap:12px; min-width:0; }
+  .jp h4 { margin:0 0 10px; font-size:13px; }
+  .kv2 { display:grid; grid-template-columns:auto 1fr; gap:7px 16px; font-size:12.5px; }
+  .kv2 b { color:var(--mut); font-weight:600; white-space:nowrap; }
+  .kv2 span { min-width:0; overflow-wrap:anywhere; }
+  .mono { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12px; }
+  .ops { display:flex; flex-wrap:wrap; gap:8px; }
+  .ops button { padding:5px 12px; }
+  a.lnk { text-decoration:none; cursor:pointer; border-radius:4px; padding:1px 3px; margin:-1px -3px; }
+  a.lnk:hover { text-decoration:underline; background:color-mix(in srgb,currentColor 10%,transparent); }
+  table.t td.act { width:1%; }
+  table.t td.act button { margin-left:4px; }
+  .g { display:inline-flex; gap:2px; vertical-align:middle; }
+  .g i { width:8px; height:18px; border-radius:2px; display:inline-block; cursor:pointer; position:relative; }
+  .g i:hover { outline:2px solid var(--acc); outline-offset:1px; }
+  .c-s { background:var(--okc); } .c-f { background:var(--bad); }
+  .c-m { background:repeating-linear-gradient(45deg,var(--warnc),var(--warnc) 2px,transparent 2px,transparent 4px); border:1px solid var(--warnc); }
+  .c-r { background:transparent; border:1px dashed var(--line); }
+  .c-n { background:var(--line); opacity:.5; }
+  .legend { display:flex; gap:14px; font-size:12px; color:var(--mut); padding:4px 12px 12px; }
+  .legend i { width:10px; height:13px; display:inline-block; border-radius:2px; vertical-align:middle; margin-right:4px; }
+  .tip { position:fixed; z-index:9; pointer-events:none; background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:7px 10px; font-size:12px; line-height:1.7; box-shadow:0 6px 20px #0003; display:none; }
+  .split { display:flex; height:100%; }
+  .list { width:45%; border-right:1px solid var(--line); overflow:auto; position:relative; }
+  .dd { font-size:12px; color:var(--mut); padding:6px 12px; background:var(--soft); border-bottom:1px solid var(--line); position:sticky; top:0; }
+  .row { display:grid; grid-template-columns:18px 64px 50px 1fr 52px; gap:8px; padding:8px 12px; border-bottom:1px solid var(--line); cursor:pointer; align-items:center; }
+  .row:hover { background:var(--soft); }
+  .row.sel { background:color-mix(in srgb,var(--acc) 14%,transparent); }
+  .row .r { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .det { flex:1; min-width:0; padding:12px; display:flex; flex-direction:column; gap:10px; }
+  .title { font-size:15px; font-weight:700; }
+  .kv { display:grid; grid-template-columns:auto 1fr auto 1fr; gap:4px 14px; font-size:12px; }
+  .kv b { color:var(--mut); font-weight:600; }
+  .tools { display:flex; gap:6px; align-items:center; }
+  .tools input { flex:1; font:inherit; font-size:12px; padding:4px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); }
+  .log { flex:1; min-height:0; overflow:auto; border:1px solid var(--line); border-radius:8px; padding:8px 0; font:11.5px/1.6 ui-monospace,Menlo,Consolas,monospace; background:var(--soft); user-select:text; }
+  .log div { padding:0 10px; white-space:pre-wrap; word-break:break-all; }
+  .log .e { background:color-mix(in srgb,var(--bad) 16%,transparent); color:var(--bad); }
+  .log mark { background:#ffd33d88; color:inherit; }
+  .bar2 { height:6px; border-radius:3px; background:var(--line); overflow:hidden; }
+  .bar2 > div { height:100%; background:var(--acc); transition:width .5s; }
+  .toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--fg); color:var(--bg); padding:6px 14px; border-radius:6px; font-size:12px; display:none; }
+</style>
+</head>
+<body>
+<p class="note">互動草圖（資料為虛構）：點選首頁的格子，或點選失敗、逾期的維護，即進入任務頁並選取該次任務。任務頁可篩選、搜尋 log、僅顯示錯誤。gdrive 有一個執行中的備份，log 持續更新。</p>
+<div class="win">
+  <div class="bar" id="bar"></div>
+  <div class="body" id="body"></div>
+</div>
+<div class="tip" id="tip"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const DAYS = 30;
+const today = new Date(2026, 10, 9);
+const dkey = d => `${d.getMonth()+1}/${d.getDate()}`;
+const dayAt = i => { const d = new Date(today); d.setDate(d.getDate() - (DAYS-1-i)); return d; };
+const pad = n => String(n).padStart(2,'0');
+
+// ---- 假資料 ----
+const jobs = [
+  { name:'gdrive', src:'D:\\', every:'每天 03:00', next:'11/10 03:00',
+    repo:'rclone:gdrive_ra_share_1:kaguya/rustic/d-drive', maint:'每週日 04:00', maintNext:'11/15 04:00',
+    keep:'每日 7、每週 4、每月 12', limit:'上傳 8 MiB/s' },
+  { name:'photos', src:'E:\\Photos', every:'每天 03:00', next:'11/10 03:00',
+    repo:'rclone:gdrive_ra_share_1:kaguya/rustic/photos', maint:'每週日 04:00', maintNext:'11/15 04:00',
+    keep:'每日 7、每週 4、每月 24', limit:'上傳 8 MiB/s' },
+  { name:'nas',    src:'\\\\nas\\share', every:'每週一、四 02:00', next:'11/10 02:00',
+    repo:'F:\\rustic\\nas', maint:'每週日 04:00', maintNext:'11/15 04:00',
+    keep:'每日 7、每週 4', limit:'無' },
+];
+let tasks = []; let nextId = 1;
+function add(job, kind, dayIx, hh, mm, ok, extra={}) {
+  tasks.push({ id:nextId++, job, kind, day:dayIx, time:`${pad(hh)}:${pad(mm)}`, ok, ...extra });
+}
+const QUOTA = '已達 Google Drive 每日上傳上限';
+for (let i=0;i<DAYS;i++) {
+  if (i===14) add('gdrive','備份',i,3,0,false,{reason:'rclone 的 Google Drive 授權已失效，請重新登入 rclone', dur:'1 分鐘'});
+  else if (i===22) { add('gdrive','備份',i,3,0,false,{reason:'網路連線中斷', dur:'7 分鐘'}); add('gdrive','備份',i,9,40,true,{added:'+412 MB', dur:'19 分鐘', manual:true}); }
+  else add('gdrive','備份',i,3,0,true,{added:`+${(100+i*37%900)} MB`, dur:`${15+i%30} 分鐘`});
+  if (i%7===6) add('gdrive','維護',i,4,0,true,{dur:'6 分鐘'});
+  if (i%7===6) add('photos','維護',i,4,0,true,{dur:'31 分鐘'});
+  if (i%7===6 && i<20) add('nas','維護',i,4,0,true,{dur:'4 分鐘'});
+  if (i===27) add('nas','維護',i,4,0,false,{reason:'prune 階段 NAS 連線中斷', dur:'2 分鐘'});
+  if (i>=27) add('photos','備份',i,3,0,false,{reason:QUOTA, dur:'12 分鐘'});
+  else add('photos','備份',i,3,0,true,{added:`+${(1+i%4)}.${i%10} GB`, dur:`${40+i%20} 分鐘`});
+}
+// nas：週一、四（依日期算）；最後 9 天沒跑
+const nasDue = i => [1,4].includes(dayAt(i).getDay());
+for (let i=0;i<DAYS;i++) if (nasDue(i) && i<21) add('nas','備份',i,2,0,true,{added:'+80 MB', dur:'9 分鐘'});
+add('gdrive','verify',28,10,5,true,{added:'15/15 相符', dur:'2 分鐘'});
+// 執行中
+const running = { id:nextId++, job:'gdrive', kind:'備份', day:DAYS-1, time:'14:30', running:true, pct:12, dur:'' };
+tasks.push(running);
+
+const due = (job,i) => job==='nas' ? nasDue(i) : true;
+function cell(job, i) {
+  const ts = tasks.filter(t=>t.job===job && t.day===i && t.kind==='備份' && !t.running);
+  if (ts.some(t=>t.ok)) return 'c-s';
+  if (ts.length) return 'c-f';
+  if (i===DAYS-1) return due(job,i) && job!=='nas' ? 'c-r' : 'c-r';
+  return due(job,i) ? 'c-m' : 'c-r';
+}
+function lastBackup(job) {
+  return tasks.filter(t=>t.job===job && t.kind==='備份' && !t.running).sort((a,b)=>b.day-a.day||b.time.localeCompare(a.time))[0];
+}
+function lastSuccess(job) {
+  return tasks.filter(t=>t.job===job && t.kind==='備份' && t.ok && !t.running).sort((a,b)=>b.day-a.day||b.time.localeCompare(a.time))[0];
+}
+function ago(t) {
+  const d = DAYS-1-t.day;
+  if (d === 0) return `${14 - +t.time.slice(0,2)} 小時前`;
+  return `${d} 天前`;
+}
+function lastMaint(job) {
+  return tasks.filter(t=>t.job===job && t.kind==='維護' && !t.running).sort((a,b)=>b.day-a.day||b.time.localeCompare(a.time))[0];
+}
+const MAINT_EVERY = 7, GRACE_DAYS = 1;
+function maintCell(job) {
+  const m = lastMaint(job);
+  const age = m ? DAYS-1-m.day : null;
+  if (!m) return { cls:'mut', text:'尚未執行', issue:false };
+  if (!m.ok) return { cls:'bad', text:`✘ ${dkey(dayAt(m.day))} ${m.reason}`, issue:true, task:m };
+  if (age > MAINT_EVERY + GRACE_DAYS) return { cls:'warn', text:`⚠ 已 ${age} 天未執行（排程：每週日 04:00）`, issue:true, task:m };
+  return { cls:'ok', text:`✔ ${age===0?'今天':age===1?'昨天':dkey(dayAt(m.day))}`, issue:false };
+}
+function consecFail(job) {
+  const bs = tasks.filter(t=>t.job===job && t.kind==='備份' && !t.running).sort((a,b)=>b.day-a.day||b.time.localeCompare(a.time));
+  let n=0; for (const t of bs) { if (t.ok) break; n++; } return n;
+}
+function missedDays(job) { let n=0; for (let i=DAYS-2;i>=0;i--) { const c=cell(job,i); if (c==='c-s') break; if (c==='c-m') n++; } return n; }
+function when(t) { const d = DAYS-1-t.day; const w = d===0?'今天':d===1?'昨天':dkey(dayAt(t.day)); return `${w} ${t.time}`; }
+
+// ---- log ----
+function makeLog(t) {
+  const j = jobs.find(j=>j.name===t.job);
+  const L = [`${t.time}:02 開始${t.kind} ${t.job}`];
+  if (t.kind==='備份') {
+    L.push(`${t.time}:02 檢查來源 ${j.src}：存在`,
+      `${t.time}:03 rustic backup --json-progress --progress-interval 1s`,
+      `${t.time}:05 [INFO] rclone output: Starting bandwidth limiter at 8Mi Byte/s`,
+      `${t.time}:07 [INFO] repository rclone:gdrive_ra_share_1:kaguya/rustic/${t.job}: password is correct.`,
+      `${t.time}:08 [INFO] using cache at C:/Users/Kaguya/AppData/Local/rustic-helper/data/jobs/${t.job}/cache`,
+      `${t.time}:12 [INFO] using parents ae00ae1a`,
+      `${t.time}:12 [INFO] starting to backup ["${j.src.replace(/\\/g,'\\\\')}"] ...`);
+    for (let k=1;k<=6;k++) L.push(`${t.time.slice(0,3)}${pad(+t.time.slice(3)+k)}:04 [INFO] rclone output: ${(k*231.4).toFixed(3)} MiB / ${(k*231.4).toFixed(3)} MiB, 100%, 0 B/s, ETA -`);
+    if (t.ok) L.push(`… [INFO] Files: 2311 new, 18 changed, 401233 unmodified`, `… [INFO] Added to the repository: ${t.added?.slice(1)}`, `… [INFO] snapshot 7f3e91c2 successfully saved.`, `… ✔ 備份完成（${t.dur}）`);
+    else if (t.reason===QUOTA) L.push(`… [ERROR] rclone output: ERROR : googleapi: Error 403: User rate limit exceeded., userRateLimitExceeded`, `… [ERROR] rclone output: Fatal error: max transfer limit reached as set by --drive-stop-on-upload-limit`, `… [ERROR] error in backend: rclone exited with 7`, `… ✘ 備份失敗（exit code 1）：${t.reason}`);
+    else L.push(`… [ERROR] rclone output: Failed to create file system: couldn't fetch token: invalid_grant`, `… ✘ 備份失敗（exit code 1）：${t.reason}`);
+  } else if (t.kind==='維護') {
+    L.push(`${t.time}:03 ── forget ──`, `${t.time}:20 [INFO] removing 3 snapshots`, `${t.time}:21 ── prune ──`, `${t.time}:50 [INFO] repacking 12 packs`, `${t.time.slice(0,3)}05:10 ── check ──`, `${t.time.slice(0,3)}06:01 [INFO] no errors were found`, `… ✔ 維護完成`);
+  } else {
+    for (let k=1;k<=15;k++) L.push(`${t.time}:${pad(k*4)} ✔ ${k}/15 D:\\Docs\\file-${k}.pdf 相符`);
+    L.push(`… ✔ verify 完成：15/15 相符`);
+  }
+  return L;
+}
+running.log = makeLog({...running, ok:true}).slice(0,8);
+
+// ---- 狀態 ----
+let view = 'home', filterJob = null, onlyFail = false, selId = null, q = '', onlyErr = false;
+let curJob = null, backTo = 'home';
+const usage = {};
+const $ = id => document.getElementById(id);
+function go(v, opts={}) {
+  if (v === 'tasks') backTo = view === 'job' ? 'job' : 'home';
+  view=v;
+  if (v === 'job') { curJob = opts.job; }
+  else { if ('job' in opts) filterJob=opts.job; if ('sel' in opts) selId=opts.sel; if ('fail' in opts) onlyFail=opts.fail; }
+  q=''; onlyErr=false; $('tip').style.display='none'; render(true);
+}
+function toast(s) { const t=$('toast'); t.textContent=s; t.style.display='block'; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display='none',1600); }
+
+function renderHome() {
+  const runN = tasks.filter(t=>t.running).length;
+  $('bar').innerHTML = `rustic-helper<span class="sp"></span><button onclick="go('tasks',{job:null,sel:null,fail:false})">任務${runN?` ⟳${runN}`:''}</button><button onclick="toast('（開啟 log 資料夾）')">開啟 log 資料夾</button>`;
+  const issues = jobs.filter(j=>{ const l=lastBackup(j.name); return (l&&!l.ok) || missedDays(j.name)>0 || maintCell(j.name).issue; });
+  let h = issues.length ? `<div class="banner badb">✘ ${issues.length} 個 job 異常（共 ${jobs.length} 個）</div>` : `<div class="banner okb">✔ 所有 job 運作正常</div>`;
+  h += `<table class="t"><tr><th>Job</th><th>備份紀錄（近 30 天）</th><th>上次成功備份</th><th>維護</th><th></th></tr>`;
+  for (const j of jobs) {
+    const cells = Array.from({length:DAYS},(_,i)=>`<i class="${cell(j.name,i)}" data-job="${j.name}" data-i="${i}"></i>`).join('');
+    const l = lastBackup(j.name), cf = consecFail(j.name), md = missedDays(j.name);
+    const run = tasks.find(t=>t.running && t.job===j.name);
+    let btn = '';
+    const ls = lastSuccess(j.name);
+    const stale = (l && !l.ok) || md > 0;
+    let st = ls ? `<span class="${stale?'warn':''}">${when(ls)}（${ago(ls)}）</span>` : `<span class="mut">尚無成功紀錄</span>`;
+    const backupBtn = run
+      ? `<button class="runbtn" title="檢視即時 log" onclick="go('tasks',{job:'${j.name}',sel:${run.id},fail:false})"><span class="fill" id="runfill-${j.name}" style="width:${run.pct}%"></span><span class="lbl" id="run-${j.name}">⟳ 備份中 ${run.pct}%</span></button>`
+      : `<button onclick="toast('（${j.name} 開始備份）')">立即備份</button>`;
+    const mc = maintCell(j.name);
+    const mtxt = mc.issue ? `<a href="#" class="${mc.cls} lnk" onclick="go('tasks',{job:'${j.name}',sel:${mc.task.id},fail:false});return false">${mc.text} ›</a>` : `<span class="${mc.cls}">${mc.text}</span>`;
+    btn = '';
+    h += `<tr><td><a href="#" class="lnk" style="color:inherit;font-weight:700" onclick="go('job',{job:'${j.name}'});return false">${j.name} ›</a></td><td><span class="g">${cells}</span></td><td class="wrap">${st}</td><td class="wrap">${mtxt}</td><td class="act">${btn}<button onclick="toast('（進入 ${j.name} 還原畫面）')">還原</button>${backupBtn}</td></tr>`;
+  }
+  h += `</table><div class="legend"><span><i class="c-s"></i>成功</span><span><i class="c-f"></i>失敗</span><span><i class="c-m"></i>未執行</span><span><i class="c-r" style="border:1px dashed var(--line)"></i>無排程</span></div>`;
+  $('body').innerHTML = h;
+  bindCells();
+}
+
+const LEGEND = `<div class="legend"><span><i class="c-s"></i>成功</span><span><i class="c-f"></i>失敗</span><span><i class="c-m"></i>未執行</span><span><i class="c-r" style="border:1px dashed var(--line)"></i>無排程</span></div>`;
+function backupButton(j) {
+  const run = tasks.find(t=>t.running && t.job===j.name && t.kind==='備份');
+  return run
+    ? `<button class="runbtn" title="檢視即時 log" onclick="go('tasks',{job:'${j.name}',sel:${run.id},fail:false})"><span class="fill" id="runfill-${j.name}" style="width:${run.pct}%"></span><span class="lbl" id="run-${j.name}">⟳ 備份中 ${run.pct}%</span></button>`
+    : `<button onclick="toast('（${j.name} 開始備份）')">立即備份</button>`;
+}
+function maintButton(j) {
+  const run = tasks.find(t=>t.running && t.job===j.name && t.kind==='維護');
+  return run
+    ? `<button class="runbtn" title="檢視即時 log" onclick="go('tasks',{job:'${j.name}',sel:${run.id},fail:false})"><span class="fill" style="width:100%;opacity:.5"></span><span class="lbl">⟳ 維護中</span></button>`
+    : `<button onclick="startMaint('${j.name}')">立即維護</button>`;
+}
+function startMaint(job) {
+  const t = { id:nextId++, job, kind:'維護', day:DAYS-1, time:'14:40', running:true, manual:true, dur:'' };
+  const full = makeLog({ ...t, ok:true });
+  t.log = full.slice(0, 2);
+  tasks.push(t); render();
+  let n = 2;
+  const h = setInterval(() => {
+    t.log.push(full[n++]);
+    if (view === 'tasks' && selId === t.id) renderLog(t, false);
+    if (n >= full.length) {
+      clearInterval(h);
+      Object.assign(t, { running:false, ok:true, dur:'4 分鐘' });
+      if (view !== 'tasks') render(); else renderTasks();
+    }
+  }, 900);
+}
+function queryUsage(job) {
+  usage[job] = { loading:true }; render();
+  setTimeout(() => { usage[job] = { text: job==='nas' ? '412 GB，18 個快照' : job==='photos' ? '1.37 TB，42 個快照' : '1.84 TB，45 個快照', at:'14:42' }; if (view==='job') render(); }, 1500);
+}
+
+function renderJob() {
+  const j = jobs.find(x=>x.name===curJob);
+  $('bar').innerHTML = `<button onclick="go('home')">← 總覽</button> ${j.name}<span class="sp"></span><button onclick="toast('（開啟 ${j.name} 的 log 資料夾）')">開啟 log 資料夾</button>`;
+  const ls = lastSuccess(j.name), l = lastBackup(j.name), md = missedDays(j.name);
+  const stale = (l && !l.ok) || md > 0;
+  const mc = maintCell(j.name);
+  const mtxt = mc.issue ? `<a href="#" class="${mc.cls} lnk" onclick="go('tasks',{job:'${j.name}',sel:${mc.task.id},fail:false});return false">${mc.text} ›</a>` : `<span class="${mc.cls}">${mc.text}</span>`;
+  const u = usage[j.name];
+  const utxt = !u ? `<span class="mut">未查詢</span>` : u.loading ? `<span class="mut">查詢中…</span>` : `${u.text}<span class="mut">（${u.at} 查詢）</span>`;
+  const cells = Array.from({length:DAYS},(_,i)=>`<i class="${cell(j.name,i)}" data-job="${j.name}" data-i="${i}"></i>`).join('');
+  const recent = tasks.filter(t=>t.job===j.name)
+    .sort((a,b)=>(b.running?1:0)-(a.running?1:0) || b.day-a.day || b.time.localeCompare(a.time)).slice(0,10);
+  const rows = recent.map(t => {
+    const icon = t.running ? '⟳' : t.ok ? '<span class="ok">✔</span>' : '<span class="bad">✘</span>';
+    const res = t.running ? '執行中' : t.ok ? `${t.added||''}${t.manual?'（手動）':''}` : `<span class="bad">${t.reason}</span>`;
+    return `<div class="row" style="grid-template-columns:18px 80px 50px 1fr 64px" onclick="go('tasks',{job:'${j.name}',sel:${t.id},fail:false})">${icon}<span>${when(t)}</span><span>${t.kind}</span><span class="r">${res}</span><span class="mut">${t.dur||''}</span></div>`;
+  }).join('');
+  $('body').innerHTML = `
+    <div class="jp">
+      <div class="ops opsbar">${backupButton(j)}${maintButton(j)}<button onclick="toast('（${j.name} 開始 verify）')">verify</button><button onclick="queryUsage('${j.name}')">查詢空間用量</button><button onclick="toast('（進入 ${j.name} 還原畫面）')">還原</button></div>
+      <div class="sec">
+        <h4>概況</h4>
+        <div class="kv2">
+          <b>上次成功備份</b><span class="${stale?'warn':''}">${ls ? `${when(ls)}（${ago(ls)}）` : '尚無成功紀錄'}</span>
+          <b>維護</b><span>${mtxt}</span>
+          <b>備份排程</b><span>${j.every}<span class="mut">　下次 ${j.next}</span></span>
+          <b>維護排程</b><span>${j.maint}<span class="mut">　下次 ${j.maintNext}</span></span>
+          <b>排程狀態</b><span class="ok">已註冊</span>
+          <b>備份來源</b><span>${j.src}</span>
+          <b>Repository</b><span class="mono">${j.repo}</span>
+          <b>保留策略</b><span>${j.keep}</span>
+          <b>頻寬上限</b><span>${j.limit}</span>
+          <b>空間用量</b><span>${utxt}</span>
+        </div>
+        <div class="mut" style="font-size:12px;margin-top:8px">設定的修改將於第二階段提供。</div>
+      </div>
+      <div class="col">
+      <div class="sec">
+        <h4>備份紀錄（近 30 天）</h4>
+        <span class="g">${cells}</span>
+        ${LEGEND}
+      </div>
+      <div class="sec" style="padding:0">
+        <h4 style="padding:12px 12px 6px">最近任務<a href="#" class="lnk mut" style="float:right;font-weight:400;font-size:12px" onclick="go('tasks',{job:'${j.name}',sel:null,fail:false});return false">檢視全部 ›</a></h4>
+        ${rows}
+      </div>
+      </div>
+    </div>`;
+  bindCells();
+}
+
+function bindCells() {
+  document.querySelectorAll('.g i').forEach(el => {
+    el.onmouseenter = e => {
+      const job=el.dataset.job, i=+el.dataset.i, ts=tasks.filter(t=>t.job===job&&t.day===i&&!t.running);
+      const c = el.className;
+      let s = `<b>${job}　${dkey(dayAt(i))}</b><br>`;
+      if (!ts.length) s += c==='c-m' ? '<span class="warn">⚠ 未執行（已過排程時間）</span>' : '<span class="mut">無排程</span>';
+      else s += ts.map(t=>`<span class="${t.ok?'ok':'bad'}">${t.ok?'✔':'✘'} ${t.time} ${t.kind} ${t.ok?(t.added||''):t.reason}</span>`).join('<br>');
+      const tip=$('tip'); tip.innerHTML=s; tip.style.display='block';
+      const r=el.getBoundingClientRect(); tip.style.left=Math.min(r.left, innerWidth-360)+'px'; tip.style.top=(r.bottom+8)+'px';
+    };
+    el.onmouseleave = () => $('tip').style.display='none';
+    el.onclick = () => {
+      $('tip').style.display='none';
+      const job=el.dataset.job, i=+el.dataset.i;
+      const ts=tasks.filter(t=>t.job===job&&t.day===i&&!t.running).sort((a,b)=>b.time.localeCompare(a.time));
+      const pick = ts.find(t=>!t.ok) || ts[0];
+      if (pick) go('tasks',{job, sel:pick.id, fail:false}); else toast('當日無任務');
+    };
+  });
+}
+
+function visibleTasks() {
+  return tasks.filter(t=>(!filterJob||t.job===filterJob) && (!onlyFail||(!t.ok&&!t.running)))
+    .sort((a,b)=>(b.running?1:0)-(a.running?1:0) || b.day-a.day || b.time.localeCompare(a.time));
+}
+// mode：'top' 從其他頁進來，選中的任務捲到最上方；'reset' 換篩選，回到頂端；其他維持原本的捲動位置
+function renderTasks(mode) {
+  const prevScroll = $('list')?.scrollTop ?? 0;
+  const chips = [`<button class="${!filterJob?'on':''}" onclick="filterJob=null;render('reset')">所有 job</button>`]
+    .concat(jobs.map(j=>`<button class="${filterJob===j.name?'on':''}" onclick="filterJob='${j.name}';render('reset')">${j.name}</button>`)).join('');
+  const back = backTo === 'job' ? `<button onclick="go('job',{job:'${curJob}'})">← ${curJob}</button>` : `<button onclick="go('home')">← 總覽</button>`;
+  $('bar').innerHTML = `${back} 任務<span class="sp"></span>${chips}<button class="${onlyFail?'on':''}" onclick="onlyFail=!onlyFail;render('reset')">僅顯示失敗</button>`;
+  const vt = visibleTasks();
+  if (!vt.find(t=>t.id===selId)) selId = vt[0]?.id;
+  let list = '', group = null;
+  for (const t of vt) {
+    const g = t.running ? '執行中' : (DAYS-1-t.day===0?'今天':DAYS-1-t.day===1?`昨天 ${dkey(dayAt(t.day))}`:dkey(dayAt(t.day)));
+    if (g!==group) { list += `<div class="dd">${g}</div>`; group=g; }
+    const icon = t.running ? '⟳' : t.ok ? '<span class="ok">✔</span>' : '<span class="bad">✘</span>';
+    const res = t.running ? `${t.time}　${t.pct==null?'執行中':t.pct+'%'}` : t.ok ? `${t.time}　${t.added||''}${t.manual?'（手動）':''}` : `<span class="bad">${t.time}　${t.reason}</span>`;
+    list += `<div class="row ${t.id===selId?'sel':''}" data-id="${t.id}" onclick="selId=${t.id};q='';onlyErr=false;render()">${icon}<b>${t.job}</b><span>${t.kind}</span><span class="r">${res}</span><span class="mut">${t.dur||''}</span></div>`;
+  }
+  const t = tasks.find(t=>t.id===selId);
+  let det = '<div class="mut">無任務</div>';
+  if (t) {
+    const j = jobs.find(j=>j.name===t.job);
+    const head = t.running ? (t.pct==null ? `<div class="title">⟳ ${t.job} ${t.kind}中</div>` : `<div class="title">⟳ ${t.job} ${t.kind}中　${t.pct}%</div><div class="bar2"><div style="width:${t.pct}%"></div></div>`)
+      : t.ok ? `<div class="title ok">✔ ${t.job} ${t.kind}成功</div>` : `<div class="title bad">✘ ${t.job} ${t.kind}失敗：${t.reason}</div>`;
+    det = `${head}
+      <div class="kv"><b>開始</b><span>${dkey(dayAt(t.day))} ${t.time}:02</span><b>耗時</b><span>${t.running?'進行中':t.dur}</span>
+      <b>來源</b><span>${j.src}</span><b>${t.kind==='verify'?'結果':'新增資料'}</b><span>${t.added||'—'}</span></div>
+      <div class="tools"><input id="q" placeholder="在 log 中搜尋…" value="${q}"><button class="${onlyErr?'on':''}" onclick="onlyErr=!onlyErr;render()">僅顯示錯誤</button><button onclick="toast('已複製（含原因、log 路徑與內容）')">複製</button><button onclick="toast('（用記事本開啟 log 檔）')">開啟檔案</button>${!t.ok&&!t.running?`<button onclick="toast('（${t.job} 重新備份）')">重試</button>`:''}</div>
+      <div class="log" id="log"></div>`;
+  }
+  $('body').innerHTML = `<div class="split"><div class="list" id="list">${list}</div><div class="det">${det}</div></div>`;
+  if (t) { renderLog(t, true); const qi=$('q'); qi.oninput = () => { q=qi.value; renderLog(t,false); }; }
+  if (mode === 'top') scrollSelToTop();
+  else $('list').scrollTop = mode === 'reset' ? 0 : prevScroll;
+}
+// 選中的任務捲到列表最上方，連同它所屬的日期標題一起露出
+function scrollSelToTop() {
+  const list = $('list'), row = list.querySelector('.row.sel');
+  if (!row) return;
+  let head = row.previousElementSibling;
+  while (head && !head.classList.contains('dd')) head = head.previousElementSibling;
+  const target = head && row.offsetTop - head.offsetTop < list.clientHeight / 2 ? head : row;
+  list.scrollTop = target.offsetTop;
+}
+function renderLog(t, jump) {
+  const lines = t.running ? t.log : (t.log ||= makeLog(t));
+  const isErr = s => /\[ERROR\]|✘/.test(s);
+  const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  const box = $('log'); if (!box) return;
+  const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
+  box.innerHTML = lines.filter(s=>(!onlyErr||isErr(s)) && (!q||s.toLowerCase().includes(q.toLowerCase())))
+    .map(s=>{ let h=esc(s); if (q) h=h.replace(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'gi'),m=>`<mark>${m}</mark>`); return `<div class="${isErr(s)?'e':''}">${h}</div>`; }).join('');
+  if (t.running) { if (jump || atBottom) box.scrollTop = box.scrollHeight; }
+  else if (jump) { const e = box.querySelector('.e'); if (e) box.scrollTop = e.offsetTop - 40; }
+}
+function render(mode) { view==='home' ? renderHome() : view==='job' ? renderJob() : renderTasks(mode === true ? 'top' : mode); }
+
+// 執行中的備份：進度與 log 持續增加
+let k = 0;
+setInterval(() => {
+  if (!running.running) return;
+  running.pct = Math.min(100, running.pct + 2); k++;
+  running.log.push(`14:${pad(31+Math.floor(k/6))}:${pad((k*10)%60)} [INFO] rclone output: ${(k*48.2).toFixed(3)} MiB / ${(k*48.2).toFixed(3)} MiB, 100%, 0 B/s, ETA -`);
+  if (running.pct >= 100) {
+    running.running = false; running.ok = true; running.added = '+2.4 GB'; running.dur = '24 分鐘';
+    running.log.push('… [INFO] snapshot 0b77aa10 successfully saved.', '… ✔ 備份完成（24 分鐘）');
+  }
+  if (!running.running) { if (view === 'tasks') renderTasks(false); else render(); return; }
+  if (view === 'tasks') {
+    const r = document.querySelector(`.row[data-id="${running.id}"] .r`); if (r) r.textContent = `14:30　${running.pct}%`;
+    if (selId === running.id) {
+      const h = document.querySelector('.det .title'); if (h) h.textContent = `⟳ gdrive 備份中　${running.pct}%`;
+      const b = document.querySelector('.bar2 > div'); if (b) b.style.width = running.pct + '%';
+      renderLog(running, false);
+    }
+  } else {
+    const s = document.getElementById('run-gdrive'); if (s) s.textContent = `⟳ 備份中 ${running.pct}%`;
+    const f = document.getElementById('runfill-gdrive'); if (f) f.style.width = running.pct + '%';
+  }
+}, 1500);
+
+render();
+</script>
+</body>
+</html>

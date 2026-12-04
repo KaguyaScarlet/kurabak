@@ -1,9 +1,9 @@
 # 模板 gdrive-general：Google Drive（經 rclone），文件／原始碼／資料庫傾印
 #
-# 這是 rustic 自己的設定檔，由 `rustic-helper new` 從模板複製而來，之後直接修改即可生效。
+# 這是 rustic 自己的設定檔，由 GUI 的新增 job 精靈從模板複製而來，之後直接修改即可生效。
 # 手動操作：rustic -P {{name}} snapshots
-# 改完執行 `rustic-helper doctor --job {{name}}` 檢查。
-# 排程時間與 init 參數不在這裡，在 {{job_dir}}/helper.toml。
+# 改完在 GUI 的 job 頁按「檢查設定」。
+# 排程時間與 init 參數不在這裡，在 {{job_dir}}/kurabak.toml。
 #
 # 撞到 Drive 的 750 GB/日上傳配額時，rclone 會直接停止而不是無止境重試，
 # 詳見下方 RCLONE_DRIVE_STOP_ON_UPLOAD_LIMIT。
@@ -12,7 +12,6 @@
 # 全域選項
 # -------------------------------------------------------------------
 [global]
-log-file = '{{job_dir}}/logs/rustic.log'
 # 終端機與 log 檔的等級。rclone 的輸出以 info 等級轉發（`rclone output: ...`），
 # 低於 info 就看不到 rclone 的任何訊息。
 log-level = "info"
@@ -39,7 +38,7 @@ RCLONE_LOG_LEVEL = 'INFO'
 # 傳輸統計濃縮成一行。
 RCLONE_STATS_ONE_LINE = 'true'
 # 不得設定 RCLONE_LOG_FILE：rustic 靠 rclone 的 stderr 取得 REST 網址，設了會卡住
-# （`rustic-helper doctor` 會檢查）。
+# （「檢查設定」會檢查）。
 
 # ── 配額與頻寬 ──────────────────────────────────────────────────
 # 頻寬上限，上傳與下載都受限。30 MiB/s 跑滿一天約 2.5 TB，遠超過 750 GB/日配額，
@@ -47,7 +46,8 @@ RCLONE_STATS_ONE_LINE = 'true'
 # 也可用時段語法：'01:00,30M 09:00,4M 23:00,30M'
 RCLONE_BWLIMIT = '30M'
 # 撞到 750 GB/日配額時，該次上傳直接失敗、不再重試（serve 本身不會停）。
-# rustic 隨之失敗，seed 從錯誤訊息認出配額錯誤，改為等到隔天（src/rustic.rs 的 QUOTA）。
+# rclone 只憑錯誤訊息文字判斷是否為此配額，每使用者請求速率超限也可能被當成配額而停止。
+# rustic 隨之失敗，該次備份記為「Google Drive 拒絕上傳」（src/rustic.rs 的 UPLOAD_REJECTED），下一次備份再繼續。
 RCLONE_DRIVE_STOP_ON_UPLOAD_LIMIT = 'true'
 
 # ── API 節流 ────────────────────────────────────────────────────
@@ -71,9 +71,18 @@ RCLONE_DRIVE_CHUNK_SIZE = '64M'
 RCLONE_LOW_LEVEL_RETRIES = '20'
 
 # ── Drive 專屬行為 ──────────────────────────────────────────────
-# 必要，不是偏好：預設刪除是移進垃圾桶，而垃圾桶仍佔用配額。
-# prune 刪掉的 pack 若進垃圾桶，Drive 上的用量不會下降。
-RCLONE_DRIVE_USE_TRASH = 'false'
+# 刪除方式：'true' 移進垃圾桶，'false' 永久刪除。
+# - 'true'：有寫入權限就能刪。被 prune 刪掉的 pack 會在垃圾桶裡留 30 天才被 Drive 清除，
+#   這段期間仍佔用配額，所以 prune 完用量不會立刻下降。
+# - 'false'：用量立即下降，但帳號必須有永久刪除的權限：我的雲端硬碟要是擁有者，
+#   共用雲端硬碟要是「管理員」（「內容管理員」不夠，見 Drive API files.delete 文件）。
+#   權限不足時 Drive 回 404 File not found 而不是 403，rclone 轉給 rustic 時變成 500，
+#   prune 會在 repack 跑完之後、第一個刪除步驟才失敗。
+# 改成 'false' 之前先確認權限：
+#   rclone touch {{remote}}:{{repo_path}}/delete-test
+#   rclone deletefile --drive-use-trash=false {{remote}}:{{repo_path}}/delete-test
+# 回 404 就維持 'true'，並去掉 --drive-use-trash=false 再刪一次清掉測試檔。
+RCLONE_DRIVE_USE_TRASH = 'true'
 # Drive 對某些檔案內容會標記為可能有害並拒絕下載，加密後的 pack 也可能被誤判。
 # 沒有這一項，還原時會在該 pack 失敗。
 RCLONE_DRIVE_ACKNOWLEDGE_ABUSE = 'true'
@@ -83,7 +92,7 @@ RCLONE_DRIVE_ACKNOWLEDGE_ABUSE = 'true'
 # -------------------------------------------------------------------
 [repository]
 repository = 'rclone:{{remote}}:{{repo_path}}'
-# 不得指到 job 目錄以外：init 在這裡產生密碼、export 打包這一份。
+# 不得指到 job 目錄以外：建立 repository 時在這裡產生密碼、離線保存打包這一份。
 password-file = '{{job_dir}}/secrets/repo-password.txt'
 cache-dir = '{{job_dir}}/cache'
 

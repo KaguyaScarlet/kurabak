@@ -1,12 +1,12 @@
-# rustic-helper 的排程與 init 參數。rustic 本身的設定在 {{profile}}。
+# Kurabak 的排程與 init 參數。rustic 本身的設定在 {{profile}}。
 # 打錯的 key 會直接報錯而不是被忽略。
 
 # 排程。可用的寫法：
 #   'daily 02:00'            每天
-#   'every 3 days 02:00'     每 3 天（1–365，從執行 schedule 那天起算）
+#   'every 3 days 02:00'     每 3 天（1–365）
 #   'weekly mon,thu 02:00'   每週一、四（sun mon tue wed thu fri sat）
 #   'monthly 1 02:00'        每月 1 號（1–28）
-# 改完要重跑 `rustic-helper schedule --job <名稱>` 才會生效。
+# 存檔後 GUI 會自動套用。
 
 # 增量備份。
 backup = '{{backup}}'
@@ -16,7 +16,7 @@ maintain = '{{maintain}}'
 # ⚠ 以下都是 TOML table。table 標頭之後的裸 key 都屬於那個 table，
 #   所以新增頂層設定要加在這一行之上。
 
-# init 參數：只在 `rustic-helper init` 時生效。之後改了只影響新資料 ——
+# init 參數：只在建立 repository 時生效。之後改了只影響新資料 ——
 # 舊 pack 要全量 repack，等於重傳整個 repo。已經 init 過的 repo 改這裡沒有作用。
 #
 # 與 gdrive-media 的差別只在 chunk 與壓縮等級：這類資料重壓縮有實際收益，
@@ -31,3 +31,10 @@ pack-size = '128MiB'
 pack-growfactor = 32
 # zstd 預設等級。文字類資料通常能壓到三成以下，上傳量的節省遠大於 CPU 成本。
 compression = 6
+
+# 維護時傳給 `rustic prune` 的參數（rustic 的 profile 沒有 prune 區段）。
+[prune]
+# 容許 repo 裡未使用的空間占多少，超過才把部分使用的 pack 下載、重新打包、再上傳。
+# Drive 的傳輸受頻寬上限限制，rustic 預設的 5% 可能為了回收幾百 GiB 搬動數 TiB；
+# 多占一些 Drive 空間換得幾乎不重打包。可寫百分比、大小（例如 '100GiB'）或 'unlimited'。
+max-unused = '20%'

@@ -4,13 +4,13 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{anyhow, Context, Result};
 
 /// 覆寫工作根目錄（預設見 [`default_root`]）。
-pub const ROOT_ENV: &str = "RUSTIC_HELPER_ROOT";
+pub const ROOT_ENV: &str = "KURABAK_ROOT";
 
 /// 覆寫 rustic 設定檔目錄（預設與 rustic 自己的第一順位搜尋目錄相同）。
-pub const CONFIG_DIR_ENV: &str = "RUSTIC_HELPER_RUSTIC_CONFIG_DIR";
+pub const CONFIG_DIR_ENV: &str = "KURABAK_RUSTIC_CONFIG_DIR";
 
 /// 工具認得的所有目錄。
 #[derive(Debug, Clone)]
@@ -73,15 +73,15 @@ impl Layout {
         &self.rustic_config_dir
     }
 
-    /// 列出所有 job 名稱（有 `helper.toml` 的目錄才算）。
+    /// 列出所有 job 名稱（有 `kurabak.toml` 的目錄才算）。
     pub fn job_names(&self) -> Result<Vec<String>> {
         let dir = self.jobs_dir();
         if !dir.exists() {
             return Ok(Vec::new());
         }
         let mut names = Vec::new();
-        for entry in std::fs::read_dir(&dir)
-            .with_context(|| format!("讀取 {} 失敗", dir.display()))?
+        for entry in
+            std::fs::read_dir(&dir).with_context(|| format!("讀取 {} 失敗", dir.display()))?
         {
             let entry = entry?;
             if !entry.file_type()?.is_dir() {
@@ -112,7 +112,7 @@ impl JobPaths {
 
     /// 排程時間與 init 參數，rustic 不管的東西（DESIGN.md §6）。
     pub fn helper_file(&self) -> PathBuf {
-        self.dir.join("helper.toml")
+        self.dir.join("kurabak.toml")
     }
 
     pub fn secrets_dir(&self) -> PathBuf {
@@ -139,6 +139,36 @@ impl JobPaths {
     /// 本工具的執行紀錄（子行程 stderr 原文等，DESIGN.md §13 防護 10）。
     pub fn state_dir(&self) -> PathBuf {
         self.dir.join("state")
+    }
+
+    /// 把 `status.toml` 記的 log 名稱解成路徑：含 `/` 的是相對 job 目錄的路徑，
+    /// 不含的是舊紀錄，只有 `state/` 底下的檔名。
+    pub fn resolve_log(&self, name: &str) -> PathBuf {
+        if name.contains('/') {
+            self.dir.join(name)
+        } else {
+            self.state_dir().join(name)
+        }
+    }
+
+    /// 任務歷程，一行一筆 JSON。
+    pub fn history_file(&self) -> PathBuf {
+        self.state_dir().join("history.jsonl")
+    }
+
+    /// 序列化歷程寫入的檔案鎖。只鎖這個檔，不鎖資料檔。
+    pub fn history_lock(&self) -> PathBuf {
+        self.state_dir().join("history.lock")
+    }
+
+    /// 歷程起點（第一次啟用歷程的時間）。
+    pub fn history_start_file(&self) -> PathBuf {
+        self.state_dir().join("history-start")
+    }
+
+    /// 執行中任務的標記目錄。
+    pub fn running_dir(&self) -> PathBuf {
+        self.state_dir().join("running")
     }
 
     /// 建立 job 需要的所有目錄。
@@ -172,6 +202,24 @@ pub fn write_text(path: &Path, text: &str) -> Result<()> {
         .with_context(|| format!("寫入 {} 失敗", path.display()))
 }
 
+/// 以 `text` 取代 `path` 的內容：同目錄暫存檔寫入並 `sync_all` 後再 rename。
+/// 讀的一方只會看到完整的舊檔或新檔，斷電也不會留下空檔。行尾規則同 [`write_text`]。
+pub fn replace_text(path: &Path, text: &str) -> Result<()> {
+    use std::io::Write as _;
+    let dir = path
+        .parent()
+        .ok_or_else(|| anyhow!("{} 沒有上層目錄", path.display()))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)
+        .with_context(|| format!("在 {} 建立暫存檔失敗", dir.display()))?;
+    tmp.write_all(text.replace("\r\n", "\n").as_bytes())
+        .and_then(|()| tmp.as_file().sync_all())
+        .with_context(|| format!("寫入 {} 的暫存檔失敗", path.display()))?;
+    tmp.persist(path)
+        .map_err(|e| e.error)
+        .with_context(|| format!("寫入 {} 失敗", path.display()))?;
+    Ok(())
+}
+
 /// rclone 設定檔的預設位置。
 pub fn rclone_config_path() -> Option<PathBuf> {
     if let Some(v) = std::env::var_os("RCLONE_CONFIG") {
@@ -184,13 +232,13 @@ pub fn rclone_config_path() -> Option<PathBuf> {
     directories::BaseDirs::new().map(|d| d.config_dir().join("rclone").join("rclone.conf"))
 }
 
-/// Windows 上是 `%LOCALAPPDATA%\rustic-helper\data`。
+/// Windows 上是 `%LOCALAPPDATA%\kurabak\data`。
 ///
 /// 不得改為 `data_dir()`（Roaming）：`cache\` 可達數 GB，漫遊設定檔會在每次登入登出時同步它。
 /// 密碼檔的保護也靠這個位置 —— 使用者設定檔目錄預設只有本人、SYSTEM 與 Administrators
 /// 讀得到（DESIGN.md §10）。
 fn default_root() -> Result<PathBuf> {
-    let dirs = directories::ProjectDirs::from("", "", "rustic-helper")
+    let dirs = directories::ProjectDirs::from("", "", "kurabak")
         .ok_or_else(|| anyhow!("無法決定資料目錄，請設定 {ROOT_ENV}"))?;
     Ok(dirs.data_local_dir().to_path_buf())
 }
@@ -207,6 +255,21 @@ fn default_rustic_config_dir() -> Result<PathBuf> {
 mod tests {
     use super::*;
 
+    /// 失敗代表取代既有檔案後內容不對、行尾沒有轉成 LF，或暫存檔留在目錄裡。
+    #[test]
+    fn replace_text_overwrites_and_leaves_no_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("status.toml");
+        replace_text(&path, "a = 1\r\n").unwrap();
+        replace_text(&path, "b = 2\r\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "b = 2\n");
+        let names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("status.toml")]);
+    }
+
     /// 若有人把 job 目錄的結構改成別的形狀，這個測試會失敗。
     #[test]
     fn job_paths_are_all_under_the_job_dir() {
@@ -221,7 +284,7 @@ mod tests {
         ] {
             assert!(
                 p.starts_with("/root/jobs/d-drive"),
-                "{} 不在 job 目錄下",
+                "{} 不在任務目錄下",
                 p.display()
             );
         }
