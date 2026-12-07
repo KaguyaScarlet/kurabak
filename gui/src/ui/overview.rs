@@ -22,9 +22,11 @@ use crate::model::overview::{
     JobRow, MaintLink, Tone, load_rows, maint_text, row_reminder, summary_text, when_text,
 };
 use crate::model::progress::BackupProgress;
+use crate::rustic_version::DOWNLOAD_PAGE;
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel, error_panel};
 use crate::ui::grid::{backup_grid, grid_width, legend, tone_color};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
+use crate::ui::rustic_check::home_warning;
 use crate::ui::scheduler::{self, SlotView, slot_text};
 use crate::ui::{Back, NavEvent, Screen, hover_fade};
 
@@ -207,6 +209,9 @@ impl Overview {
         });
         let mut subs = vec![activation, ops_changed, ops_finished];
         subs.extend(scheduler::observe(cx));
+        if let Some(rustic) = cx.try_global::<AppState>().map(|s| s.rustic.clone()) {
+            subs.push(cx.observe(&rustic, |_, _, cx| cx.notify()));
+        }
         let mut this = Self {
             layout,
             rows: vec![],
@@ -560,6 +565,39 @@ impl Overview {
 }
 
 impl Overview {
+    /// 找不到 rustic 或版本過舊時的常駐警示，裝好後可就地重新偵測。
+    fn rustic_warning(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let check = cx.try_global::<AppState>()?.rustic.clone();
+        let text = home_warning(&check.read(cx).installed)?;
+        let busy = check.read(cx).busy();
+        Some(
+            h_flex()
+                .flex_shrink_0()
+                .mx_3()
+                .mt_3()
+                .gap_2()
+                .items_center()
+                .child(
+                    Alert::warning("rustic-warning", text)
+                        .flex_1()
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
+                .child(
+                    Button::new("rustic-download")
+                        .small()
+                        .label("下載頁")
+                        .on_click(|_, _, cx| cx.open_url(DOWNLOAD_PAGE)),
+                )
+                .child(
+                    Button::new("rustic-recheck")
+                        .small()
+                        .label("重新偵測")
+                        .disabled(busy)
+                        .on_click(move |_, _, cx| check.update(cx, |c, cx| c.refresh(cx))),
+                ),
+        )
+    }
+
     /// 按鈕列最右側的齒輪選單：不常用的設定、重新整理與開啟 log 資料夾。
     fn more_menu(&self, root: Option<PathBuf>, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
@@ -708,6 +746,7 @@ impl Render for Overview {
             .when_some(self.settings_error_view.clone(), |v, panel| {
                 v.child(div().flex_shrink_0().p_3().child(panel))
             })
+            .children(self.rustic_warning(cx))
             .child(
                 div()
                     .id("overview")

@@ -18,6 +18,7 @@ use crate::theme;
 use crate::tray::{self, Tray};
 use crate::ui::ops::OpsEvent;
 use crate::ui::ops::OpsState;
+use crate::ui::rustic_check::RusticCheck;
 use crate::ui::scheduler::Scheduler;
 use crate::ui::updater::Updater;
 use crate::ui::{Back, Screen};
@@ -42,6 +43,7 @@ pub struct AppState {
     /// 啟動時寫入登入時啟動的登錄失敗的原因，設定畫面顯示。
     pub autostart_error: Option<String>,
     pub updater: Entity<Updater>,
+    pub rustic: Entity<RusticCheck>,
     main: Option<MainWindow>,
     quit_asking: bool,
 }
@@ -98,6 +100,7 @@ impl AppState {
             None
         };
         let updater = cx.new(Updater::new);
+        let rustic = cx.new(RusticCheck::new);
         Self {
             layout,
             layout_error,
@@ -110,6 +113,7 @@ impl AppState {
             settings_error,
             autostart_error,
             updater,
+            rustic,
             main: None,
             quit_asking: false,
         }

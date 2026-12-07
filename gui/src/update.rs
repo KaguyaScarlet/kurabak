@@ -78,6 +78,11 @@ fn short_agent() -> ureq::Agent {
 
 /// 取得最新的正式版。`releases/latest` 本身就排除 draft 與 pre-release。
 pub fn fetch_latest(api: &str) -> anyhow::Result<Release> {
+    parse_release(&fetch_latest_json(api)?)
+}
+
+/// GitHub `releases/latest` 的回應原文。
+pub fn fetch_latest_json(api: &str) -> anyhow::Result<String> {
     let mut resp = short_agent()
         .get(api)
         .header("Accept", "application/vnd.github+json")
@@ -90,11 +95,9 @@ pub fn fetch_latest(api: &str) -> anyhow::Result<Release> {
         403 | 429 => bail!("GitHub 拒絕存取（可能超過查詢次數上限）"),
         s => bail!("GitHub 回應 HTTP {s}"),
     }
-    let text = resp
-        .body_mut()
+    resp.body_mut()
         .read_to_string()
-        .context("無法讀取 GitHub 的回應")?;
-    parse_release(&text)
+        .context("無法讀取 GitHub 的回應")
 }
 
 /// 下載校驗檔的內容。

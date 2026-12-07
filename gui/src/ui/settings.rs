@@ -1,4 +1,4 @@
-//! 設定畫面：登入時啟動、深色模式、Telegram 通知、檢查更新。
+//! 設定畫面：登入時啟動、深色模式、Telegram 通知、檢查更新、rustic 版本。
 
 use gpui_kit::component::button::*;
 use gpui_kit::component::input::{Input, InputState};
@@ -11,6 +11,7 @@ use crate::app::{self, AppState};
 use crate::autostart;
 use crate::notify::telegram;
 use crate::settings::Telegram;
+use crate::ui::rustic_check::{home_warning, installed_text, latest_text};
 use crate::ui::updater::{Status, Trigger, settings_text, solid_button};
 use crate::ui::{NavEvent, Screen};
 use crate::update;
@@ -27,6 +28,8 @@ pub struct SettingsView {
     tg_testing: bool,
     /// 更新狀態改變時重繪「檢查更新」按鈕
     _updater: Subscription,
+    /// rustic 偵測結果改變時重繪「rustic」區塊
+    _rustic: Subscription,
 }
 
 impl SettingsView {
@@ -39,6 +42,7 @@ impl SettingsView {
         });
         let tg_chat = cx.new(|cx| InputState::new(window, cx).default_value(tg.chat_id));
         let updater = cx.global::<AppState>().updater.clone();
+        let rustic = cx.global::<AppState>().rustic.clone();
         Self {
             error: None,
             tg_token,
@@ -46,6 +50,7 @@ impl SettingsView {
             tg_status: None,
             tg_testing: false,
             _updater: cx.observe(&updater, |_, _, cx| cx.notify()),
+            _rustic: cx.observe(&rustic, |_, _, cx| cx.notify()),
         }
     }
 
@@ -305,6 +310,57 @@ impl Render for SettingsView {
             )
             .children(release_box);
 
+        let rustic = cx.global::<AppState>().rustic.clone();
+        let (installed, rustic_busy) = {
+            let r = rustic.read(cx);
+            (r.installed.clone(), r.busy())
+        };
+        let warning = cx.theme().warning;
+        let (latest, download) = latest_text(&installed, &rustic.read(cx).latest);
+        let rustic_section = v_flex()
+            .gap_2()
+            .pt_3()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(div().font_weight(FontWeight::SEMIBOLD).child("rustic"))
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(
+                        div()
+                            .when(home_warning(&installed).is_some(), |d| {
+                                d.text_color(warning)
+                            })
+                            .child(installed_text(&installed)),
+                    )
+                    .child(
+                        Button::new("rustic-recheck")
+                            .small()
+                            .label("重新偵測")
+                            .disabled(rustic_busy)
+                            .on_click(move |_, _, cx| rustic.update(cx, |r, cx| r.refresh(cx))),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_color(if download.is_some() { accent } else { muted })
+                            .child(latest),
+                    )
+                    .when_some(download, |r, url| {
+                        r.child(
+                            Button::new("rustic-download")
+                                .small()
+                                .label("下載頁")
+                                .on_click(move |_, _, cx| cx.open_url(&url)),
+                        )
+                    }),
+            );
+
         v_flex()
             .size_full()
             .bg(cx.theme().background)
@@ -319,6 +375,7 @@ impl Render for SettingsView {
                     .child(dark_row)
                     .child(telegram_section)
                     .child(update_section)
+                    .child(rustic_section)
                     .when_some(load_error, |v, e| {
                         v.child(
                             div()

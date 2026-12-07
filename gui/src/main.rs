@@ -6,6 +6,7 @@ mod autostart;
 mod instance;
 mod model;
 mod notify;
+mod rustic_version;
 mod settings;
 mod theme;
 mod tray;

@@ -363,15 +363,7 @@ impl Rustic {
     /// `rustic --version` 的輸出，例如 `rustic 0.11.4`。
     pub fn version(&self) -> Result<String> {
         self.ensure_open()?;
-        let out = process::command(&self.exe)
-            .arg("--version")
-            .output()
-            .with_context(|| format!("執行 {} --version 失敗", self.exe.display()))?;
-        let text = String::from_utf8_lossy(&out.stdout);
-        text.split_whitespace()
-            .nth(1)
-            .map(str::to_string)
-            .ok_or_else(|| anyhow!("看不懂 rustic --version 的輸出：{text:?}"))
+        query_version(&self.exe)?.ok_or_else(|| anyhow!("找不到 {}", self.exe.display()))
     }
 
     /// 版本低於 [`MIN_RUSTIC_VERSION`] 或查不到版本時的警告文字；版本正常則為 `None`
@@ -399,6 +391,33 @@ fn read_all(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8
         let _ = r.read_to_end(&mut buf);
         buf
     })
+}
+
+/// 本機的 rustic 版本（以 [`exe_path`] 尋找），例如 `0.11.4`；找不到執行檔時為 `None`。
+pub fn installed_version() -> Result<Option<String>> {
+    process::ensure_open()?;
+    query_version(&exe_path())
+}
+
+/// 版本低於 [`MIN_RUSTIC_VERSION`]。看不懂的版本字串不算過舊。
+pub fn below_minimum(found: &str) -> bool {
+    version_lt(found, MIN_RUSTIC_VERSION)
+}
+
+/// `exe --version` 輸出的第二個欄位；執行檔不存在時為 `None`。
+fn query_version(exe: &Path) -> Result<Option<String>> {
+    let out = match process::command(exe).arg("--version").output() {
+        Ok(out) => out,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(e).with_context(|| format!("執行 {} --version 失敗", exe.display()));
+        }
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.split_whitespace()
+        .nth(1)
+        .map(|v| Some(v.to_string()))
+        .ok_or_else(|| anyhow!("看不懂 rustic --version 的輸出：{text:?}"))
 }
 
 /// 純數字比較，看不懂的部分一律當成「不低於」，寧可不警告也不要誤報。
@@ -904,6 +923,17 @@ mod tests {
         assert!(!version_lt("1.0.0", "0.11.4"));
         // 看不懂的版本字串不該觸發警告。
         assert!(!version_lt("nightly", "0.11.4"));
+    }
+
+    /// 失敗代表找不到 rustic 被當成錯誤而非「未安裝」，或版本欄位取錯。
+    #[test]
+    fn installed_version_reports_missing_and_version() {
+        {
+            let _fake = FakeRustic::missing();
+            assert_eq!(installed_version().unwrap(), None);
+        }
+        let _fake = FakeRustic::new(&["rustic 0.11.4"], &[], 0);
+        assert_eq!(installed_version().unwrap().as_deref(), Some("0.11.4"));
     }
 
     /// 失敗代表本工具自己的錯誤包了外層 context 後就認不出來，或執行檔存在卻無法啟動

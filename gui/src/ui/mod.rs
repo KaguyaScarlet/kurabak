@@ -9,6 +9,7 @@ pub mod log_view;
 pub mod ops;
 pub mod overview;
 pub mod restore;
+pub mod rustic_check;
 pub mod schedule_editor;
 pub mod scheduler;
 pub mod settings;

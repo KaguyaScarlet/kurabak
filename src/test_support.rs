@@ -30,6 +30,17 @@ impl FakeRustic {
             _dir: dir,
         }
     }
+
+    /// 指向不存在的執行檔，模擬未安裝 rustic。
+    pub(crate) fn missing() -> Self {
+        let guard = EXE_ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var(RUSTIC_EXE_ENV, dir.path().join("no-such-rustic"));
+        Self {
+            _guard: guard,
+            _dir: dir,
+        }
+    }
 }
 
 impl Drop for FakeRustic {
