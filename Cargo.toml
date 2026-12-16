@@ -28,6 +28,10 @@ zip = { version = "9", default-features = false }
 tempfile = "3"
 dunce = "1"
 
+[target.'cfg(unix)'.dependencies]
+# 0.2.189 的 rust-version 為 1.65
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 # 0.61 的 rust-version 為 1.71
 windows-sys = { version = "0.61", features = [

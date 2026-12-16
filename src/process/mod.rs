@@ -1,23 +1,22 @@
 //! 外部程式一律經過這裡啟動：GUI 可以隱藏它們的主控台，也可以在關閉時統一中止。
 
+#[cfg_attr(windows, path = "windows.rs")]
+#[cfg_attr(unix, path = "unix.rs")]
+mod imp;
+
 use std::ffi::OsStr;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 
 /// 所有呼叫外部程式的地方都改用它建立 Command。Windows 上的子行程帶 CREATE_NO_WINDOW，
-/// GUI 執行 rustic、rclone 時不會跳出主控台視窗。
+/// GUI 執行 rustic、rclone 時不會跳出主控台視窗；Unix 上的子行程自成一個行程群組，
+/// 結束時連同它啟動的 rclone 一併結束。
 pub fn command(program: impl AsRef<OsStr>) -> Command {
-    #[allow(unused_mut)]
     let mut cmd = Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+    imp::configure(&mut cmd);
     cmd
 }
 
@@ -34,14 +33,14 @@ pub struct Registry {
 #[derive(Clone)]
 struct Entry {
     pid: u32,
-    job: Option<Arc<job::Job>>,
+    job: Option<Arc<imp::Job>>,
 }
 
 impl Entry {
     fn kill(&self) {
         match &self.job {
             Some(job) => job.terminate(),
-            None => kill_pid(self.pid),
+            None => imp::kill_pid(self.pid),
         }
     }
 }
@@ -67,15 +66,15 @@ pub fn is_aborted(e: &anyhow::Error) -> bool {
 
 /// 登記中的子行程；drop 時解除登記。
 ///
-/// Windows 上子行程與它衍生的所有行程（rustic 啟動的 rclone）同屬一個 job，guard drop 時
-/// 整個 job 被結束。呼叫端必須在 `wait` 之後、等 stdout/stderr 讀到 EOF 之前 drop：
+/// 子行程與它衍生的所有行程（rustic 啟動的 rclone）同屬一個 job（Windows）或行程群組
+/// （Unix），guard drop 時整個 job 或行程群組被結束。呼叫端必須在 `wait` 之後、等 stdout/stderr 讀到 EOF 之前 drop：
 /// rustic abort 時不會收掉 rclone，而 rclone 繼承了 rustic 的 stdout/stderr，
 /// 不先結束它，pipe 永遠讀不到 EOF。
 pub struct ChildGuard<'a> {
     registry: &'a Registry,
     op: Option<Arc<Registry>>,
     pid: u32,
-    _job: Option<Arc<job::Job>>,
+    _job: Option<Arc<imp::Job>>,
 }
 
 impl Drop for ChildGuard<'_> {
@@ -134,7 +133,7 @@ impl Registry {
     pub fn register_with(&self, child: &Child, op: Option<&Cancel>) -> ChildGuard<'_> {
         let entry = Entry {
             pid: child.id(),
-            job: job::Job::assign(child).map(Arc::new),
+            job: imp::Job::assign(child).map(Arc::new),
         };
         let op = op.map(|c| c.0.clone());
         self.lock().push(entry.clone());
@@ -236,9 +235,9 @@ pub fn register(child: &Child, op: Option<&Cancel>) -> ChildGuard<'static> {
     GLOBAL.register_with(child, op)
 }
 
-/// 結束所有登記中的子行程。Windows 結束整個 job，連子孫（rustic 啟動的 rclone）
-/// 一起結束，父行程已經不在的也算；job 建立失敗時退回 `taskkill /T /F /PID`。
-/// Unix 只對登記的行程送 SIGTERM。
+/// 結束所有登記中的子行程。Windows 結束整個 job、Unix 對整個行程群組送 SIGTERM，
+/// 連子孫（rustic 啟動的 rclone）一起結束，父行程已經不在的也算；
+/// Windows 的 job 建立失敗時退回 `taskkill /T /F /PID`。
 ///
 /// 只在整個程式要結束時呼叫：之後本行程不能再啟動任何經 `Rustic` 的子行程，無法復原。
 /// 只送出中止要求，不等子行程結束；呼叫端仍在各自的 `wait` 上收尾。
@@ -246,109 +245,9 @@ pub fn kill_all() {
     GLOBAL.kill_all();
 }
 
-fn kill_pid(pid: u32) {
-    let mut cmd = kill_command(pid);
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let _ = cmd.status();
-}
-
-#[cfg(windows)]
-fn kill_command(pid: u32) -> Command {
-    let mut cmd = command("taskkill");
-    cmd.args(["/T", "/F", "/PID"]).arg(pid.to_string());
-    cmd
-}
-
-#[cfg(not(windows))]
-fn kill_command(pid: u32) -> Command {
-    let mut cmd = command("kill");
-    cmd.arg("-TERM").arg(pid.to_string());
-    cmd
-}
-
-#[cfg(windows)]
-mod job {
-    use std::os::windows::io::AsRawHandle;
-    use std::process::Child;
-
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    };
-
-    /// 設了 KILL_ON_JOB_CLOSE 的 job；最後一個 handle 關閉時，job 裡的行程全部被結束。
-    pub struct Job(HANDLE);
-
-    // job handle 是核心物件，可以從任何執行緒使用。
-    unsafe impl Send for Job {}
-    unsafe impl Sync for Job {}
-
-    impl Job {
-        /// 建立 job 並放入子行程；之後子行程啟動的行程自動屬於同一個 job。
-        ///
-        /// 子行程在 spawn 之後、放入 job 之前就啟動的孫行程不在 job 裡。rustic 讀完設定
-        /// 才啟動 rclone，這段空窗實際上碰不到。失敗回傳 None，呼叫端退回 taskkill。
-        pub fn assign(child: &Child) -> Option<Job> {
-            unsafe {
-                let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-                if handle.is_null() {
-                    return None;
-                }
-                let job = Job(handle);
-                let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-                let ok = SetInformationJobObject(
-                    handle,
-                    JobObjectExtendedLimitInformation,
-                    (&raw const info).cast(),
-                    size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-                );
-                if ok == 0 || AssignProcessToJobObject(handle, child.as_raw_handle()) == 0 {
-                    return None;
-                }
-                Some(job)
-            }
-        }
-
-        pub fn terminate(&self) {
-            unsafe {
-                TerminateJobObject(self.0, 1);
-            }
-        }
-    }
-
-    impl Drop for Job {
-        fn drop(&mut self) {
-            unsafe {
-                CloseHandle(self.0);
-            }
-        }
-    }
-}
-
-#[cfg(not(windows))]
-mod job {
-    use std::process::Child;
-
-    pub enum Job {}
-
-    impl Job {
-        pub fn assign(_child: &Child) -> Option<Job> {
-            None
-        }
-
-        pub fn terminate(&self) {
-            match *self {}
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::process::Stdio;
     use std::time::{Duration, Instant};
 
     use super::*;
@@ -360,7 +259,7 @@ mod tests {
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
-        #[cfg(not(windows))]
+        #[cfg(unix)]
         let child = command("sleep").arg("30").spawn().unwrap();
         child
     }
@@ -424,8 +323,8 @@ mod tests {
         assert!(!exits_within_5s(late).success());
     }
 
-    /// 模擬 rustic abort 後留下 rclone：cmd 先等約 1 秒（讓 register 先把它放進 job），
-    /// 再在背景啟動一個繼承 stdout 的 ping，然後自己結束。
+    /// 模擬 rustic abort 後留下 rclone：先等約 1 秒（讓 register 先把它放進 job／行程群組），
+    /// 再在背景啟動一個繼承 stdout 的行程，然後自己結束。
     #[cfg(windows)]
     fn spawn_with_orphan() -> Child {
         use std::os::windows::process::CommandExt;
@@ -437,8 +336,17 @@ mod tests {
             .unwrap()
     }
 
+    #[cfg(unix)]
+    fn spawn_with_orphan() -> Child {
+        command("sh")
+            .args(["-c", "sleep 30 &"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
     /// stdout 在 5 秒內讀到 EOF 則回傳 true。
-    #[cfg(windows)]
     fn stdout_closes_within_5s(child: &mut Child) -> bool {
         use std::io::Read;
         let mut stdout = child.stdout.take().unwrap();
@@ -451,7 +359,6 @@ mod tests {
     }
 
     /// 失敗代表 rustic abort 後留下的 rclone 佔著 pipe，任務會永遠停在「執行中」。
-    #[cfg(windows)]
     #[test]
     fn dropping_guard_ends_orphaned_grandchild() {
         let reg = Registry::new();
@@ -463,7 +370,6 @@ mod tests {
     }
 
     /// 失敗代表 rustic 已經結束、讀取還沒收尾時關閉程式，留下的 rclone 不會被結束。
-    #[cfg(windows)]
     #[test]
     fn kill_all_ends_orphaned_grandchild() {
         let reg = Registry::new();
