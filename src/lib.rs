@@ -14,4 +14,5 @@ pub mod task;
 pub mod template;
 #[cfg(test)]
 pub(crate) mod test_support;
+pub mod tools;
 pub mod verbs;

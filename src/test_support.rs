@@ -4,12 +4,12 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use crate::paths::Layout;
-use crate::rustic::RUSTIC_EXE_ENV;
+use crate::tools::{self, ToolPaths};
 
-/// `KURABAK_RUSTIC_EXE` 是行程共用的，測試平行執行時必須序列化。
-static EXE_ENV_GUARD: Mutex<()> = Mutex::new(());
+/// [`tools::configure`] 的設定是行程共用的，測試平行執行時必須序列化。
+static TOOLS_GUARD: Mutex<()> = Mutex::new(());
 
-/// 持有期間 [`RUSTIC_EXE_ENV`] 指向一個假的 rustic；放掉時移除該環境變數。
+/// 持有期間 [`tools::configure`] 指向一個假的 rustic；放掉時還原為未設定。
 /// 每個會執行 rustic 的測試都必須持有一個。
 ///
 /// 腳本把 `stdout`、`stderr` 各行逐行印出後以 `exit_code` 結束，所以各行不得含
@@ -21,10 +21,13 @@ pub(crate) struct FakeRustic {
 
 impl FakeRustic {
     pub(crate) fn new(stdout: &[&str], stderr: &[&str], exit_code: i32) -> Self {
-        let guard = EXE_ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = TOOLS_GUARD.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let exe = write_script(dir.path(), stdout, stderr, exit_code);
-        std::env::set_var(RUSTIC_EXE_ENV, exe);
+        tools::configure(ToolPaths {
+            rustic: Some(exe),
+            rclone: None,
+        });
         Self {
             _guard: guard,
             _dir: dir,
@@ -33,9 +36,12 @@ impl FakeRustic {
 
     /// 指向不存在的執行檔，模擬未安裝 rustic。
     pub(crate) fn missing() -> Self {
-        let guard = EXE_ENV_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = TOOLS_GUARD.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
-        std::env::set_var(RUSTIC_EXE_ENV, dir.path().join("no-such-rustic"));
+        tools::configure(ToolPaths {
+            rustic: Some(dir.path().join("no-such-rustic")),
+            rclone: None,
+        });
         Self {
             _guard: guard,
             _dir: dir,
@@ -45,7 +51,7 @@ impl FakeRustic {
 
 impl Drop for FakeRustic {
     fn drop(&mut self) {
-        std::env::remove_var(RUSTIC_EXE_ENV);
+        tools::configure(ToolPaths::default());
     }
 }
 
@@ -70,7 +76,7 @@ fn write_script(
     path
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
 fn write_script(
     dir: &Path,
     stdout: &[&str],

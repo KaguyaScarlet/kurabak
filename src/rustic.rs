@@ -17,9 +17,6 @@ use crate::profile::{Profile, SourcesMissing};
 use crate::report::{self, Reporter, Stream};
 use crate::task::TaskRun;
 
-/// 覆寫 rustic 執行檔位置。未設定時走 PATH。
-pub const RUSTIC_EXE_ENV: &str = "KURABAK_RUSTIC_EXE";
-
 /// 內建模板的欄位在這個版本的 rustic 上驗證過（tests/templates.rs，DESIGN.md §13 防護 3）。
 pub const MIN_RUSTIC_VERSION: &str = "0.11.4";
 
@@ -124,7 +121,7 @@ impl std::fmt::Display for SpawnFailed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "啟動 {} 失敗。設定 {RUSTIC_EXE_ENV} 或把 rustic 放進 PATH。",
+            "啟動 {} 失敗。請安裝 rustic，或於設定頁的「rustic 執行檔」指定位置。",
             self.exe.display()
         )
     }
@@ -139,7 +136,7 @@ impl std::error::Error for SpawnFailed {
 impl Rustic {
     pub fn new(layout: &Layout, name: &str) -> Self {
         Self {
-            exe: exe_path(),
+            exe: crate::tools::rustic_exe(),
             profile: layout.rustic_profile(name),
             paths: layout.job(name),
             reporter: report::discard(),
@@ -393,10 +390,10 @@ fn read_all(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8
     })
 }
 
-/// 本機的 rustic 版本（以 [`exe_path`] 尋找），例如 `0.11.4`；找不到執行檔時為 `None`。
+/// 本機的 rustic 版本（以 [`crate::tools::rustic_exe`] 尋找），例如 `0.11.4`；找不到執行檔時為 `None`。
 pub fn installed_version() -> Result<Option<String>> {
     process::ensure_open()?;
-    query_version(&exe_path())
+    query_version(&crate::tools::rustic_exe())
 }
 
 /// 版本低於 [`MIN_RUSTIC_VERSION`]。看不懂的版本字串不算過舊。
@@ -443,13 +440,6 @@ fn version_lt(found: &str, min: &str) -> bool {
     false
 }
 
-pub fn exe_path() -> PathBuf {
-    if let Some(v) = std::env::var_os(RUSTIC_EXE_ENV) {
-        return PathBuf::from(v);
-    }
-    PathBuf::from("rustic")
-}
-
 // 以下各組字串全部是小寫，比對前 stderr 要先轉小寫。
 /// repo 密碼錯誤。rustic 0.11.4 印的是錯誤碼 C002 的說明，不含 `wrong password`。
 const WRONG_PASSWORD: &[&str] = &[
@@ -491,7 +481,7 @@ pub fn explain_error(e: &anyhow::Error) -> Option<&'static str> {
         }
         if let Some(s) = c.downcast_ref::<SpawnFailed>() {
             if s.source.kind() == std::io::ErrorKind::NotFound {
-                return Some("找不到 rustic：未安裝或不在 PATH 中（亦可設定 KURABAK_RUSTIC_EXE）");
+                return Some("找不到 rustic：請安裝 rustic，或於設定頁的「rustic 執行檔」指定位置");
             }
         }
     }
@@ -504,7 +494,7 @@ pub fn explain_failure(stderr: &str) -> Option<&'static str> {
     if lower.contains("rclone version")
         && (lower.contains("no such file") || lower.contains("cannot find"))
     {
-        return Some("找不到 rclone：未安裝或不在 PATH 中");
+        return Some("找不到 rclone：請安裝 rclone，或於設定頁的「rclone 執行檔」指定位置");
     }
     if contains_any(&lower, WRONG_PASSWORD) {
         return Some("repo 密碼錯誤");
@@ -971,7 +961,7 @@ mod tests {
         let rclone = "Experienced an error while running `rclone version` command.\nCaused by:\nNo such file or directory (os error 2)";
         assert_eq!(
             explain_failure(rclone),
-            Some("找不到 rclone：未安裝或不在 PATH 中")
+            Some("找不到 rclone：請安裝 rclone，或於設定頁的「rclone 執行檔」指定位置")
         );
         assert_eq!(
             explain_failure("error: wrong password"),

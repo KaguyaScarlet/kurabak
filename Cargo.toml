@@ -27,6 +27,8 @@ bytesize = "2"
 zip = { version = "9", default-features = false }
 tempfile = "3"
 dunce = "1"
+# 8.0.6 的 rust-version 為 1.70
+which = "8"
 
 [target.'cfg(unix)'.dependencies]
 # 0.2.189 的 rust-version 為 1.65

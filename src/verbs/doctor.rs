@@ -142,16 +142,16 @@ fn run_checks(layout: &Layout, name: &str) -> JobChecks {
 
     // rustic 設定檔是 deny_unknown_fields：手改打錯的欄位名只有 rustic 自己抓得到。
     let mut rustic_ran = false;
-    match crate::process::command(crate::rustic::exe_path())
+    match crate::process::command(crate::tools::rustic_exe())
         .arg("-P")
         .arg(&profile.path)
         .arg("show-config")
         .output()
     {
-        Err(_) => note(format!(
-            "找不到 rustic，跳過 profile 的欄位驗證（把 rustic 放進 PATH，或設定 {}）",
-            crate::rustic::RUSTIC_EXE_ENV
-        )),
+        Err(_) => note(
+            "找不到 rustic，跳過 profile 的欄位驗證（請於設定頁的「rustic 執行檔」指定位置）"
+                .to_string(),
+        ),
         Ok(out) => {
             check(
                 "rustic 接受這份 profile",

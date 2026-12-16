@@ -17,6 +17,7 @@ use anyhow::Result;
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     let mut cmd = Command::new(program);
     imp::configure(&mut cmd);
+    cmd.env("PATH", crate::tools::search_path());
     cmd
 }
 
