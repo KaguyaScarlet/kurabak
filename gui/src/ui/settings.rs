@@ -366,7 +366,7 @@ impl Render for SettingsView {
                     }),
             );
 
-        let mut sections = v_flex()
+        let sections = v_flex()
             .p_3()
             .gap_3()
             .child(row)
@@ -375,9 +375,7 @@ impl Render for SettingsView {
             .child(update_section)
             .child(rustic_section);
         #[cfg(target_os = "macos")]
-        {
-            sections = sections.child(crate::ui::disk_access::disk_access_section(cx));
-        }
+        let sections = sections.child(crate::ui::disk_access::disk_access_section(cx));
 
         v_flex()
             .size_full()

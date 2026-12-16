@@ -508,10 +508,13 @@ pub fn explain_failure(stderr: &str) -> Option<&'static str> {
     if contains_any(&lower, AUTH) {
         return Some("Google Drive 授權已失效，請執行 rclone config reconnect");
     }
+    if let Some(reason) = explain_failed_requests(&lower) {
+        return Some(reason);
+    }
     if cfg!(target_os = "macos") && lower.contains("operation not permitted") {
         return Some("macOS 隱私權限阻擋讀取：請於設定頁授予完整磁碟取用權限");
     }
-    explain_failed_requests(&lower)
+    None
 }
 
 /// 配額、空間這類單一請求被拒的錯誤，只認 rustic 最終放棄的請求：rustic 與 rclone 都會重試，
@@ -1027,6 +1030,22 @@ error: Not all snapshots were generated successfully!";
             "The user's Drive storage quota has been exceeded., storageQuotaExceeded",
         );
         assert_eq!(explain_failure(&full), Some("Google Drive 儲存空間已滿"));
+    }
+
+    /// 失敗代表 macOS 的略過檔案警告（Operation not permitted）蓋過了 Drive 配額原因，
+    /// 把上傳被拒的失敗誤報成隱私權限問題。
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn failed_request_wins_over_operation_not_permitted() {
+        let log = format!(
+            "[WARN] /Users/u/Library/Mail: Operation not permitted (os error 1)\n{REJECTED_LOG}"
+        );
+        assert_eq!(
+            explain_failure(&log),
+            Some(
+                "Google Drive 拒絕上傳：可能已達帳號每日 750 GB 上傳上限，或 client_id 的請求配額已用盡"
+            )
+        );
     }
 
     /// 失敗代表重試後已成功的請求曾被拒，就把其他原因造成的失敗說成配額問題。
