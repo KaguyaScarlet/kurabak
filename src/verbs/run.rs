@@ -624,8 +624,7 @@ pub fn remove_job(layout: &Layout, name: &str) -> Result<Vec<PathBuf>> {
 
 /// 從 rustic 的輸出裡撈出讀取失敗的檔案數（DESIGN.md §11）。
 ///
-/// 不支援 VSS 的唯一行為改變就是「被獨占鎖定的檔案讀不到」。這個數字異常增長，
-/// 代表有東西常駐鎖檔。
+/// Windows 不支援 VSS，被獨占鎖定的檔案讀不到；macOS 的隱私權限也會擋下讀取。
 fn report_skipped(stderr: &str, full_output: &Path, r: &dyn Reporter) {
     let skipped: Vec<&str> = stderr
         .lines()
@@ -635,7 +634,8 @@ fn report_skipped(stderr: &str, full_output: &Path, r: &dyn Reporter) {
                 && (lower.contains("ignoring")
                     || lower.contains("permission denied")
                     || lower.contains("being used by another process")
-                    || lower.contains("access is denied"))
+                    || lower.contains("access is denied")
+                    || lower.contains("operation not permitted"))
         })
         .collect();
 
@@ -653,8 +653,15 @@ fn report_skipped(stderr: &str, full_output: &Path, r: &dyn Reporter) {
             full_output.display()
         ));
     }
-    r.info("  （不支援 VSS，被獨占鎖定的檔案讀不到。這個數字異常增長代表有東西常駐鎖檔。）");
+    r.info(SKIPPED_HINT);
 }
+
+#[cfg(windows)]
+const SKIPPED_HINT: &str =
+    "  （不支援 VSS，被獨占鎖定的檔案讀不到。這個數字異常增長代表有東西常駐鎖檔。）";
+#[cfg(unix)]
+const SKIPPED_HINT: &str =
+    "  （出現 Operation not permitted 代表被 macOS 隱私權限擋下，請於設定頁授予完整磁碟取用權限。）";
 
 fn sha256(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
@@ -715,6 +722,27 @@ mod tests {
     use super::*;
     use crate::history::{self, TaskResult};
     use crate::report::{discard, Discard};
+
+    /// 失敗代表 macOS 隱私權限擋下的檔案沒算進「沒有進到快照」的清單。
+    #[test]
+    fn skipped_counts_operation_not_permitted() {
+        use crate::report::{Reporter, Stream};
+        struct Lines(std::sync::Mutex<Vec<String>>);
+        impl Reporter for Lines {
+            fn info(&self, t: &str) {
+                self.0.lock().unwrap().push(t.to_string());
+            }
+            fn rustic_line(&self, _: Stream, _: &str) {}
+        }
+        let r = Lines(Default::default());
+        report_skipped(
+            "[WARN] /Users/u/Library/Mail: Operation not permitted (os error 1)\n",
+            Path::new("full.log"),
+            &r,
+        );
+        let out = r.0.lock().unwrap().join("\n");
+        assert!(out.contains("有 1 個檔案沒有進到快照"), "{out}");
+    }
 
     /// 失敗代表 remove_job 沒刪掉 profile 或 job 目錄，或回報的路徑與實際刪掉的不符。
     #[test]

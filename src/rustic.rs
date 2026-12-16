@@ -508,6 +508,9 @@ pub fn explain_failure(stderr: &str) -> Option<&'static str> {
     if contains_any(&lower, AUTH) {
         return Some("Google Drive 授權已失效，請執行 rclone config reconnect");
     }
+    if cfg!(target_os = "macos") && lower.contains("operation not permitted") {
+        return Some("macOS 隱私權限阻擋讀取：請於設定頁授予完整磁碟取用權限");
+    }
     explain_failed_requests(&lower)
 }
 
@@ -952,6 +955,16 @@ mod tests {
         assert_eq!(
             explain_error(&anyhow!("Fatal: wrong password").context("讀取快照")),
             Some("repo 密碼錯誤")
+        );
+    }
+
+    /// 失敗代表 macOS 上來源整個無法讀取時，使用者看不到要授予完整磁碟取用權限。
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn explains_operation_not_permitted_on_macos() {
+        assert_eq!(
+            explain_failure("error: /Users/u/Documents: Operation not permitted (os error 1)"),
+            Some("macOS 隱私權限阻擋讀取：請於設定頁授予完整磁碟取用權限")
         );
     }
 

@@ -3,6 +3,8 @@
 mod app;
 mod applog;
 mod autostart;
+#[cfg(target_os = "macos")]
+mod disk_access;
 mod instance;
 mod model;
 mod notify;

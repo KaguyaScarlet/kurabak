@@ -366,6 +366,19 @@ impl Render for SettingsView {
                     }),
             );
 
+        let mut sections = v_flex()
+            .p_3()
+            .gap_3()
+            .child(row)
+            .child(dark_row)
+            .child(telegram_section)
+            .child(update_section)
+            .child(rustic_section);
+        #[cfg(target_os = "macos")]
+        {
+            sections = sections.child(crate::ui::disk_access::disk_access_section(cx));
+        }
+
         v_flex()
             .size_full()
             .bg(cx.theme().background)
@@ -373,14 +386,7 @@ impl Render for SettingsView {
             .text_sm()
             .child(bar)
             .child(
-                v_flex()
-                    .p_3()
-                    .gap_3()
-                    .child(row)
-                    .child(dark_row)
-                    .child(telegram_section)
-                    .child(update_section)
-                    .child(rustic_section)
+                sections
                     .when_some(load_error, |v, e| {
                         v.child(
                             div()

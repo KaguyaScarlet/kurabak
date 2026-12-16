@@ -1,5 +1,7 @@
 pub mod actions;
 pub mod checks;
+#[cfg(target_os = "macos")]
+pub mod disk_access;
 pub mod error_panel;
 pub mod export;
 pub mod grid;
