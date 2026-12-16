@@ -12,8 +12,9 @@ use std::sync::{Arc, Mutex};
 use anyhow::Result;
 
 /// 所有呼叫外部程式的地方都改用它建立 Command。Windows 上的子行程帶 CREATE_NO_WINDOW，
-/// GUI 執行 rustic、rclone 時不會跳出主控台視窗；Unix 上的子行程自成一個行程群組，
-/// 結束時連同它啟動的 rclone 一併結束。
+/// GUI 執行 rustic、rclone 時不會跳出主控台視窗；Unix 上的子行程自成一個行程群組。
+/// 只有經 [`Registry::register`] 登記的子行程，結束時才會連同它啟動的 rclone 一併結束
+/// （行程群組或 job）；未登記的（如 `.output()`、檔案開啟器）不會。
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     let mut cmd = Command::new(program);
     imp::configure(&mut cmd);
@@ -324,7 +325,7 @@ mod tests {
         assert!(!exits_within_5s(late).success());
     }
 
-    /// 模擬 rustic abort 後留下 rclone：先等約 1 秒（讓 register 先把它放進 job／行程群組），
+    /// 模擬 rustic abort 後留下 rclone：先等約 1 秒（讓 register 先把它放進 job），
     /// 再在背景啟動一個繼承 stdout 的行程，然後自己結束。
     #[cfg(windows)]
     fn spawn_with_orphan() -> Child {
@@ -337,6 +338,8 @@ mod tests {
             .unwrap()
     }
 
+    /// 模擬 rustic abort 後留下 rclone：在背景啟動一個繼承 stdout 的行程，然後自己結束。
+    /// 行程群組自 spawn 起就存在，不必等 register。
     #[cfg(unix)]
     fn spawn_with_orphan() -> Child {
         command("sh")

@@ -4,11 +4,11 @@ use gpui_kit::component::button::*;
 use gpui_kit::component::*;
 use gpui_kit::*;
 
-use crate::disk_access::{self, SETTINGS_URL};
+use crate::disk_access::SETTINGS_URL;
 
-pub fn disk_access_section(cx: &App) -> Div {
+pub fn disk_access_section(granted: Option<bool>, cx: &App) -> Div {
     let theme = cx.theme();
-    let (status, color) = match disk_access::granted() {
+    let (status, color) = match granted {
         Some(true) => ("已授權", theme.foreground),
         Some(false) => ("尚未授權", theme.warning),
         None => ("無法判斷", theme.muted_foreground),

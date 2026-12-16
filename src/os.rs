@@ -8,7 +8,7 @@ pub enum Os {
 }
 
 impl Os {
-    /// 目前執行的平台。
+    /// 目前執行的平台。非 Windows 的主機一律視為 macOS（unix 分支依 macOS 行為撰寫，不支援 Linux）。
     pub const HOST: Os = if cfg!(windows) {
         Os::Windows
     } else {

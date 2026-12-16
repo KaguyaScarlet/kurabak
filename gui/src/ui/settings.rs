@@ -32,6 +32,9 @@ pub struct SettingsView {
     _updater: Subscription,
     /// rustic 偵測結果改變時重繪「rustic」區塊
     _rustic: Subscription,
+    /// 開啟設定頁時偵測一次的完整磁碟取用權限
+    #[cfg(target_os = "macos")]
+    disk_access: Option<bool>,
 }
 
 impl SettingsView {
@@ -55,6 +58,8 @@ impl SettingsView {
             tool_paths,
             _updater: cx.observe(&updater, |_, _, cx| cx.notify()),
             _rustic: cx.observe(&rustic, |_, _, cx| cx.notify()),
+            #[cfg(target_os = "macos")]
+            disk_access: crate::disk_access::granted(),
         }
     }
 
@@ -377,7 +382,10 @@ impl Render for SettingsView {
             .child(update_section)
             .child(rustic_section);
         #[cfg(target_os = "macos")]
-        let sections = sections.child(crate::ui::disk_access::disk_access_section(cx));
+        let sections = sections.child(crate::ui::disk_access::disk_access_section(
+            self.disk_access,
+            cx,
+        ));
 
         v_flex()
             .size_full()

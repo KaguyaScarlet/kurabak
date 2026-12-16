@@ -51,7 +51,7 @@ pub fn rclone_remotes(rclone_config: Option<&str>) -> Result<Vec<String>> {
     }
     let out = cmd
         .output()
-        .context("執行 rclone listremotes 失敗（rclone 不在 PATH 上？）")?;
+        .context("無法執行 rclone：請安裝 rclone，或於設定頁的「rclone 執行檔」指定位置")?;
     if !out.status.success() {
         bail!(
             "rclone listremotes 失敗：{}",

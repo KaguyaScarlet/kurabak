@@ -363,6 +363,7 @@ macOS（Apple Silicon）為支援平台，備份、維護、排程與執行紀�
 - 執行檔：設定頁的「rustic 執行檔」「rclone 執行檔」留空時自動偵測；子行程的 `PATH` 依序為設定的工具目錄、繼承的 `PATH`、
   常見安裝目錄（`/opt/homebrew/bin`、`/usr/local/bin`、`/opt/local/bin`、`~/.cargo/bin`），因此從 Finder 啟動也找得到 Homebrew 安裝的工具。
   若指定的路徑不存在，設定頁顯示「找不到」，不會改為搜尋。
+- 子行程各自在獨立的行程群組，在執行 `cargo run` 的終端機按 Ctrl-C 不會停止執行中的 rustic／rclone；請由選單列的「結束」或 Cmd+Q 結束（會一併結束它們）。
 - 本機 repo 路徑須以 `/` 開頭且不得含 `:`。
 - rclone 設定檔：`$XDG_CONFIG_HOME/rclone/rclone.conf` 或 `~/.config/rclone/rclone.conf`；僅當前者不存在而 `~/.rclone.conf` 存在時使用後者。
 - 備份 `~/Desktop`、`~/Documents` 等受保護目錄時，須在系統設定授予 Kurabak（或啟動它的終端機）「完整磁碟取用權限」；
