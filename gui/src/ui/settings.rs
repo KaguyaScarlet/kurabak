@@ -12,6 +12,7 @@ use crate::autostart;
 use crate::notify::telegram;
 use crate::settings::Telegram;
 use crate::ui::rustic_check::{home_warning, installed_text, latest_text};
+use crate::ui::tool_paths::ToolPathsView;
 use crate::ui::updater::{Status, Trigger, settings_text, solid_button};
 use crate::ui::{NavEvent, Screen};
 use crate::update;
@@ -26,6 +27,7 @@ pub struct SettingsView {
     /// 最近一次儲存或測試的結果：Ok 為成功訊息，Err 為失敗原因
     tg_status: Option<Result<String, String>>,
     tg_testing: bool,
+    tool_paths: Entity<ToolPathsView>,
     /// 更新狀態改變時重繪「檢查更新」按鈕
     _updater: Subscription,
     /// rustic 偵測結果改變時重繪「rustic」區塊
@@ -43,12 +45,14 @@ impl SettingsView {
         let tg_chat = cx.new(|cx| InputState::new(window, cx).default_value(tg.chat_id));
         let updater = cx.global::<AppState>().updater.clone();
         let rustic = cx.global::<AppState>().rustic.clone();
+        let tool_paths = cx.new(|cx| ToolPathsView::new(window, cx));
         Self {
             error: None,
             tg_token,
             tg_chat,
             tg_status: None,
             tg_testing: false,
+            tool_paths,
             _updater: cx.observe(&updater, |_, _, cx| cx.notify()),
             _rustic: cx.observe(&rustic, |_, _, cx| cx.notify()),
         }
@@ -342,6 +346,7 @@ impl Render for SettingsView {
                             .on_click(move |_, _, cx| rustic.update(cx, |r, cx| r.refresh(cx))),
                     ),
             )
+            .child(self.tool_paths.clone())
             .child(
                 h_flex()
                     .gap_3()

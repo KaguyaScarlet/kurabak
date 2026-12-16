@@ -6,6 +6,7 @@ use std::time::Duration;
 use gpui_kit::*;
 use kurabak_core::history;
 use kurabak_core::paths::Layout;
+use kurabak_core::tools::{self, ToolPaths};
 use smol::channel::Sender;
 
 use crate::Shell;
@@ -75,11 +76,6 @@ impl AppState {
             Ok(l) => (Some(l), None),
             Err(e) => (None, Some(format!("{e:#}"))),
         };
-        let ops = cx.new(|_| OpsState::new(layout.clone()));
-        let scheduler = match &primary {
-            Ok(_) => Ok(cx.new(|cx| Scheduler::new(layout.clone(), ops.clone(), cx))),
-            Err(e) => Err(e.clone()),
-        };
         let (settings, settings_error) = match layout.as_ref().map(|l| settings::load(l.root())) {
             Some(Ok(s)) => (s, None),
             Some(Err(e)) => {
@@ -88,6 +84,12 @@ impl AppState {
                 (Settings::default(), Some(msg))
             }
             None => (Settings::default(), None),
+        };
+        tools::configure(settings.tools.clone());
+        let ops = cx.new(|_| OpsState::new(layout.clone()));
+        let scheduler = match &primary {
+            Ok(_) => Ok(cx.new(|cx| Scheduler::new(layout.clone(), ops.clone(), cx))),
+            Err(e) => Err(e.clone()),
         };
         // 每次啟動都重寫，exe 搬動後登錄的路徑才會更新。讀不到設定時不知道使用者要不要啟用，不動登錄。
         let autostart_error = if primary.is_ok() && layout.is_some() && settings_error.is_none() {
@@ -193,6 +195,36 @@ pub fn set_telegram(telegram: Telegram, cx: &mut App) -> Result<(), String> {
         applog::line(&msg);
         msg
     })
+}
+
+/// 設定頁儲存 rustic、rclone 執行檔位置：有指定的先驗證，通過才存檔並套用到 core，
+/// 之後重新偵測 rustic。驗證或存檔失敗時不套用，原因回傳給畫面顯示。
+pub fn set_tool_paths(paths: ToolPaths, cx: &mut App) -> Result<(), String> {
+    if let Some(p) = &paths.rustic {
+        tools::check_rustic_path(p).map_err(|e| format!("rustic 執行檔：{e:#}"))?;
+    }
+    if let Some(p) = &paths.rclone {
+        tools::check_rclone_path(p).map_err(|e| format!("rclone 執行檔：{e:#}"))?;
+    }
+    let state = cx.global_mut::<AppState>();
+    if state.settings_error.is_some() {
+        return Err("設定檔無法讀取，本次設定將不會保存".to_string());
+    }
+    let Some(root) = state.layout.as_ref().map(|l| l.root().to_path_buf()) else {
+        return Err("找不到資料目錄，本次設定將不會保存".to_string());
+    };
+    let mut new = state.settings.clone();
+    new.tools = paths;
+    settings::save(&root, &new).map_err(|e| {
+        let msg = format!("無法儲存設定：{e:#}");
+        applog::line(&msg);
+        msg
+    })?;
+    tools::configure(new.tools.clone());
+    state.settings = new;
+    let rustic = state.rustic.clone();
+    rustic.update(cx, |r, cx| r.refresh(cx));
+    Ok(())
 }
 
 /// 建立工作列圖示並保存在 [`AppState`]。失敗時關閉視窗後就無法再叫出視窗，

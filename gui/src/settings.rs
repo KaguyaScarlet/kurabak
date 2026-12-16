@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
+use kurabak_core::tools::ToolPaths;
 use serde::{Deserialize, Serialize};
 
 const FILE: &str = "settings.toml";
@@ -18,6 +19,8 @@ pub struct Settings {
     pub dark_mode: bool,
     /// 備份、維護失敗時另送 Telegram 訊息。
     pub telegram: Telegram,
+    /// 設定頁指定的 rustic、rclone 執行檔位置；未指定的自動偵測。
+    pub tools: ToolPaths,
     /// 主視窗上次的大小；尚未記錄時為 `None`，以預設大小開啟。
     pub window: Option<WindowSize>,
 }
@@ -29,6 +32,7 @@ impl Default for Settings {
             close_hint_shown: false,
             dark_mode: false,
             telegram: Telegram::default(),
+            tools: ToolPaths::default(),
             window: None,
         }
     }
@@ -95,6 +99,7 @@ mod tests {
             close_hint_shown: false,
             dark_mode: false,
             telegram: Telegram::default(),
+            tools: ToolPaths::default(),
             window: None,
         };
         assert_eq!(load(root).unwrap(), default);
@@ -107,6 +112,10 @@ mod tests {
             telegram: Telegram {
                 bot_token: "123:abc".into(),
                 chat_id: "-100".into(),
+            },
+            tools: ToolPaths {
+                rustic: Some("/opt/x/rustic".into()),
+                rclone: Some("/opt/x/rclone".into()),
             },
             window: Some(WindowSize {
                 width: 1200.5,
@@ -127,6 +136,7 @@ mod tests {
                 close_hint_shown: true,
                 dark_mode: false,
                 telegram: Telegram::default(),
+                tools: ToolPaths::default(),
                 window: None,
             }
         );
@@ -139,5 +149,17 @@ mod tests {
             std::fs::read_to_string(root.join("settings.toml")).unwrap(),
             broken
         );
+    }
+
+    /// 失敗代表設定頁指定的執行檔位置存檔後讀不回來，或未指定時寫出多餘的欄位。
+    #[::core::prelude::v1::test]
+    fn tool_paths_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Settings::default();
+        s.tools.rustic = Some("/opt/x/rustic".into());
+        save(dir.path(), &s).unwrap();
+        assert_eq!(load(dir.path()).unwrap().tools, s.tools);
+        let text = toml::to_string_pretty(&Settings::default()).unwrap();
+        assert!(!text.contains("rustic ="), "{text}");
     }
 }
