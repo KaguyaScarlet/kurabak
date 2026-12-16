@@ -220,16 +220,42 @@ pub fn replace_text(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// rclone 設定檔的預設位置。
+/// rclone 設定檔的位置：`RCLONE_CONFIG` 優先，否則依平台套用 rclone 的預設規則。
 pub fn rclone_config_path() -> Option<PathBuf> {
     if let Some(v) = std::env::var_os("RCLONE_CONFIG") {
         return Some(PathBuf::from(v));
     }
-    // rclone 在 Windows 上讀 %APPDATA%\rclone\rclone.conf。
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        return Some(PathBuf::from(appdata).join("rclone").join("rclone.conf"));
+    default_rclone_config()
+}
+
+/// rclone 在 Windows 上讀 `%APPDATA%\rclone\rclone.conf`。
+#[cfg(windows)]
+fn default_rclone_config() -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA")?;
+    Some(PathBuf::from(appdata).join("rclone").join("rclone.conf"))
+}
+
+#[cfg(unix)]
+fn default_rclone_config() -> Option<PathBuf> {
+    let xdg = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    Some(unix_rclone_config(&std::env::home_dir()?, xdg.as_deref()))
+}
+
+/// 同 rclone `fs/config/config.go` 的 `makeConfigPath`：
+/// XDG（未設定則 `~/.config`）下的 `rclone/rclone.conf` 存在就用它；
+/// 否則 `~/.rclone.conf` 存在就用它；兩者皆無則取前者作為新檔位置。
+#[cfg(unix)]
+fn unix_rclone_config(home: &Path, xdg: Option<&Path>) -> PathBuf {
+    let config_home = xdg.map_or_else(|| home.join(".config"), Path::to_path_buf);
+    let primary = config_home.join("rclone").join("rclone.conf");
+    let legacy = home.join(".rclone.conf");
+    if !primary.exists() && legacy.exists() {
+        legacy
+    } else {
+        primary
     }
-    directories::BaseDirs::new().map(|d| d.config_dir().join("rclone").join("rclone.conf"))
 }
 
 /// Windows 上是 `%LOCALAPPDATA%\kurabak\data`。
@@ -254,6 +280,30 @@ fn default_rustic_config_dir() -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 失敗代表 macOS 上模板寫進 profile 的 RCLONE_CONFIG 不是 rclone 實際讀的檔案。
+    #[cfg(unix)]
+    #[test]
+    fn unix_rclone_config_follows_rclone() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        assert_eq!(
+            unix_rclone_config(h, None),
+            h.join(".config/rclone/rclone.conf")
+        );
+        assert_eq!(
+            unix_rclone_config(h, Some(Path::new("/x"))),
+            Path::new("/x/rclone/rclone.conf")
+        );
+        std::fs::write(h.join(".rclone.conf"), "").unwrap();
+        assert_eq!(unix_rclone_config(h, None), h.join(".rclone.conf"));
+        std::fs::create_dir_all(h.join(".config/rclone")).unwrap();
+        std::fs::write(h.join(".config/rclone/rclone.conf"), "").unwrap();
+        assert_eq!(
+            unix_rclone_config(h, None),
+            h.join(".config/rclone/rclone.conf")
+        );
+    }
 
     /// 失敗代表取代既有檔案後內容不對、行尾沒有轉成 LF，或暫存檔留在目錄裡。
     #[test]
