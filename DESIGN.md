@@ -360,7 +360,7 @@ GUI 的登入時啟動登錄值形如 `"C:\Tools\kurabak.exe" --background`，�
 | # | 風險 | 對策 |
 |---|---|---|
 | 1 | `-P` 指到不存在的檔案時 rustic 靜默使用預設值（§3.1） | 每個作業呼叫 rustic 前先驗證解析出的 toml 存在，不存在就中止 |
-| 2 | Windows 本機 repo 路徑用正斜線會被判成 scheme（§3.5） | 新增 job、init、檢查設定都檢查 `repository`：本機路徑必須是反斜線的絕對路徑 |
+| 2 | Windows 本機 repo 路徑用正斜線會被判成 scheme（§3.5） | 新增 job、init、檢查設定都檢查 `repository`：本機路徑在 Windows 必須是反斜線的絕對路徑；macOS 須以 `/` 開頭且不得含 `:` |
 | 3 | rustic 設定檔 `deny_unknown_fields`，舊版不認得新選項會直接報錯 | 版本檢查（`rustic --version` 低於 `MIN_RUSTIC_VERSION` 就警告） |
 | 4 | 模板或手改寫錯欄位名，要到執行才發現 | 測試對每份模板都用 `RusticConfig` 反序列化驗證（§14）；手改由檢查設定跑 `rustic show-config` 抓（§9） |
 | 5 | 密碼檔被覆蓋 = 既有 repo 永久打不開 | `init` 偵測到既有密碼檔一律保留不動，提示改用 `rustic key add` |

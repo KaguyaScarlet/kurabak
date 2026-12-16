@@ -21,8 +21,8 @@ rustic 負責備份本身，這個工具補上它沒有的部分：
 | 需要 | 說明 |
 |---|---|
 | `kurabak.exe` | 到 [Releases](../../releases) 下載，放到固定位置（例如 `C:\Tools\`）。也可以[自己編譯](#建置) |
-| [rustic](https://github.com/rustic-rs/rustic/releases) 0.11.4 以上 | 放進 `PATH`，或用環境變數 `KURABAK_RUSTIC_EXE` 指定位置 |
-| [rclone](https://rclone.org/downloads/) | 備份到 Google Drive 或其他雲端時需要，放進 `PATH`。備份到本機磁碟／NAS 不需要 |
+| [rustic](https://github.com/rustic-rs/rustic/releases) 0.11.4 以上 | 放進 `PATH`，或在設定頁的「rustic 執行檔」指定位置（留空則自動偵測） |
+| [rclone](https://rclone.org/downloads/) | 備份到 Google Drive 或其他雲端時需要，放進 `PATH`，或在設定頁的「rclone 執行檔」指定位置。備份到本機磁碟／NAS 不需要 |
 
 備份到雲端的話，先用 rclone 建好 remote（Google Drive 會開瀏覽器做 OAuth 授權）：
 
@@ -355,17 +355,32 @@ cargo test
 全專案格式化的 commit 列在 `.git-blame-ignore-revs`；本機執行一次
 `git config blame.ignoreRevsFile .git-blame-ignore-revs`，`git blame` 就會跳過它們。
 
-## 在非 Windows 平台開發
+## 在 macOS 上開發與使用
 
-工具的目標平台是 Windows，但核心邏輯（profile 檢查、模板、排程時間計算）
-不依賴平台，在 macOS 與 Linux 上都測得了。下面三個環境變數讓測試不必寫進
-真正的使用者目錄：
+macOS（Apple Silicon）為支援平台，備份、維護、排程與執行紀錄皆可使用。尚未支援：失敗通知、登入時啟動、自動更新、.app 打包與簽章
+（目前以 `cargo run -p kurabak` 或 `target/release/kurabak` 執行）。
+
+- 執行檔：設定頁的「rustic 執行檔」「rclone 執行檔」留空時自動偵測；子行程的 `PATH` 依序為設定的工具目錄、繼承的 `PATH`、
+  常見安裝目錄（`/opt/homebrew/bin`、`/usr/local/bin`、`/opt/local/bin`、`~/.cargo/bin`），因此從 Finder 啟動也找得到 Homebrew 安裝的工具。
+  若指定的路徑不存在，設定頁顯示「找不到」，不會改為搜尋。
+- 本機 repo 路徑須以 `/` 開頭且不得含 `:`。
+- rclone 設定檔：`$XDG_CONFIG_HOME/rclone/rclone.conf` 或 `~/.config/rclone/rclone.conf`；僅當前者不存在而 `~/.rclone.conf` 存在時使用後者。
+- 備份 `~/Desktop`、`~/Documents` 等受保護目錄時，須在系統設定授予 Kurabak（或啟動它的終端機）「完整磁碟取用權限」；
+  設定頁有該權限的狀態區塊，讀取失敗或略過且原因為「Operation not permitted」時會說明。
+- iCloud Drive 啟用「最佳化 Mac 儲存空間」時，檔案可能僅存於雲端，首次備份會觸發大量下載。
+- 驗收時以下列指令模擬從 Finder 啟動（最小環境）：
+
+```
+env -i HOME="$HOME" USER="$USER" PATH=/usr/bin:/bin:/usr/sbin:/sbin target/release/kurabak
+```
+
+核心邏輯（profile 檢查、模板、排程時間計算）不依賴平台，測試在 macOS 與 Linux 上都能執行。
+測試以 `tools::configure`（`src/test_support.rs`）指向假的 rustic，不依賴環境變數。下面兩個環境變數讓測試不必寫進真正的使用者目錄：
 
 | 環境變數 | 覆寫 |
 |---|---|
 | `KURABAK_ROOT` | 工作根目錄（預設 `%LOCALAPPDATA%\kurabak\data`，macOS 為 `~/Library/Application Support/kurabak`）。指到使用者目錄之外時，密碼檔的存取權限要自己管 |
 | `KURABAK_RUSTIC_CONFIG_DIR` | rustic 設定檔目錄（預設與 rustic 自己的第一順位搜尋目錄相同） |
-| `KURABAK_RUSTIC_EXE` | rustic 執行檔位置（預設走 PATH） |
 
 library 的 Windows 專屬部分（子行程的 Job Object、隱藏主控台）要靠交叉編譯檢查：
 
@@ -378,8 +393,7 @@ cargo check --target x86_64-pc-windows-msvc --lib
 需要 C 工具鏈才能為 Windows 目標建置。出貨的 exe 不含它，`--lib` 通過就夠。
 
 GUI crate（`kurabak`）的建置腳本會編譯 GPUI，在 macOS 上無法交叉編譯到 Windows，只有 CI 會建置 Windows 版。
-GUI 在 macOS 上開發時用 `cargo run -p kurabak`：工作列圖示（選單列）與內建排程照常運作；
-「登入時啟動」顯示「此平台不支援」並停用，失敗通知只寫進 `gui.log`。
+macOS 上「登入時啟動」顯示「此平台不支援」並停用，失敗通知只寫進 `gui.log`；工作列圖示（選單列）與內建排程照常運作。
 
 ## 尚未實測的部分
 
