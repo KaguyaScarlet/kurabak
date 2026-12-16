@@ -68,6 +68,21 @@ const ADV_FIELDS: [(AdvField, &str, &str); 5] = [
     ),
 ];
 
+/// 來源路徑輸入欄的範例。
+#[cfg(windows)]
+fn source_placeholder() -> String {
+    r"例如 D:\ 或 D:\Photos".into()
+}
+
+/// 來源路徑輸入欄的範例。
+#[cfg(unix)]
+fn source_placeholder() -> String {
+    let home = std::env::home_dir()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "/Users/<使用者>".into());
+    format!("例如 {home}/Documents 或 /Volumes/Photos")
+}
+
 fn adv_text(f: &AdvancedForm, k: AdvField) -> &str {
     match k {
         AdvField::ChunkSize => &f.chunk_size,
@@ -354,7 +369,7 @@ impl WizardView {
     fn add_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.next_source_id;
         self.next_source_id += 1;
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(r"例如 D:\ 或 D:\Photos"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(source_placeholder()));
         let sub = cx.subscribe(&input, move |this, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
                 this.check_source(id, cx);

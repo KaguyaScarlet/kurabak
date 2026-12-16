@@ -23,6 +23,7 @@ use crate::model::overview::{
 };
 use crate::model::progress::BackupProgress;
 use crate::rustic_version::DOWNLOAD_PAGE;
+use crate::tray::TRAY_NAME;
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel, error_panel};
 use crate::ui::grid::{backup_grid, grid_width, legend, tone_color};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
@@ -330,7 +331,7 @@ impl Overview {
                 .try_global::<AppState>()
                 .and_then(|s| s.tray_error.clone())
         {
-            let text = format!("無法建立工作列圖示：{err}");
+            let text = format!("無法建立{TRAY_NAME}：{err}");
             self.tray_error_view = Some(compact_error_panel(&text, cx));
         }
         // 同上，設定檔只在啟動時讀取。

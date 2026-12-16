@@ -13,6 +13,12 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 
 use crate::{app, applog};
 
+/// 畫面文字中本平台圖示的名稱。
+#[cfg(windows)]
+pub const TRAY_NAME: &str = "工作列圖示";
+#[cfg(unix)]
+pub const TRAY_NAME: &str = "選單列圖示";
+
 const ICON_PNG: &[u8] = include_bytes!("../assets/tray.png");
 const OPEN_ID: &str = "open";
 const QUIT_ID: &str = "quit";

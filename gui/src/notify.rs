@@ -6,10 +6,13 @@ pub mod telegram;
 use jiff::civil::DateTime;
 use kurabak_core::history::{TaskKind, TaskRecord};
 
+use crate::tray::TRAY_NAME;
 use crate::ui::ops::OpKind;
 
 pub const CLOSE_HINT_TITLE: &str = "Kurabak 仍在背景執行";
-pub const CLOSE_HINT_BODY: &str = "排程將照常執行。如需結束程式，請使用工作列圖示的「結束」。";
+pub fn close_hint_body() -> String {
+    format!("排程將照常執行。如需結束程式，請使用{TRAY_NAME}的「結束」。")
+}
 
 /// 與 lib 的 `history::TIME_FORMAT` 相同（lib 未公開）。
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
@@ -140,6 +143,12 @@ mod tests {
     use super::*;
     use jiff::civil::datetime;
     use kurabak_core::history::TaskResult;
+
+    /// 失敗代表關閉視窗的提示指向本平台不存在的圖示位置。
+    #[::core::prelude::v1::test]
+    fn close_hint_names_platform_tray() {
+        assert!(close_hint_body().contains(crate::tray::TRAY_NAME));
+    }
 
     fn rec(kind: TaskKind, started: &str, reason: Option<&str>, error: Option<&str>) -> TaskRecord {
         TaskRecord {

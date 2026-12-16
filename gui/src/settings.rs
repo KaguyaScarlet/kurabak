@@ -11,7 +11,7 @@ const FILE: &str = "settings.toml";
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(default)]
 pub struct Settings {
-    /// 登入 Windows 時自動啟動 GUI（只在背景執行，不開視窗）。
+    /// 登入時自動啟動 GUI（只在背景執行，不開視窗）。
     pub autostart: bool,
     /// 已提示過「關閉視窗後程式仍在背景執行」。
     pub close_hint_shown: bool,

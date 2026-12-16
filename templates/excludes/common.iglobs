@@ -26,11 +26,22 @@
 !**/Windows/SoftwareDistribution/Download
 !**/Windows/Prefetch
 
+# ── macOS 系統檔 ──
+!**/.DS_Store
+!**/.Trashes
+!**/.Trash
+!**/.Spotlight-V100
+!**/.fseventsd
+!**/.DocumentRevisions-V100
+!**/.TemporaryItems
+!**/Library/Caches
+!**/Library/Logs
+!**/.MobileBackups
+
 # ── 每個目錄都可能出現的殼層產物 ──
 !**/Thumbs.db
 !**/ehthumbs.db
 !**/desktop.ini
-!**/.DS_Store
 
 # ── 暫存與當機傾印 ──
 !**/*.tmp

@@ -338,7 +338,7 @@ pub fn close_hint(cx: &mut App) {
     if cx.global::<AppState>().settings.close_hint_shown {
         return;
     }
-    if let Err(e) = notify::show(notify::CLOSE_HINT_TITLE, notify::CLOSE_HINT_BODY, None) {
+    if let Err(e) = notify::show(notify::CLOSE_HINT_TITLE, &notify::close_hint_body(), None) {
         applog::line(&format!("無法顯示關閉視窗的提示：{e:#}"));
         return;
     }

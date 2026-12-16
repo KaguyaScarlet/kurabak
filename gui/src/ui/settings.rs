@@ -198,9 +198,11 @@ impl Render for SettingsView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Telegram 通知"),
             )
-            .child(div().text_color(muted).child(
-                "備份或維護失敗時，除 Windows 通知外另傳送 Telegram 訊息。兩欄皆留空即停用。",
-            ))
+            .child(
+                div()
+                    .text_color(muted)
+                    .child("備份或維護失敗時另傳送 Telegram 訊息。兩欄皆留空即停用。"),
+            )
             .child(field("Bot Token", Input::new(&self.tg_token).mask_toggle()))
             .child(field("Chat ID", Input::new(&self.tg_chat)))
             .child(

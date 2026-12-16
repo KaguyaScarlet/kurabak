@@ -32,7 +32,7 @@ iglob-files = [
 # 以下四項決定父快照比對的行為。改動任一項會讓下一次備份找不到可比對的父快照，
 # 而必須重讀全部來源（DESIGN.md §15 階段 4）。
 #
-# ignore-inode：Windows 的檔案索引在磁碟重組或複製後會變，拿它判斷檔案未變更會誤判。
+# ignore-inode：檔案經複製、還原或磁碟重組後，inode（Windows 為檔案索引）會變，拿它判斷檔案未變更會誤判。
 ignore-inode = true
 # ignore-ctime：ctime 變了就重讀。保留這道檢查，它抓得到只改 metadata 的情況。
 ignore-ctime = false
