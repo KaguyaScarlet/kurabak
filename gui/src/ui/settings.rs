@@ -394,20 +394,27 @@ impl Render for SettingsView {
             .text_sm()
             .child(bar)
             .child(
-                sections
-                    .when_some(load_error, |v, e| {
-                        v.child(
-                            div()
-                                .text_color(danger)
-                                .child(format!("設定檔無法讀取：{e}")),
-                        )
-                    })
-                    .when_some(startup_error, |v, e| {
-                        v.child(div().text_color(danger).child(e))
-                    })
-                    .when_some(self.error.clone(), |v, e| {
-                        v.child(div().text_color(danger).child(e))
-                    }),
+                div()
+                    .id("settings-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(
+                        sections
+                            .when_some(load_error, |v, e| {
+                                v.child(
+                                    div()
+                                        .text_color(danger)
+                                        .child(format!("設定檔無法讀取：{e}")),
+                                )
+                            })
+                            .when_some(startup_error, |v, e| {
+                                v.child(div().text_color(danger).child(e))
+                            })
+                            .when_some(self.error.clone(), |v, e| {
+                                v.child(div().text_color(danger).child(e))
+                            }),
+                    ),
             )
     }
 }
