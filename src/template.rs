@@ -183,7 +183,8 @@ pub fn install_excludes(dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::profile::{check_repository, validate_iglobs, Profile};
+    use crate::os::Os;
+    use crate::profile::{check_repository_for, validate_iglobs, Profile};
 
     fn vars(t: &Template) -> Vars {
         let local = !t.needs_remote();
@@ -215,7 +216,7 @@ mod tests {
             p.check_labels("d-drive").unwrap();
             p.check_password_file(&v.layout.job("d-drive").password_file())
                 .unwrap();
-            check_repository(p.repository().unwrap()).unwrap();
+            check_repository_for(p.repository().unwrap(), Os::Windows).unwrap();
             assert_eq!(p.sources(), v.sources, "模板 {}", t.name);
 
             let helper = v.render(t.helper).unwrap();

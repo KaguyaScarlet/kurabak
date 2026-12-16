@@ -4,6 +4,7 @@
 
 pub mod history;
 pub mod job;
+pub mod os;
 pub mod paths;
 pub mod process;
 pub mod profile;

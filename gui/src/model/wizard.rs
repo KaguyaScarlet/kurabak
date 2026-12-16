@@ -260,7 +260,7 @@ pub fn new_job(
 mod tests {
     use super::*;
     use kurabak_core::job::Schedule;
-    use kurabak_core::verbs::new::default_maintain;
+    use kurabak_core::verbs::new::{default_maintain, default_repo_path};
 
     /// 失敗代表精靈產出的排程跟原排程不同，或錯誤輸入被接受。
     #[test]
@@ -355,8 +355,7 @@ mod tests {
         assert_eq!(f.to_schedule().unwrap().to_string(), "daily 03:00");
     }
 
-    /// 失敗代表合法的輸入被擋下、本機 repo 路徑沒跑 `check_repository`（相對路徑或 init 會拒絕的
-    /// POSIX 路徑被接受），
+    /// 失敗代表合法的輸入被擋下、本機 repo 路徑沒跑 `check_repository`（相對路徑被接受），
     /// 不合法的 job 名稱被接受，或交給 `create_job` 的值留著空白列、空白與 remote 結尾的 `:`，
     /// 或沒帶上進階區給的 init 與 max-unused。
     #[test]
@@ -365,7 +364,7 @@ mod tests {
             name: "d-drive".into(),
             sources: vec![" D:\\ ".into(), "".into()],
             remote: "gdrive:".into(),
-            repo_path: r"E:\rustic\d-drive".into(),
+            repo_path: default_repo_path(Template::find("local").unwrap(), "d-drive"),
             repo: RepoChoice::New,
         };
         assert_eq!(validate_basics(&b, false, true, &["other".into()]), vec![]);
@@ -377,8 +376,6 @@ mod tests {
             errs.iter().map(|e| e.0).collect::<Vec<_>>(),
             vec![Field::RepoPath]
         );
-        b.repo_path = "/mnt/backup/d-drive".into();
-        assert_eq!(validate_basics(&b, false, true, &[])[0].0, Field::RepoPath);
         assert_eq!(validate_basics(&b, true, false, &[]), vec![]);
         b.repo_path = "  ".into();
         assert_eq!(validate_basics(&b, true, false, &[])[0].0, Field::RepoPath);

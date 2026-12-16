@@ -14,7 +14,9 @@ use gpui_kit::*;
 use jiff::civil::DateTime;
 use kurabak_core::history::TaskKind;
 use kurabak_core::job::{Every, Schedule, TimeOfDay};
+use kurabak_core::os::Os;
 use kurabak_core::paths::Layout;
+use kurabak_core::profile::example_local_repo;
 use kurabak_core::template::{TEMPLATES, Template};
 use kurabak_core::verbs::new::{
     Created, create_job, default_maintain, default_repo_path, suggest_backup_time,
@@ -948,9 +950,12 @@ impl WizardView {
         let muted = cx.theme().muted_foreground;
         let t = self.template();
         let repo_help = if t.needs_remote() {
-            "rclone remote 上的位置。若沿用既有 repo，請填入既有的值。"
+            "rclone remote 上的位置。若沿用既有 repo，請填入既有的值。".to_string()
         } else {
-            r"本機或 NAS 的絕對路徑，例如 E:\rustic\<名稱>。若沿用既有 repo，請填入既有的值。"
+            format!(
+                "本機或 NAS 的絕對路徑，例如 {}。若沿用既有 repo，請填入既有的值。",
+                example_local_repo(Os::HOST, "<名稱>")
+            )
         };
         let choice = RadioGroup::horizontal("repo-choice")
             .child(Radio::new("repo-new").label("建立新的 repository"))

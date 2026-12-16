@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
 
+use crate::os::Os;
+
 pub struct Profile {
     pub path: PathBuf,
     value: toml::Table,
@@ -228,28 +230,54 @@ fn same_path(a: &str, b: &Path) -> bool {
     norm(a) == norm(&b.to_string_lossy())
 }
 
-/// repository 字串不可掉進 rustic 判定本機路徑的陷阱（DESIGN.md §3.5、§13 防護 2）。
-///
-/// rustic 判定本機路徑的條件是「冒號前只有一個字元，且整個字串不含正斜線」，
-/// 否則就把冒號前的部分當 scheme。`C:/rustic/repo` 因此會被判成 scheme "C" 而失敗
-/// （rustic_backend 0.7.0 util.rs 的 location_to_type_and_path，該 case 在它的測試裡
-/// 標了 #[should_panic]）。沒有碟符的相對路徑則會把 repo 建在排程行程的當前目錄下。
+/// repository 字串不可掉進 rustic 判定本機路徑的陷阱（DESIGN.md §3.5、§13 防護 2），以執行平台的規則檢查。
 pub fn check_repository(repo: &str) -> Result<()> {
+    check_repository_for(repo, Os::HOST)
+}
+
+/// 依 `os` 檢查 repository 字串。
+///
+/// rustic_backend 0.7.0 util.rs 的 location_to_type_and_path：
+/// - Windows：判定本機路徑的條件是「冒號前只有一個字元，且整個字串不含正斜線」，
+///   否則就把冒號前的部分當 scheme。`C:/rustic/repo` 因此會被判成 scheme "C" 而失敗
+///   （該 case 在它的測試裡標了 #[should_panic]）。
+/// - 非 Windows：以 `/` 開頭者為本機路徑，其餘含 `:` 者把冒號前當 scheme；
+///   不含 `:` 的相對路徑與 `~` 開頭的路徑都當成本機路徑，`~` 不會展開。
+///
+/// 沒有絕對路徑的相對 repo 會建在排程行程的當前目錄下。
+pub fn check_repository_for(repo: &str, os: Os) -> Result<()> {
+    if os == Os::Macos && repo.starts_with('/') {
+        if repo.contains(':') {
+            bail!("本機 repo 路徑 {repo:?} 含冒號，rustic 會把冒號前的部分當成 scheme。");
+        }
+        return Ok(());
+    }
     if let Some((scheme, _)) = repo.split_once(':') {
         if scheme.len() > 1 {
             return Ok(());
         }
     }
-    if repo.contains('/') {
-        bail!("本機 repo 路徑 {repo:?} 含正斜線，rustic 會把碟符當成 scheme。請改用反斜線。");
+    if os == Os::Windows {
+        if repo.contains('/') {
+            bail!("本機 repo 路徑 {repo:?} 含正斜線，rustic 會把碟符當成 scheme。請改用反斜線。");
+        }
+        if is_absolute_windows_path(repo) {
+            return Ok(());
+        }
     }
-    if !is_absolute_windows_path(repo) {
-        bail!(
-            "本機 repo 路徑 {repo:?} 不是絕對路徑，repo 會建在啟動行程的當前目錄下。\n\
-             請寫成 'E:\\rustic\\<name>' 這種形式。"
-        );
+    bail!(
+        "本機 repo 路徑 {repo:?} 不是絕對路徑，repo 會建在啟動行程的當前目錄下。\n\
+         請寫成 '{}' 這種形式。",
+        example_local_repo(os, "<name>")
+    );
+}
+
+/// 本機 repo 路徑的範例。
+pub fn example_local_repo(os: Os, name: &str) -> String {
+    match os {
+        Os::Windows => format!(r"E:\rustic\{name}"),
+        Os::Macos => format!("/Volumes/Backup/rustic/{name}"),
     }
-    Ok(())
 }
 
 /// 碟符開頭（`C:\…`）或 UNC（`\\server\share`）。
@@ -419,15 +447,17 @@ keep-last = 3
     /// `C:/rustic/repo` 會被 rustic 判成 scheme "C"。
     #[test]
     fn local_repository_with_forward_slashes_is_rejected() {
-        assert!(check_repository("E:/backups/usb").is_err());
-        check_repository(r"E:\backups\usb").unwrap();
-        check_repository(r"\\nas\backup\usb").unwrap();
+        assert!(check_repository_for("E:/backups/usb", Os::Windows).is_err());
+        check_repository_for(r"E:\backups\usb", Os::Windows).unwrap();
+        check_repository_for(r"\\nas\backup\usb", Os::Windows).unwrap();
     }
 
     /// 相對路徑的 repo 會建在啟動行程的當前目錄下 —— 位置由「誰啟動它」決定。
     #[test]
     fn local_repository_must_be_absolute() {
-        let err = check_repository(r"rustic\usb").unwrap_err().to_string();
+        let err = check_repository_for(r"rustic\usb", Os::Windows)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("絕對路徑"), "{err}");
     }
 
@@ -439,8 +469,23 @@ keep-last = 3
             "opendal:s3",
             r"local:E:\x",
         ] {
-            check_repository(r).unwrap_or_else(|e| panic!("{r}: {e:#}"));
+            check_repository_for(r, Os::Windows).unwrap_or_else(|e| panic!("{r}: {e:#}"));
         }
+    }
+
+    /// 失敗代表 macOS 上合法的本機 repo 被擋下，或含 `:`、相對路徑、`~` 開頭的被放行
+    /// （rustic 會把冒號前當 scheme，`~` 不會展開）。
+    #[test]
+    fn macos_local_repository_rules() {
+        check_repository_for("/Volumes/Backup/rustic/x", Os::Macos).unwrap();
+        for bad in ["/Volumes/a:b", "rustic/x", "~/rustic/x", r"E:\rustic\x"] {
+            assert!(check_repository_for(bad, Os::Macos).is_err(), "{bad}");
+        }
+        check_repository_for("rclone:gdrive:rustic/x", Os::Macos).unwrap();
+        let err = check_repository_for("rustic/x", Os::Macos)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("/Volumes/Backup/rustic/"), "{err}");
     }
 
     #[test]

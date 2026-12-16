@@ -8,8 +8,9 @@ use std::path::PathBuf;
 use anyhow::{bail, Context, Result};
 
 use crate::job::{Every, InitParams, Job, JobEdit, Schedule, TimeOfDay};
+use crate::os::Os;
 use crate::paths::{write_text, Layout};
-use crate::profile::Profile;
+use crate::profile::{example_local_repo, Profile};
 use crate::template::{self, Template, Vars};
 
 /// `create_job` 的輸入。`remote` 對不需要 remote 的模板傳空字串。
@@ -88,12 +89,12 @@ pub fn create_job(layout: &Layout, job: &NewJob) -> Result<Created> {
     })
 }
 
-/// 預設 repo 路徑：本機模板 `E:\rustic\<name>`，其餘 `rustic/<name>`。
+/// 預設 repo 路徑：本機模板取執行平台的範例路徑（[`example_local_repo`]），其餘 `rustic/<name>`。
 pub fn default_repo_path(template: &Template, name: &str) -> String {
     if template.needs_remote() {
         format!("rustic/{name}")
     } else {
-        format!(r"E:\rustic\{name}")
+        example_local_repo(Os::HOST, name)
     }
 }
 
