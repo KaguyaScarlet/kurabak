@@ -321,7 +321,7 @@ profile 是使用者直接編輯的檔案。rustic 自己會擋掉打錯的欄�
 
 備份內部呼叫 `rustic -P C:\Users\<user>\AppData\Roaming\rustic\config\d-drive.toml ...`。代價是綁定到特定使用者的 profile 路徑；換使用者要把 profile 搬到新使用者的 `%APPDATA%\rustic\config\`。
 
-GUI 的登入時啟動登錄值形如 `"C:\Tools\kurabak.exe" --background`，每次啟動都改寫為目前 exe 的路徑，所以搬動 exe 後開啟一次即可。設計見 `docs/superpowers/specs/2026-11-10-gui-resident-scheduler-design.md`。
+GUI 的登入時啟動登錄值形如 `"C:\Tools\kurabak.exe" --background`，每次啟動都改寫為目前 exe 的路徑，所以搬動 exe 後開啟一次即可。macOS 上對應的是 `~/Library/LaunchAgents/io.github.kaguyascarlet.kurabak.plist`（`RunAtLoad`，不設 `KeepAlive`），同樣每次啟動改寫。設計見 `docs/superpowers/specs/2026-11-10-gui-resident-scheduler-design.md`。
 
 ---
 

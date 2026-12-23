@@ -8,7 +8,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::{self, AppState};
-use crate::autostart;
 use crate::notify::telegram;
 use crate::settings::Telegram;
 use crate::ui::rustic_check::{home_warning, installed_text, latest_text};
@@ -130,8 +129,7 @@ impl Render for SettingsView {
         let startup_error = state.autostart_error.clone();
         let checked = state.settings.autostart;
         let dark = state.settings.dark_mode;
-        let supported = autostart::supported();
-        let disabled = !supported || load_error.is_some() || state.layout.is_none();
+        let disabled = load_error.is_some() || state.layout.is_none();
         let (danger, muted) = (cx.theme().danger, cx.theme().muted_foreground);
         let this = cx.entity();
 
@@ -167,10 +165,7 @@ impl Render for SettingsView {
                         let v = *v;
                         this.update(cx, |t, cx| t.toggle(v, cx));
                     }),
-            )
-            .when(!supported, |r| {
-                r.child(div().text_color(muted).child("此平台不支援"))
-            });
+            );
 
         let this = cx.entity();
         let dark_row = h_flex()
