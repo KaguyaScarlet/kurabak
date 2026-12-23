@@ -52,7 +52,7 @@
 | 16 | 手改的保護 | **「檢查設定」（`verbs::doctor`）與執行前檢查**，抓 rustic 不會報錯的手改錯誤 | 見 §9 |
 | 17 | perfolder 模式 | **刪除** | 不在使用場景；`layout` 這個維度會乘進精靈、模板與測試 |
 | 18 | 排程方式與執行身分 | **GUI 常駐工作列、自帶排程器，以登入使用者身分執行，不用 SYSTEM、不用 Windows 工作排程器**；只在登入且程式開著時備份，錯過的排程不補跑 | 不用 VSS 就不需要管理員權限；使用者只需要登入時備份，不需要服務。取代原先的工作排程器方案（logon type 的取捨見 §3.7）。設計見 `docs/superpowers/specs/2026-11-10-gui-resident-scheduler-design.md` |
-| 19 | 工具安裝方式 | **單一 exe，放哪都可以**；登入時啟動的登錄值在 GUI 每次啟動時改寫為目前 exe 的路徑 | 見 §10 |
+| 19 | 工具安裝方式 | **單一 exe，放哪都可以**；登入時啟動的登錄值在 GUI 每次啟動時改寫為目前 exe 的路徑。macOS 為 `Kurabak.dmg` 內的 `.app`，以固定的自簽憑證簽章 | 見 §10。macOS 依簽章憑證認定更新前後是同一個程式，憑證固定才能保留完整磁碟取用權限；設計見 `docs/superpowers/specs/2026-12-23-macos-app-bundle-design.md` |
 | 20 | 工作根目錄 `<root>` | **`%LOCALAPPDATA%\kurabak\data\`** | 使用者設定檔目錄預設只有本人讀得到，密碼檔不必另鎖 ACL；不用 Roaming 是因為 `cache\` 可達數 GB。見 §4、§10 |
 
 ---
@@ -137,7 +137,7 @@ GUI 常駐排程的效果等同 `INTERACTIVE_TOKEN`：使用者未登入時不�
 原則：**每個檔案只有一份**，位置各有理由。`%PROGRAMDATA%\rustic\config\` 與 `C:\Windows\System32\config\systemprofile\AppData\Roaming\rclone\` 兩個位置**完全不再使用**。
 
 ```
-<任意位置>\kurabak.exe    ← 工具本身，單一檔案
+<任意位置>\kurabak.exe    ← 工具本身，單一檔案（macOS：/Applications/Kurabak.app）
 rustic.exe                          ← PATH 上任何位置
 
 %LOCALAPPDATA%\kurabak\data\  ← 即 <root>，可用 KURABAK_ROOT 覆寫

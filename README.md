@@ -1,6 +1,6 @@
 # Kurabak
 
-Windows 上的 [rustic](https://rustic.cli.rs/) 備份工作管理工具，是單一的圖形介面程式（`kurabak.exe`）。
+Windows 與 macOS（Apple Silicon）上的 [rustic](https://rustic.cli.rs/) 備份工作管理工具，是單一的圖形介面程式。
 rustic 負責備份本身，這個工具補上它沒有的部分：
 
 - 建立備份任務的精靈，附帶調校過的模板（Google Drive、本機磁碟、其他 rclone remote）
@@ -21,6 +21,7 @@ rustic 負責備份本身，這個工具補上它沒有的部分：
 | 需要 | 說明 |
 |---|---|
 | `kurabak.exe` | 到 [Releases](../../releases) 下載，放到固定位置（例如 `C:\Tools\`）。也可以[自己編譯](#建置) |
+| `Kurabak.dmg`（macOS） | 到 [Releases](../../releases) 下載，見[在 Mac 上安裝](#在-mac-上安裝) |
 | [rustic](https://github.com/rustic-rs/rustic/releases) 0.11.4 以上 | 放進 `PATH`，或在設定頁的「rustic 執行檔」指定位置（留空則自動偵測） |
 | [rclone](https://rclone.org/downloads/) | 備份到 Google Drive 或其他雲端時需要，放進 `PATH`，或在設定頁的「rclone 執行檔」指定位置。備份到本機磁碟／NAS 不需要 |
 
@@ -31,9 +32,21 @@ rclone config          # 建立 remote，例如取名 gdrive
 rclone lsd gdrive:     # 列得出目錄就代表授權成功
 ```
 
+#### 在 Mac 上安裝
+
+需要 Apple Silicon 的 Mac。
+
+1. 開啟 `Kurabak.dmg`，將 Kurabak 拖進「應用程式」。直接從 DMG 或「下載項目」開啟時，不會登記登入時啟動。
+2. 從「應用程式」開啟 Kurabak。首次開啟會被 macOS 擋下，因為程式沒有經過 Apple 公證；
+   到「系統設定 › 隱私權與安全性」，在下方按「強制打開」。
+3. 在 Kurabak 設定頁的「完整磁碟取用權限」按「開啟系統設定」，加入並開啟 Kurabak，再重新啟動程式。
+   沒有這項權限時，「文件」「桌面」等位置的檔案會被略過。
+
+更新時先結束 Kurabak，再以新版 DMG 中的程式取代「應用程式」中的舊版。已授予的權限會保留。
+
 ### 2. 建立任務
 
-開啟 `kurabak.exe`，在總覽頁按「新增任務」，依精靈一步一步做完（選模板、基本資料、排程、確認並建立檔案、
+開啟 Kurabak，在總覽頁按「新增任務」，依精靈一步一步做完（選模板、基本資料、排程、確認並建立檔案、
 repository、離線保存）。精靈到「確認並建立檔案」才會寫入檔案。已經有別台機器 export 出來的備份包時，
 改按總覽頁的「匯入」（見[換新機器](#還原)）。
 
@@ -180,7 +193,7 @@ rclone 的輸出會轉發到 rustic 的 log 裡，所以 rustic 的等級要是 
 ## GUI
 
 GUI 是常駐工作列的程式：負責依排程自動備份與維護，也可以看狀態與還原檔案。到 GitHub Releases 下載
-`kurabak.exe`，放在任意位置雙擊即可。任務在 GUI 建立與管理
+`kurabak.exe`，放在任意位置雙擊即可（macOS 見[在 Mac 上安裝](#在-mac-上安裝)）。任務在 GUI 建立與管理
 （總覽頁「新增任務」、「匯入」，任務頁的檢查、改設定、離線保存、移除）。
 
 ### 常駐與排程
@@ -190,10 +203,12 @@ GUI 是常駐工作列的程式：負責依排程自動備份與維護，也可�
   不需要管理員權限。每次啟動都會重寫這個值，所以搬動 exe 之後開啟一次即可更新路徑。
   macOS 上改為寫入 `~/Library/LaunchAgents/io.github.kaguyascarlet.kurabak.plist`，同樣指向目前的執行檔並帶 `--background`，
   首次寫入時系統會通知「已加入背景項目」，可在「系統設定 › 一般 › 登入項目」看到。
+  下載後未移至「應用程式」就開啟時，macOS 可能從暫時路徑執行程式，此時不登記，設定頁顯示原因。
   使用者設定存放於 `<root>\settings.toml`。
 - **深色模式**：在「設定」畫面切換，立即生效，預設關閉。
 - **按 X 只是收到工作列**：視窗關閉後程式與排程繼續執行；第一次關閉時會跳出一次「仍在背景執行」的通知。
   工作列圖示左鍵或選單的「開啟」叫回視窗；要結束程式，從選單選「結束」。結束時若有任務正在執行，會先詢問，確認後中止。
+  macOS 上的圖示在選單列；Dock 圖示只在視窗開啟時出現。
 - **只開一個**：再開第二次 exe 不會有第二個圖示，只會叫出原本的視窗。這避免兩個排程器同時對同一個任務備份。
   單一實體以 `<root>\gui.lock` 與 `<root>\gui.port` 判斷；檢查失敗時顯示錯誤，確認後結束程式（登入時自動啟動則直接結束，原因記在 `gui.log`）。
 - **排程**：沿用各任務的 `kurabak.toml` 的 `backup`、`maintain`。程式約每 30 秒檢查一次，時間到就開始執行，
@@ -297,6 +312,7 @@ GUI 一律還原到你選的資料夾，不會直接還原回原位置。
   Release 頁面，「立即更新」（與頁腳「更新」相同）下載新版、比對 `kurabak.exe.sha256` 後替換 exe 並重新啟動。
 - 有備份、維護、建立備份包或還原正在執行時，下載完成後先詢問是否終止；取消則不更新。
 - 設定頁的「檢查更新」隨時手動查詢，結果（已是最新版本、失敗原因）顯示在按鈕旁。
+- macOS 尚無自動更新：按鈕顯示為「前往下載」，按下後開啟該版的 Release 頁面。
 - exe 所在資料夾必須可寫入（例如 `C:\Tools\`），否則更新失敗，頁腳顯示原因，舊版照常執行。
 
 ### GUI 的 log
@@ -323,7 +339,7 @@ GUI 自己的錯誤與操作記錄在 `<root>\gui.log`（root 預設 `%LOCALAPPD
 
 ## 建置
 
-不想自己編譯的話，可以到 GitHub Releases 下載 `kurabak.exe`（版本號更新後 push 到 `gui` 時由 CI 產生，見[發版](#發版)），
+不想自己編譯的話，可以到 GitHub Releases 下載 `kurabak.exe` 或 `Kurabak.dmg`（版本號更新後 push 到 `gui` 時由 CI 產生，見[發版](#發版)），
 或到 Actions 頁面下載任一次建置的 artifact。
 
 ```
@@ -334,14 +350,29 @@ cargo build --release --workspace
 
 交付形式是單一執行檔：模板與排除清單庫都以 `include_str!` 編進 exe，把它複製到任意固定位置就是全部的安裝步驟。
 
+在 Mac 上產生 `Kurabak.dmg`（輸出於 `target/release/bundle/dmg/`）：
+
+```
+cargo install cargo-bundle --version 0.12.0 --locked    # 只需一次
+script/bundle-mac.sh
+```
+
+首次執行會產生本機開發用的簽章憑證 `target/signing.p12`。macOS 依簽章憑證辨識程式，所以本機建置的版本與
+正式版的「完整磁碟取用權限」互不相通；`cargo clean` 刪除憑證後，本機版本也須重新授權。
+
 ## 發版
 
 把 `Cargo.toml` 與 `gui/Cargo.toml` 的 `version` 改成新版本號（兩者必須相同），commit 後 push 到 `gui`。
 
 CI 在 push 到 `gui` 時檢查版本號：還沒有對應的 `vX.Y.Z` tag，且測試與建置都通過，就建立該 tag 與 Release，
-附上 `kurabak.exe` 與 `kurabak.exe.sha256`。版本號沒變的 push 只跑測試與建置，不發佈。兩個 `Cargo.toml`
+附上 `kurabak.exe`、`kurabak.exe.sha256` 與 `Kurabak.dmg`。版本號沒變的 push 只跑測試與建置，不發佈。兩個 `Cargo.toml`
 版本不一致時 CI 失敗。已安裝的 GUI 從 `KaguyaScarlet/kurabak` 的 Releases 取得新版，repo 必須是這個名稱且公開，
 內建更新才查得到。
+
+`Kurabak.dmg` 以固定的自簽憑證簽章，存於 GitHub Actions secrets：`MACOS_SIGNING_P12`（`.p12` 的 base64）與
+`MACOS_SIGNING_PASSWORD`。secret 無法讀回，憑證與密碼須另外保存一份。`build.yml` 的
+`KURABAK_SIGNING_FINGERPRINT` 記錄憑證的 SHA-1，缺少憑證或不相符時 CI 失敗、不發佈。
+遺失憑證時只能換新並更新該值，所有 Mac 使用者須重新授予完整磁碟取用權限。
 
 ## 測試
 
@@ -359,8 +390,8 @@ cargo test
 
 ## 在 macOS 上開發與使用
 
-macOS（Apple Silicon）為支援平台，備份、維護、排程與執行紀錄皆可使用。尚未支援：失敗通知、自動更新、.app 打包與簽章
-（目前以 `cargo run -p kurabak` 或 `target/release/kurabak` 執行）。
+macOS（Apple Silicon）為支援平台，備份、維護、排程與執行紀錄皆可使用。尚未支援：失敗通知、自動更新、Apple 公證。
+開發時以 `cargo run -p kurabak` 執行。
 
 - 執行檔：設定頁的「rustic 執行檔」「rclone 執行檔」留空時自動偵測；子行程的 `PATH` 依序為設定的工具目錄、繼承的 `PATH`、
   常見安裝目錄（`/opt/homebrew/bin`、`/usr/local/bin`、`/opt/local/bin`、`~/.cargo/bin`），因此從 Finder 啟動也找得到 Homebrew 安裝的工具。
@@ -397,7 +428,8 @@ cargo check --target x86_64-pc-windows-msvc --lib
 
 GUI crate（`kurabak`）的建置腳本會編譯 GPUI，在 macOS 上無法交叉編譯到 Windows，只有 CI 會建置 Windows 版。
 macOS 上失敗通知只寫進 `gui.log`；工作列圖示（選單列）、登入時啟動與內建排程照常運作。
-從原始碼執行時，登入時啟動登記的是 `target/` 下的執行檔；不想登入時啟動開發版，請在設定頁關閉。
+從原始碼執行時，登入時啟動登記的是 `target/` 下的執行檔；不想登入時啟動開發版，請在設定頁關閉；
+重新開啟「應用程式」中的 Kurabak 會改回登記它。
 
 ## 尚未實測的部分
 
@@ -406,6 +438,6 @@ GUI 的下列部分只在 Windows 上才有作用，尚未在實機驗證：
 - 工作列圖示：左鍵與選單「開啟」「結束」，有任務執行時結束會先詢問。
 - 通知：備份或維護失敗的通知與點擊後進入執行紀錄頁；第一次關閉視窗的「仍在背景執行」提示。
 - 登入時啟動：登錄 `Run\kurabak` 的寫入與刪除、登入後只出現工作列圖示、不開視窗。
-  macOS 的 LaunchAgent 同樣尚未實測：登入後只出現選單列圖示，關閉開關後 plist 被刪除。
-- 內建更新：下載、替換 exe 與重新啟動（macOS 上「更新」顯示「此平台不支援自動更新」）。
+  macOS 的 LaunchAgent 同樣尚未實測：登出再登入後只出現選單列圖示，關閉開關後 plist 被刪除。
+- 內建更新：下載、替換 exe 與重新啟動。
 - 隱藏視窗後內建排程仍照常計時，以及睡眠醒來後的行為。
