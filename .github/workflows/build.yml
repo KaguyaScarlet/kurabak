@@ -50,7 +50,6 @@ jobs:
   build-macos:
     runs-on: macos-latest
     env:
-      KURABAK_SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
       # 簽章憑證的 SHA-1。憑證改變時，使用者須重新授予完整磁碟取用權限。
       KURABAK_SIGNING_FINGERPRINT: aad834bcd3ac53785034b5e89b604e212403d6d7
     steps:
@@ -58,6 +57,8 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo install cargo-bundle --version 0.12.0 --locked
+      # 先於寫入憑證，相依套件的建置腳本執行時讀不到憑證與密碼。
+      - run: cargo build --release --package kurabak
       - env:
           SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
         run: |
@@ -66,7 +67,9 @@ jobs:
           if [ -n "$SIGNING_P12" ]; then
             printf %s "$SIGNING_P12" | base64 --decode > target/signing.p12
           fi
-      - run: script/bundle-mac.sh
+      - env:
+          KURABAK_SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
+        run: script/bundle-mac.sh
       # rust-cache 於 job 結束時保存 target，憑證不得留在其中。
       - run: rm -f target/signing.p12
         if: always()
