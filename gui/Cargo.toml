@@ -4,6 +4,7 @@ version = "0.1.12"
 edition = "2024"
 rust-version = "1.89"
 publish = false
+description = "圍繞 rustic 自己的 profile 運作的備份工作管理工具"
 
 [dependencies]
 kurabak-core = { path = ".." }
@@ -40,3 +41,16 @@ tempfile = "3"
 [[test]]
 name = "tree_timing"
 harness = false
+
+# 路徑相對於執行 cargo bundle 的目錄（repo 根目錄），見 script/bundle-mac.sh
+[package.metadata.bundle]
+name = "Kurabak"
+identifier = "io.github.kaguyascarlet.kurabak"
+icon = ["gui/assets/icon.svg"]
+category = "public.app-category.utilities"
+apple_signing_p12 = "target/signing.p12"
+apple_signing_password_env = "KURABAK_SIGNING_PASSWORD"
+
+[package.metadata.bundle.osx]
+minimum_system_version = "11.0"
+info_plist_exts = ["gui/assets/macos/Info.plist.ext"]
