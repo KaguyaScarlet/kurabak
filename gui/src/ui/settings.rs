@@ -348,7 +348,6 @@ impl Render for SettingsView {
                             .on_click(move |_, _, cx| rustic.update(cx, |r, cx| r.refresh(cx))),
                     ),
             )
-            .child(self.tool_paths.clone())
             .child(
                 h_flex()
                     .gap_3()
@@ -366,7 +365,8 @@ impl Render for SettingsView {
                                 .on_click(move |_, _, cx| cx.open_url(&url)),
                         )
                     }),
-            );
+            )
+            .child(self.tool_paths.clone());
 
         let sections = v_flex()
             .p_3()
