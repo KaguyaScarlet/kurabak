@@ -430,9 +430,13 @@ fn main() {
             "GUI 啟動"
         });
     }
-    let application = gpui_kit::application()
+    let mut application = gpui_kit::application()
         .with_quit_mode(QuitMode::Explicit)
         .with_assets(gpui_kit::assets::Assets);
+    if background {
+        // macOS 上自啟動起就沒有 Dock 圖示；其他平台沒有作用。
+        application = application.with_windowing(WindowingRequest::Headless);
+    }
     application.on_reopen(app::show_main_window);
     application.run(move |cx| {
         gpui_kit::init(cx);
@@ -442,6 +446,7 @@ fn main() {
         let dark = state.settings.dark_mode;
         cx.set_global(state);
         theme::init(dark, cx);
+        app::hide_dock_icon_without_window(cx);
         app::install_tray(cx);
         app::install_notifications(cx);
         if let Some(wake) = wake {

@@ -405,6 +405,17 @@ pub fn save_window_size(new: WindowSize, cx: &mut App) {
     }
 }
 
+/// macOS 的 Dock 圖示只在有視窗時出現，沒有視窗時由選單列圖示操作；其他平台沒有作用。
+/// 開啟視窗時由 [`show_main_window`] 恢復。
+pub fn hide_dock_icon_without_window(cx: &mut App) {
+    cx.on_window_closed(|cx, _| {
+        if cx.windows().is_empty() {
+            cx.set_activation_policy(ActivationPolicy::Accessory);
+        }
+    })
+    .detach();
+}
+
 /// 有主視窗就叫到最上層，否則開一個新的。
 pub fn show_main_window(cx: &mut App) {
     if !cx.has_global::<AppState>() {
@@ -420,6 +431,8 @@ pub fn show_main_window(cx: &mut App) {
         return;
     }
     let saved = cx.global::<AppState>().settings.window;
+    // 必須先於 activate，否則 macOS 的選單列可能不出現（gpui 的 set_activation_policy 文件）。
+    cx.set_activation_policy(ActivationPolicy::Regular);
     let options = WindowOptions {
         window_bounds: Some(main_window_bounds(saved, cx)),
         titlebar: Some(TitlebarOptions {
@@ -438,7 +451,10 @@ pub fn show_main_window(cx: &mut App) {
             });
             cx.activate(true);
         }
-        Err(e) => applog::line(&format!("無法開啟主視窗：{e:#}")),
+        Err(e) => {
+            applog::line(&format!("無法開啟主視窗：{e:#}"));
+            cx.set_activation_policy(ActivationPolicy::Accessory);
+        }
     }
 }
 
