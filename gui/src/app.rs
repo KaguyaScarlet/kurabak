@@ -13,7 +13,7 @@ use crate::Shell;
 use crate::applog;
 use crate::autostart;
 use crate::instance::Primary;
-use crate::notify;
+use crate::notify::{self, Target};
 use crate::settings::{self, Settings, Telegram, WindowSize};
 use crate::theme;
 use crate::tray::{self, Tray};
@@ -243,22 +243,31 @@ pub fn install_tray(cx: &mut App) {
 /// 本程式執行的備份、維護失敗時發通知（設計 §3.3）。訂閱放在 App 層級，沒有開視窗時也會通知。
 /// 通知的點擊回呼可能在別的執行緒上執行，經 channel 回到 gpui 再開視窗。
 pub fn install_notifications(cx: &mut App) {
-    let (tx, rx) = smol::channel::unbounded::<Screen>();
+    let (tx, rx) = smol::channel::unbounded::<Target>();
+    notify::install(tx.clone(), cx);
     let ops = cx.global::<AppState>().ops.clone();
     cx.subscribe(&ops, move |_, ev: &OpsEvent, cx| {
         notify_failure(ev, &tx, cx)
     })
     .detach();
     cx.spawn(async move |cx| {
-        while let Ok(screen) = rx.recv().await {
+        while let Ok(target) = rx.recv().await {
             applog::line("點擊通知：開啟主視窗");
+            let screen = match target {
+                Target::Task { job, task } => Screen::Tasks {
+                    job: Some(job),
+                    select: Some(task),
+                    back: Back::Overview,
+                },
+                Target::Overview => Screen::Overview,
+            };
             cx.update(|cx| open_screen(screen, cx));
         }
     })
     .detach();
 }
 
-fn notify_failure(ev: &OpsEvent, tx: &Sender<Screen>, cx: &mut App) {
+fn notify_failure(ev: &OpsEvent, tx: &Sender<Target>, cx: &mut App) {
     let OpsEvent::Finished {
         job,
         kind,
@@ -286,21 +295,14 @@ fn notify_failure(ev: &OpsEvent, tx: &Sender<Screen>, cx: &mut App) {
     };
     let rec = notify::failed_task(&records, task_kind, *started);
     let (title, body) = notify::failure_toast(job, *kind, rec, err);
-    let screen = match rec {
-        Some(r) => Screen::Tasks {
-            job: Some(job.clone()),
-            select: Some(r.id.clone()),
-            back: Back::Overview,
+    let target = match rec {
+        Some(r) => Target::Task {
+            job: job.clone(),
+            task: r.id.clone(),
         },
-        None => Screen::Overview,
+        None => Target::Overview,
     };
-    let tx = tx.clone();
-    let on_click: Box<dyn FnOnce() + Send> = Box::new(move || {
-        if tx.try_send(screen).is_err() {
-            applog::line("點擊通知：程式正在結束，不開啟視窗");
-        }
-    });
-    if let Err(e) = notify::show(&title, &body, Some(on_click)) {
+    if let Err(e) = notify::show(&title, &body, Some((target, tx.clone())), cx) {
         applog::line(&format!("無法顯示通知「{title}」：{e:#}"));
     }
     let telegram = &cx.global::<AppState>().settings.telegram;
@@ -338,7 +340,12 @@ pub fn close_hint(cx: &mut App) {
     if cx.global::<AppState>().settings.close_hint_shown {
         return;
     }
-    if let Err(e) = notify::show(notify::CLOSE_HINT_TITLE, &notify::close_hint_body(), None) {
+    if let Err(e) = notify::show(
+        notify::CLOSE_HINT_TITLE,
+        &notify::close_hint_body(),
+        None,
+        cx,
+    ) {
         applog::line(&format!("無法顯示關閉視窗的提示：{e:#}"));
         return;
     }

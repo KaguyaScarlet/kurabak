@@ -1,11 +1,18 @@
 //! 通知：本程式執行的備份、維護失敗（設計 §3.3），以及第一次關閉主視窗的提示（設計 §3.1）。
-//! 失敗通知送往每個已啟用的管道：Windows 通知一律送，[`telegram`] 有設定才送。
+//! 失敗通知送往每個已啟用的管道：系統通知一律送，[`telegram`] 有設定才送。
 
+#[cfg_attr(windows, path = "windows.rs")]
+#[cfg_attr(unix, path = "unix.rs")]
+mod imp;
 pub mod telegram;
 
+use gpui_kit::App;
 use jiff::civil::DateTime;
 use kurabak_core::history::{TaskKind, TaskRecord};
+use serde::{Deserialize, Serialize};
+use smol::channel::Sender;
 
+use crate::applog;
 use crate::tray::TRAY_NAME;
 use crate::ui::ops::OpKind;
 
@@ -64,78 +71,59 @@ pub fn failure_toast(
     (format!("{job} {}失敗", kind.label()), body)
 }
 
-/// 顯示通知。`on_click` 在通知被點擊時呼叫，可能在別的執行緒上，不得直接操作 gpui。
-/// 非 Windows 平台只寫 `gui.log`。
+/// 點擊通知後開啟的畫面。
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Target {
+    /// 執行紀錄頁，選取 `task`（[`TaskRecord::id`]）。
+    Task {
+        job: String,
+        task: String,
+    },
+    Overview,
+}
+
+/// 程式啟動時呼叫一次，早於任何通知。
+pub fn install(clicks: Sender<Target>, cx: &mut App) {
+    imp::install(clicks, cx);
+}
+
+/// 顯示系統通知。`on_click` 為 None 時，點擊在 Windows 上沒有動作，在 macOS 上開啟總覽。
 pub fn show(
     title: &str,
     body: &str,
-    on_click: Option<Box<dyn FnOnce() + Send>>,
+    on_click: Option<(Target, Sender<Target>)>,
+    cx: &mut App,
 ) -> anyhow::Result<()> {
-    win::show(title, body, on_click)
+    imp::show(title, body, on_click, cx)
 }
 
-#[cfg(not(windows))]
-mod win {
-    pub fn show(
-        title: &str,
-        body: &str,
-        _on_click: Option<Box<dyn FnOnce() + Send>>,
-    ) -> anyhow::Result<()> {
-        crate::applog::line(&format!("通知（此平台不顯示）：{title}：{body}"));
-        Ok(())
+/// 可能在別的執行緒上呼叫，經 channel 回到 gpui。
+fn clicked(target: Target, clicks: &Sender<Target>) {
+    if clicks.try_send(target).is_err() {
+        applog::line("點擊通知：程式正在結束，不開啟視窗");
     }
 }
 
-#[cfg(windows)]
-mod win {
-    use std::sync::Mutex;
+/// macOS 通知的識別字，兼存點擊的目標：通知留在通知中心，點擊時程式可能已重新啟動。
+#[derive(Serialize, Deserialize)]
+struct Tag {
+    target: Target,
+    unique: String,
+}
 
-    use anyhow::Context as _;
-    use tauri_winrt_notification::Toast;
-    use winreg::RegKey;
-    use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
+#[cfg_attr(windows, allow(dead_code))] // 只有 unix 使用；測試涵蓋所有平台
+fn encode_tag(target: &Target, unique: &str) -> String {
+    let tag = Tag {
+        target: target.clone(),
+        unique: unique.to_owned(),
+    };
+    serde_json::to_string(&tag).expect("Tag 只含字串，必可序列化")
+}
 
-    use crate::applog;
-
-    /// 未封裝（unpackaged）的 exe 沒有 AUMID；在 HKCU 註冊後通知的來源顯示為 `DISPLAY_NAME`。
-    const APP_ID: &str = "kurabak";
-    const DISPLAY_NAME: &str = "Kurabak";
-
-    fn register() -> std::io::Result<()> {
-        let path = format!(r"Software\Classes\AppUserModelId\{APP_ID}");
-        let (key, _) =
-            RegKey::predef(HKEY_CURRENT_USER).create_subkey_with_flags(path, KEY_SET_VALUE)?;
-        key.set_value("DisplayName", &DISPLAY_NAME)
-    }
-
-    pub fn show(
-        title: &str,
-        body: &str,
-        on_click: Option<Box<dyn FnOnce() + Send>>,
-    ) -> anyhow::Result<()> {
-        let app_id = match register() {
-            Ok(()) => APP_ID,
-            Err(e) => {
-                applog::line(&format!(
-                    "通知：無法註冊 App ID，改用 PowerShell 的 App ID：{e}"
-                ));
-                Toast::POWERSHELL_APP_ID
-            }
-        };
-        let mut toast = Toast::new(app_id).title(title).text1(body);
-        if let Some(f) = on_click {
-            // on_activated 要求 Fn，回呼只需執行一次。
-            let f = Mutex::new(Some(f));
-            toast = toast.on_activated(move |_| {
-                let f = f.lock().ok().and_then(|mut g| g.take());
-                if let Some(f) = f {
-                    f();
-                }
-                Ok(())
-            });
-        }
-        toast.show().context("顯示 Windows 通知失敗")
-    }
+/// 無法解析時開啟總覽。
+#[cfg_attr(windows, allow(dead_code))] // 只有 unix 使用；測試涵蓋所有平台
+fn decode_tag(tag: &str) -> Target {
+    serde_json::from_str::<Tag>(tag).map_or(Target::Overview, |t| t.target)
 }
 
 #[cfg(test)]
@@ -233,6 +221,33 @@ mod tests {
                 "無法建立執行緒：oops".to_string()
             )
         );
+    }
+
+    /// 失敗代表點擊通知開啟的不是該次執行，或同一任務連續失敗時後一則取代前一則
+    /// （macOS 以 tag 辨識通知，相同即取代）。
+    #[::core::prelude::v1::test]
+    fn tag_round_trips_and_is_unique_per_notification() {
+        let task = Target::Task {
+            job: "d-drive".into(),
+            task: "backup-20261223-140000".into(),
+        };
+        for t in [task, Target::Overview] {
+            assert_eq!(decode_tag(&encode_tag(&t, "a")), t);
+            assert_ne!(encode_tag(&t, "a"), encode_tag(&t, "b"));
+        }
+    }
+
+    /// 失敗代表點擊其他版本留在通知中心的通知時，程式中止或沒有反應。
+    #[::core::prelude::v1::test]
+    fn unknown_tag_opens_overview() {
+        for tag in [
+            "",
+            "d-drive",
+            "{}",
+            r#"{"target":{"Job":"x"},"unique":"1"}"#,
+        ] {
+            assert_eq!(decode_tag(tag), Target::Overview, "{tag}");
+        }
     }
 
     /// 失敗代表 init、verify 等失敗也會發通知，或備份、維護失敗不通知。
