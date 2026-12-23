@@ -12,6 +12,24 @@ use crate::update::{self, Release};
 
 pub const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// 頁腳的更新按鈕。
+#[cfg(windows)]
+const FOOTER_UPDATE_LABEL: &str = "更新";
+#[cfg(unix)]
+const FOOTER_UPDATE_LABEL: &str = "前往下載";
+
+/// 設定頁新版區塊的更新按鈕。
+#[cfg(windows)]
+pub const SETTINGS_UPDATE_LABEL: &str = "立即更新";
+#[cfg(unix)]
+pub const SETTINGS_UPDATE_LABEL: &str = "前往下載";
+
+/// 設定頁新版區塊的說明。
+#[cfg(windows)]
+pub const UPDATE_HINT: &str = "更新後將自動重新啟動。";
+#[cfg(unix)]
+pub const UPDATE_HINT: &str = "請下載 Kurabak.dmg，結束 Kurabak 後取代「應用程式」中的舊版。";
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
     /// 啟動後尚未檢查完成。
@@ -110,19 +128,16 @@ impl Updater {
         cx.notify();
     }
 
-    /// 頁腳「更新」與設定頁「立即更新」：下載並驗證新版，有作業或還原時詢問，終止後替換 exe 並重新啟動。
+    /// 頁腳與設定頁的更新按鈕。macOS 上開啟該版的 Release 頁面，由使用者下載 DMG；
+    /// Windows 上下載並驗證新版，有作業或還原時詢問，終止後替換 exe 並重新啟動。
     /// 詢問放在驗證完成之後：還原不經 `OpsState`，凍結擋不住下載期間才開始的還原。
     pub fn start_update(&mut self, cx: &mut Context<Self>) {
         let release = match &self.status {
             Status::Available(r) | Status::UpdateFailed { release: r, .. } => r.clone(),
             _ => return,
         };
-        if cfg!(not(windows)) {
-            self.status = Status::UpdateFailed {
-                release,
-                reason: "此平台不支援自動更新".into(),
-            };
-            cx.notify();
+        if cfg!(unix) {
+            cx.open_url(&release.html_url);
             return;
         }
         let exe = match std::env::current_exe() {
@@ -440,7 +455,7 @@ pub fn render_footer(cx: &mut App) -> AnyElement {
             .when_some(action, |el, action| {
                 let updater = updater.clone();
                 el.child(match action {
-                    FooterAction::Update => solid("footer-update", "更新")
+                    FooterAction::Update => solid("footer-update", FOOTER_UPDATE_LABEL)
                         .on_click(move |_, _, cx| updater.update(cx, |u, cx| u.start_update(cx))),
                     FooterAction::Retry => {
                         solid("footer-retry", "重試").on_click(move |_, _, cx| {
