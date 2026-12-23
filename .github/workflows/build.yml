@@ -47,6 +47,34 @@ jobs:
           name: kurabak
           path: target/release/kurabak.exe
 
+  build-macos:
+    runs-on: macos-latest
+    env:
+      KURABAK_SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
+      # 簽章憑證的 SHA-1。憑證改變時，使用者須重新授予完整磁碟取用權限。
+      KURABAK_SIGNING_FINGERPRINT: aad834bcd3ac53785034b5e89b604e212403d6d7
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install cargo-bundle --version 0.12.0 --locked
+      - env:
+          SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
+        run: |
+          mkdir -p target
+          rm -f target/signing.p12
+          if [ -n "$SIGNING_P12" ]; then
+            printf %s "$SIGNING_P12" | base64 --decode > target/signing.p12
+          fi
+      - run: script/bundle-mac.sh
+      # rust-cache 於 job 結束時保存 target，憑證不得留在其中。
+      - run: rm -f target/signing.p12
+        if: always()
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kurabak-macos
+          path: target/release/bundle/dmg/Kurabak.dmg
+
   # 程式以 gui/Cargo.toml 的版本比較新舊；兩個 Cargo.toml 不一致時一律失敗。
   # 版本號尚無對應的 tag 即為新版。
   version:
@@ -74,13 +102,16 @@ jobs:
   # push 到 gui 且版本號是新的才發佈：建立 tag 與 Release。
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/gui' && needs.version.outputs.new == 'true'
-    needs: [fmt, test, test-macos, build, version]
+    needs: [fmt, test, test-macos, build, build-macos, version]
     runs-on: ubuntu-latest
     concurrency: release
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: kurabak
+      - uses: actions/download-artifact@v4
+        with:
+          name: kurabak-macos
       - run: sha256sum kurabak.exe > kurabak.exe.sha256
       - uses: softprops/action-gh-release@v2
         with:
@@ -89,3 +120,4 @@ jobs:
           files: |
             kurabak.exe
             kurabak.exe.sha256
+            Kurabak.dmg
