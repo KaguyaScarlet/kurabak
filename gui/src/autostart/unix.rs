@@ -2,12 +2,15 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 
-use anyhow::Context as _;
+use anyhow::{Context as _, bail};
 
 pub fn apply(enabled: bool) -> anyhow::Result<()> {
     let path = plist_path()?;
     if enabled {
         let exe = std::env::current_exe().context("無法取得執行檔路徑")?;
+        if super::is_translocated(&exe) {
+            bail!("請將 Kurabak 移至「應用程式」資料夾後重新開啟");
+        }
         let content = super::launch_agent_plist(&exe);
         // 內容相同就不寫：每次啟動都會呼叫，避免無謂改寫 launchd 監看的檔案。
         if fs::read(&path).is_ok_and(|old| old == content.as_bytes()) {

@@ -22,6 +22,13 @@ fn run_value(exe: &Path) -> String {
     format!("\"{}\" {}", exe.display(), crate::BACKGROUND_ARG)
 }
 
+/// macOS 從唯讀的隨機路徑執行未移動過的下載程式（App Translocation），該路徑在程式結束後即消失。
+#[cfg_attr(windows, allow(dead_code))] // 只有 unix 的 apply 使用；測試涵蓋所有平台
+fn is_translocated(exe: &Path) -> bool {
+    exe.components()
+        .any(|c| c.as_os_str() == "AppTranslocation")
+}
+
 /// LaunchAgent plist 的內容。`RunAtLoad` 讓登入時啟動一次；不設 `KeepAlive`，
 /// 使用者從選單列結束後不會被 launchd 重新啟動。
 #[cfg_attr(windows, allow(dead_code))] // 只有 unix 的 apply 使用；測試涵蓋所有平台
@@ -78,5 +85,19 @@ mod tests {
         ));
         assert!(plist.contains("<key>RunAtLoad</key>\n\t<true/>"));
         assert!(plist.contains("<string>io.github.kaguyascarlet.kurabak</string>"));
+    }
+
+    /// 失敗代表登入時啟動登記到 App Translocation 的暫時路徑（下次登入時程式不啟動），
+    /// 或安裝在正常位置時被誤判而無法啟用。
+    #[::core::prelude::v1::test]
+    fn translocated_path_is_detected() {
+        let t = |p: &str| is_translocated(Path::new(p));
+        assert!(t(
+            "/private/var/folders/x4/abc/T/AppTranslocation/0F1E-22/d/Kurabak.app/Contents/MacOS/kurabak"
+        ));
+        assert!(!t("/Applications/Kurabak.app/Contents/MacOS/kurabak"));
+        assert!(!t(
+            "/Users/a/AppTranslocation-notes/Kurabak.app/Contents/MacOS/kurabak"
+        ));
     }
 }
