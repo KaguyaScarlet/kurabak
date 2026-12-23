@@ -21,6 +21,7 @@ use std::rc::Rc;
 use app::AppState;
 use gpui_kit::*;
 use instance::Instance;
+use kurabak_core::os::Os;
 use kurabak_core::paths::Layout;
 use ui::export::ExportView;
 use ui::import::ImportView;
@@ -387,6 +388,13 @@ pub const UPDATED_ARG: &str = "--updated";
 const UPDATED_LOCK_ATTEMPTS: u32 = 100;
 const UPDATED_LOCK_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// 背景啟動時是否以 [`WindowingRequest::Headless`] 啟動，讓 macOS 自始不出現 Dock 圖示。
+/// 不得用於 Windows：gpui-pre-windows 0.3.14 `src/platform.rs` 的 `open_window` 在 Headless 下
+/// 一律失敗，登入時啟動後將無法開啟主視窗。
+fn starts_headless(background: bool, os: Os) -> bool {
+    background && os == Os::Macos
+}
+
 fn main() {
     let background = std::env::args().skip(1).any(|a| a == BACKGROUND_ARG);
     let updated = std::env::args().skip(1).any(|a| a == UPDATED_ARG);
@@ -433,8 +441,7 @@ fn main() {
     let mut application = gpui_kit::application()
         .with_quit_mode(QuitMode::Explicit)
         .with_assets(gpui_kit::assets::Assets);
-    if background {
-        // macOS 上自啟動起就沒有 Dock 圖示；其他平台沒有作用。
+    if starts_headless(background, Os::HOST) {
         application = application.with_windowing(WindowingRequest::Headless);
     }
     application.on_reopen(app::show_main_window);
@@ -512,6 +519,15 @@ impl Render for Blank {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 失敗代表 Windows 登入時啟動後無法開啟主視窗，或 macOS 背景啟動時出現 Dock 圖示。
+    #[::core::prelude::v1::test]
+    fn only_macos_background_start_is_headless() {
+        assert!(!starts_headless(true, Os::Windows));
+        assert!(starts_headless(true, Os::Macos));
+        assert!(!starts_headless(false, Os::Windows));
+        assert!(!starts_headless(false, Os::Macos));
+    }
 
     /// 失敗代表有作業或還原進行中時結束程式不會先確認就中止它們，
     /// 或作業進行中關閉視窗仍被擋下（作業應在背景照常執行），或還原進行中可以直接關閉視窗。

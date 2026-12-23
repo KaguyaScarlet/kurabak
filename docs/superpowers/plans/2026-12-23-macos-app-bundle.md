@@ -206,7 +206,8 @@ Expected: 3 passed
 - `show_main_window`：開啟新視窗**之前**設為 `ActivationPolicy::Regular`；既有的 `cx.activate(true)` 在其後，符合 gpui 文件的順序。開啟視窗失敗時設回 `Accessory`。
 - `main`：以 `cx.on_window_closed` 註冊，`cx.windows()` 為空時設為 `Accessory`；`Subscription` 以 `.detach()` 保留。
 - 背景啟動：以 `with_windowing(WindowingRequest::Headless)` 建立 application，避免 Dock 圖示在啟動時閃現。
-  gpui 文件說明它在 macOS 等同 `Accessory`，在 Windows 沒有作用。只在 `background` 為真時設定。
+  只在 macOS 且 `background` 為真時設定：gpui 文件說其他平台沒有作用，但 gpui-pre-windows 0.3.14 在 Headless 下
+  拒絕開啟視窗（`src/platform.rs` 的 `open_window`）。
 - `show_error_and_quit` 維持預設的 `Regular`。
 
 此行為取決於視窗系統，沒有單元測試，由 Step 3、4 驗證。
