@@ -5200,11 +5200,15 @@ name = "kurabak"
 version = "0.1.13"
 dependencies = [
  "anyhow",
+ "block2 0.6.2",
  "embed-resource",
  "gethostname",
  "gpui-kit",
  "jiff 1.0.3",
  "kurabak-core",
+ "objc2 0.6.4",
+ "objc2-foundation 0.3.2",
+ "objc2-user-notifications",
  "png 0.18.1",
  "self-replace",
  "semver",

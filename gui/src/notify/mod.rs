@@ -4,6 +4,8 @@
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(unix, path = "unix.rs")]
 mod imp;
+#[cfg(target_os = "macos")]
+pub mod permission;
 pub mod telegram;
 
 use gpui_kit::App;

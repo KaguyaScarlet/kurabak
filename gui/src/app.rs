@@ -457,6 +457,9 @@ pub fn show_main_window(cx: &mut App) {
                 shell: shell.downgrade(),
             });
             cx.activate(true);
+            // 尚未回答時送出的通知不會顯示，所以早於任何失敗就請求。
+            #[cfg(target_os = "macos")]
+            notify::permission::request_once();
         }
         Err(e) => {
             applog::line(&format!("無法開啟主視窗：{e:#}"));

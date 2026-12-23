@@ -32,6 +32,23 @@ winreg = "0.56"
 # 0.8 的 rust-version 為 1.82
 tauri-winrt-notification = "0.8"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# 與 gpui 使用的版本相同；四者的 rust-version 皆不高於 1.71
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSBundle",
+    "NSError",
+    "NSString",
+] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "UNNotificationSettings",
+    "UNUserNotificationCenter",
+] }
+
 [build-dependencies]
 embed-resource = "3"
 
