@@ -8,6 +8,8 @@ pub mod grid;
 pub mod import;
 pub mod job;
 pub mod log_view;
+#[cfg(target_os = "macos")]
+pub mod notify_permission;
 pub mod ops;
 pub mod overview;
 pub mod restore;

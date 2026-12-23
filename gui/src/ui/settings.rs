@@ -8,6 +8,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::app::{self, AppState};
+#[cfg(target_os = "macos")]
+use crate::notify::permission::{self, Permission};
 use crate::notify::telegram;
 use crate::settings::Telegram;
 use crate::ui::rustic_check::{home_warning, installed_text, latest_text};
@@ -36,6 +38,12 @@ pub struct SettingsView {
     /// 開啟設定頁時偵測一次的完整磁碟取用權限
     #[cfg(target_os = "macos")]
     disk_access: Option<bool>,
+    /// 通知權限；`None` 為查詢中
+    #[cfg(target_os = "macos")]
+    notify_permission: Option<Permission>,
+    /// 從系統設定切回來時重新查詢通知權限
+    #[cfg(target_os = "macos")]
+    _activation: Subscription,
 }
 
 impl SettingsView {
@@ -50,6 +58,8 @@ impl SettingsView {
         let updater = cx.global::<AppState>().updater.clone();
         let rustic = cx.global::<AppState>().rustic.clone();
         let tool_paths = cx.new(|cx| ToolPathsView::new(window, cx));
+        #[cfg(target_os = "macos")]
+        Self::refresh_notify_permission(cx);
         Self {
             error: None,
             tg_token,
@@ -61,7 +71,49 @@ impl SettingsView {
             _rustic: cx.observe(&rustic, |_, _, cx| cx.notify()),
             #[cfg(target_os = "macos")]
             disk_access: crate::disk_access::granted(),
+            #[cfg(target_os = "macos")]
+            notify_permission: None,
+            #[cfg(target_os = "macos")]
+            _activation: cx.observe_window_activation(window, |_, window, cx| {
+                if window.is_window_active() {
+                    Self::refresh_notify_permission(cx);
+                }
+            }),
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn refresh_notify_permission(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let p = cx.background_spawn(async { permission::status() }).await;
+            this.update(cx, |this, cx| {
+                this.notify_permission = Some(p);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// 尚未決定時同時再次請求，讓使用者可以直接在詢問中允許。
+    #[cfg(target_os = "macos")]
+    fn open_notify_settings(&mut self, cx: &mut Context<Self>) {
+        cx.open_url(&permission::settings_url());
+        if self.notify_permission != Some(Permission::Undecided) {
+            return;
+        }
+        let (tx, rx) = smol::channel::bounded(1);
+        std::thread::spawn(move || tx.try_send(permission::request()).ok());
+        cx.spawn(async move |this, cx| {
+            if let Ok(p) = rx.recv().await {
+                this.update(cx, |this, cx| {
+                    this.notify_permission = Some(p);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     fn telegram_input(&self, cx: &App) -> Telegram {
@@ -370,11 +422,14 @@ impl Render for SettingsView {
             )
             .child(self.tool_paths.clone());
 
-        let sections = v_flex()
-            .p_3()
-            .gap_3()
-            .child(row)
-            .child(dark_row)
+        let sections = v_flex().p_3().gap_3().child(row).child(dark_row);
+        #[cfg(target_os = "macos")]
+        let sections = sections.child(crate::ui::notify_permission::notify_permission_section(
+            self.notify_permission,
+            cx.listener(|this, _, _, cx| this.open_notify_settings(cx)),
+            cx,
+        ));
+        let sections = sections
             .child(telegram_section)
             .child(update_section)
             .child(rustic_section);
