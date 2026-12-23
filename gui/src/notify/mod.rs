@@ -8,7 +8,7 @@ mod imp;
 pub mod permission;
 pub mod telegram;
 
-use gpui_kit::App;
+use gpui_kit::{App, Task};
 use jiff::civil::DateTime;
 use kurabak_core::history::{TaskKind, TaskRecord};
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,7 @@ use smol::channel::Sender;
 use crate::applog;
 use crate::tray::TRAY_NAME;
 use crate::ui::ops::OpKind;
+use crate::ui::{Back, Screen};
 
 pub const CLOSE_HINT_TITLE: &str = "Kurabak 仍在背景執行";
 pub fn close_hint_body() -> String {
@@ -82,6 +83,23 @@ pub enum Target {
         task: String,
     },
     Overview,
+    /// 只叫出主視窗，不切換畫面。
+    Window,
+}
+
+impl Target {
+    /// 要切換到的畫面；None 為停留在目前的畫面。
+    pub fn screen(self) -> Option<Screen> {
+        match self {
+            Self::Task { job, task } => Some(Screen::Tasks {
+                job: Some(job),
+                select: Some(task),
+                back: Back::Overview,
+            }),
+            Self::Overview => Some(Screen::Overview),
+            Self::Window => None,
+        }
+    }
 }
 
 /// 程式啟動時呼叫一次，早於任何通知。
@@ -89,13 +107,14 @@ pub fn install(clicks: Sender<Target>, cx: &mut App) {
     imp::install(clicks, cx);
 }
 
-/// 顯示系統通知。`on_click` 為 None 時，點擊在 Windows 上沒有動作，在 macOS 上開啟總覽。
+/// 顯示系統通知；確定沒有顯示時為 Err，由呼叫端記錄。
+/// `on_click` 為 None 時，點擊在 Windows 上沒有動作，在 macOS 上只叫出主視窗。
 pub fn show(
     title: &str,
     body: &str,
     on_click: Option<(Target, Sender<Target>)>,
     cx: &mut App,
-) -> anyhow::Result<()> {
+) -> Task<anyhow::Result<()>> {
     imp::show(title, body, on_click, cx)
 }
 
@@ -233,10 +252,17 @@ mod tests {
             job: "d-drive".into(),
             task: "backup-20261223-140000".into(),
         };
-        for t in [task, Target::Overview] {
+        for t in [task, Target::Overview, Target::Window] {
             assert_eq!(decode_tag(&encode_tag(&t, "a")), t);
             assert_ne!(encode_tag(&t, "a"), encode_tag(&t, "b"));
         }
+    }
+
+    /// 失敗代表點擊「仍在背景執行」時切換畫面，填寫到一半的精靈因此消失。
+    #[::core::prelude::v1::test]
+    fn window_target_keeps_current_screen() {
+        assert_eq!(Target::Window.screen(), None);
+        assert_eq!(Target::Overview.screen(), Some(Screen::Overview));
     }
 
     /// 失敗代表點擊其他版本留在通知中心的通知時，程式中止或沒有反應。

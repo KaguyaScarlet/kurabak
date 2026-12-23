@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
 use anyhow::Context as _;
-use gpui_kit::App;
+use gpui_kit::{App, Task};
 use smol::channel::Sender;
 use tauri_winrt_notification::Toast;
 use winreg::RegKey;
@@ -29,6 +29,14 @@ pub fn show(
     body: &str,
     on_click: Option<(Target, Sender<Target>)>,
     _cx: &mut App,
+) -> Task<anyhow::Result<()>> {
+    Task::ready(show_toast(title, body, on_click))
+}
+
+fn show_toast(
+    title: &str,
+    body: &str,
+    on_click: Option<(Target, Sender<Target>)>,
 ) -> anyhow::Result<()> {
     let app_id = match register() {
         Ok(()) => APP_ID,

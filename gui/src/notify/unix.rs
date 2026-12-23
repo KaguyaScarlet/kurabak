@@ -1,8 +1,7 @@
-use gpui_kit::{App, SystemNotification};
+use gpui_kit::{App, AppContext as _, SystemNotification, Task};
 use smol::channel::Sender;
 
 use super::Target;
-use crate::applog;
 
 pub fn install(clicks: Sender<Target>, cx: &mut App) {
     cx.on_system_notification_response(move |r, _| {
@@ -10,27 +9,14 @@ pub fn install(clicks: Sender<Target>, cx: &mut App) {
     });
 }
 
-/// 沒有權限時系統不顯示通知，gpui 也不回報，所以把內容留在 `gui.log`。
-#[cfg(target_os = "macos")]
-fn log_unless_allowed(title: &str, body: &str) {
-    use super::permission::{self, Permission};
-
-    let text = format!("{title}：{body}");
-    std::thread::spawn(move || {
-        let status = permission::status();
-        if status != Permission::Allowed {
-            applog::line(&format!("通知未顯示（{}）：{text}", status.label()));
-        }
-    });
-}
-
+/// 沒有權限時系統不顯示通知，gpui 也不回報，所以另外查詢權限。
 pub fn show(
     title: &str,
     body: &str,
     on_click: Option<(Target, Sender<Target>)>,
     cx: &mut App,
-) -> anyhow::Result<()> {
-    let target = on_click.map_or(Target::Overview, |(target, _)| target);
+) -> Task<anyhow::Result<()>> {
+    let target = on_click.map_or(Target::Window, |(target, _)| target);
     let unique = jiff::Timestamp::now().as_nanosecond().to_string();
     cx.show_system_notification(SystemNotification {
         tag: super::encode_tag(&target, &unique).into(),
@@ -39,6 +25,7 @@ pub fn show(
         actions: vec![],
     });
     #[cfg(target_os = "macos")]
-    log_unless_allowed(title, body);
-    Ok(())
+    return cx.background_spawn(async { super::permission::status().ensure_shown() });
+    #[cfg(not(target_os = "macos"))]
+    Task::ready(Ok(()))
 }

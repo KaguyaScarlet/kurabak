@@ -17,12 +17,12 @@ use crate::notify::{self, Target};
 use crate::settings::{self, Settings, Telegram, WindowSize};
 use crate::theme;
 use crate::tray::{self, Tray};
+use crate::ui::Screen;
 use crate::ui::ops::OpsEvent;
 use crate::ui::ops::OpsState;
 use crate::ui::rustic_check::RusticCheck;
 use crate::ui::scheduler::Scheduler;
 use crate::ui::updater::Updater;
-use crate::ui::{Back, Screen};
 
 pub struct AppState {
     pub layout: Option<Layout>,
@@ -253,15 +253,10 @@ pub fn install_notifications(cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Ok(target) = rx.recv().await {
             applog::line("點擊通知：開啟主視窗");
-            let screen = match target {
-                Target::Task { job, task } => Screen::Tasks {
-                    job: Some(job),
-                    select: Some(task),
-                    back: Back::Overview,
-                },
-                Target::Overview => Screen::Overview,
-            };
-            cx.update(|cx| open_screen(screen, cx));
+            cx.update(|cx| match target.screen() {
+                Some(screen) => open_screen(screen, cx),
+                None => show_main_window(cx),
+            });
         }
     })
     .detach();
@@ -302,9 +297,14 @@ fn notify_failure(ev: &OpsEvent, tx: &Sender<Target>, cx: &mut App) {
         },
         None => Target::Overview,
     };
-    if let Err(e) = notify::show(&title, &body, Some((target, tx.clone())), cx) {
-        applog::line(&format!("無法顯示通知「{title}」：{e:#}"));
-    }
+    let shown = notify::show(&title, &body, Some((target, tx.clone())), cx);
+    let text = format!("{title}：{body}");
+    cx.spawn(async move |_| {
+        if let Err(e) = shown.await {
+            applog::line(&format!("無法顯示通知「{text}」：{e:#}"));
+        }
+    })
+    .detach();
     let telegram = &cx.global::<AppState>().settings.telegram;
     if telegram.enabled() {
         notify::telegram::spawn(telegram.clone(), notify::telegram::message(&title, &body));
@@ -340,15 +340,20 @@ pub fn close_hint(cx: &mut App) {
     if cx.global::<AppState>().settings.close_hint_shown {
         return;
     }
-    if let Err(e) = notify::show(
+    let shown = notify::show(
         notify::CLOSE_HINT_TITLE,
         &notify::close_hint_body(),
         None,
         cx,
-    ) {
-        applog::line(&format!("無法顯示關閉視窗的提示：{e:#}"));
-        return;
-    }
+    );
+    cx.spawn(async move |cx| match shown.await {
+        Ok(()) => cx.update(record_close_hint),
+        Err(e) => applog::line(&format!("無法顯示關閉視窗的提示：{e:#}")),
+    })
+    .detach();
+}
+
+fn record_close_hint(cx: &mut App) {
     let state = cx.global_mut::<AppState>();
     state.settings.close_hint_shown = true;
     if state.settings_error.is_some() {

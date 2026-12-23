@@ -3,8 +3,10 @@
 use std::ptr::NonNull;
 use std::sync::Once;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
 
+use anyhow::bail;
 use block2::RcBlock;
 use objc2::runtime::Bool;
 use objc2_foundation::{NSBundle, NSError};
@@ -28,6 +30,8 @@ pub enum Permission {
     Rejected,
     /// 不是從 `.app` 執行。
     NoBundle,
+    /// 系統沒有回應查詢。
+    Unknown,
 }
 
 impl Permission {
@@ -39,7 +43,15 @@ impl Permission {
             Self::Undecided => "尚未決定",
             Self::Rejected => "系統不接受",
             Self::NoBundle => "不是從 .app 執行",
+            Self::Unknown => "系統沒有回應",
         }
+    }
+
+    pub fn ensure_shown(self) -> anyhow::Result<()> {
+        if self == Self::Allowed {
+            return Ok(());
+        }
+        bail!("系統不顯示通知（{}）", self.label())
     }
 }
 
@@ -49,6 +61,9 @@ fn bundle_id() -> Option<String> {
         .bundleIdentifier()
         .map(|id| id.to_string())
 }
+
+/// 系統通常立即回應；逾時視為無法判斷。
+const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// 查詢目前的狀態。會等候系統服務回應，不得在主執行緒呼叫。
 pub fn status() -> Permission {
@@ -64,11 +79,14 @@ pub fn status() -> Permission {
     });
     UNUserNotificationCenter::currentNotificationCenter()
         .getNotificationSettingsWithCompletionHandler(&done);
-    match rx.recv() {
-        Ok(Permission::Undecided) if REJECTED.load(Ordering::Relaxed) => Permission::Rejected,
-        Ok(p) => p,
-        Err(_) => Permission::Rejected,
+    match wait(rx, STATUS_TIMEOUT) {
+        Permission::Undecided if REJECTED.load(Ordering::Relaxed) => Permission::Rejected,
+        p => p,
     }
+}
+
+fn wait(rx: Receiver<Permission>, timeout: Duration) -> Permission {
+    rx.recv_timeout(timeout).unwrap_or(Permission::Unknown)
 }
 
 /// 請求權限。使用者回答後才返回，可能很久，所以須在專用的執行緒呼叫；已回答過時立即返回。
@@ -87,6 +105,8 @@ pub fn request() -> Permission {
             UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
             &done,
         );
+    // 只留系統持有的那一份：系統放棄回呼時 recv 才會返回，而不是無限等待。
+    drop(done);
     let (granted, error) = rx.recv().unwrap_or((false, Some("系統沒有回應".into())));
     // 使用者按「不允許」時也可能帶有錯誤，是否被系統拒絕以查詢的狀態為準。
     REJECTED.store(!granted && error.is_some(), Ordering::Relaxed);
@@ -102,9 +122,17 @@ pub fn request() -> Permission {
 /// 每個行程只在第一次呼叫時請求，不阻塞呼叫端。
 pub fn request_once() {
     static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        std::thread::spawn(request);
-    });
+    ONCE.call_once(request_in_background);
+}
+
+/// 在新執行緒上請求；結果由 [`status`] 查得。
+pub fn request_in_background() {
+    let res = std::thread::Builder::new()
+        .name("notify-permission".into())
+        .spawn(request);
+    if let Err(e) = res {
+        applog::line(&format!("無法請求通知權限：無法建立執行緒：{e}"));
+    }
 }
 
 /// 系統設定中本程式的通知頁面。
@@ -141,6 +169,29 @@ mod tests {
             classify(A::NotDetermined, S::NotSupported),
             Permission::Undecided
         );
+    }
+
+    /// 失敗代表系統沒有回應時無限等待，既不顯示通知，也不寫 `gui.log`。
+    #[::core::prelude::v1::test]
+    fn silent_service_is_unknown() {
+        let (_tx, rx) = channel();
+        assert_eq!(wait(rx, Duration::from_millis(10)), Permission::Unknown);
+    }
+
+    /// 失敗代表通知沒有顯示卻視為已送出：關閉視窗的提示不再出現，失敗內容也不寫入 `gui.log`。
+    #[::core::prelude::v1::test]
+    fn only_allowed_counts_as_shown() {
+        assert!(Permission::Allowed.ensure_shown().is_ok());
+        for p in [
+            Permission::Denied,
+            Permission::Undecided,
+            Permission::Rejected,
+            Permission::NoBundle,
+            Permission::Unknown,
+        ] {
+            let e = p.ensure_shown().unwrap_err().to_string();
+            assert!(e.contains(p.label()), "{e}");
+        }
     }
 
     /// 失敗代表 `cargo run` 查詢或請求權限時，系統中止程式（測試執行檔同樣不在 `.app` 內）。

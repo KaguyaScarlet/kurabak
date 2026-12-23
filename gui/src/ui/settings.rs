@@ -22,6 +22,10 @@ use crate::update;
 
 impl EventEmitter<NavEvent> for SettingsView {}
 
+/// 設定頁開啟期間查詢通知權限的間隔。
+#[cfg(target_os = "macos")]
+const NOTIFY_PERMISSION_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub struct SettingsView {
     /// 這次切換開關失敗的原因
     error: Option<String>,
@@ -41,9 +45,8 @@ pub struct SettingsView {
     /// 通知權限；`None` 為查詢中
     #[cfg(target_os = "macos")]
     notify_permission: Option<Permission>,
-    /// 從系統設定切回來時重新查詢通知權限
     #[cfg(target_os = "macos")]
-    _activation: Subscription,
+    _notify_poll: Task<()>,
 }
 
 impl SettingsView {
@@ -58,8 +61,6 @@ impl SettingsView {
         let updater = cx.global::<AppState>().updater.clone();
         let rustic = cx.global::<AppState>().rustic.clone();
         let tool_paths = cx.new(|cx| ToolPathsView::new(window, cx));
-        #[cfg(target_os = "macos")]
-        Self::refresh_notify_permission(cx);
         Self {
             error: None,
             tg_token,
@@ -74,46 +75,39 @@ impl SettingsView {
             #[cfg(target_os = "macos")]
             notify_permission: None,
             #[cfg(target_os = "macos")]
-            _activation: cx.observe_window_activation(window, |_, window, cx| {
-                if window.is_window_active() {
-                    Self::refresh_notify_permission(cx);
-                }
-            }),
+            _notify_poll: Self::poll_notify_permission(cx),
         }
     }
 
+    /// 使用者可能在詢問或系統設定中改變權限，兩者都不會通知本程式，所以定時查詢。
     #[cfg(target_os = "macos")]
-    fn refresh_notify_permission(cx: &mut Context<Self>) {
+    fn poll_notify_permission(cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
-            let p = cx.background_spawn(async { permission::status() }).await;
-            this.update(cx, |this, cx| {
-                this.notify_permission = Some(p);
-                cx.notify();
-            })
-            .ok();
+            loop {
+                let p = cx.background_spawn(async { permission::status() }).await;
+                let res = this.update(cx, |this, cx| {
+                    if this.notify_permission != Some(p) {
+                        this.notify_permission = Some(p);
+                        cx.notify();
+                    }
+                });
+                if res.is_err() {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(NOTIFY_PERMISSION_EVERY)
+                    .await;
+            }
         })
-        .detach();
     }
 
     /// 尚未決定時同時再次請求，讓使用者可以直接在詢問中允許。
     #[cfg(target_os = "macos")]
     fn open_notify_settings(&mut self, cx: &mut Context<Self>) {
         cx.open_url(&permission::settings_url());
-        if self.notify_permission != Some(Permission::Undecided) {
-            return;
+        if self.notify_permission == Some(Permission::Undecided) {
+            permission::request_in_background();
         }
-        let (tx, rx) = smol::channel::bounded(1);
-        std::thread::spawn(move || tx.try_send(permission::request()).ok());
-        cx.spawn(async move |this, cx| {
-            if let Ok(p) = rx.recv().await {
-                this.update(cx, |this, cx| {
-                    this.notify_permission = Some(p);
-                    cx.notify();
-                })
-                .ok();
-            }
-        })
-        .detach();
     }
 
     fn telegram_input(&self, cx: &App) -> Telegram {

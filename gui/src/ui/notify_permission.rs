@@ -21,6 +21,10 @@ fn texts(p: Option<Permission>) -> (&'static str, &'static str) {
             "系統不允許此程式傳送通知。請確認 Kurabak 位於「應用程式」資料夾，並重新開啟。",
         ),
         Some(Permission::NoBundle) => ("無法使用", "從原始碼執行時無法顯示通知。"),
+        Some(Permission::Unknown) => (
+            "無法判斷",
+            "系統沒有回應。請於系統設定確認 Kurabak 已獲准傳送通知。",
+        ),
     }
 }
 
@@ -33,7 +37,7 @@ pub fn notify_permission_section(
     let (status, help) = texts(p);
     let color = match p {
         Some(Permission::Allowed) => theme.foreground,
-        None | Some(Permission::NoBundle) => theme.muted_foreground,
+        None | Some(Permission::NoBundle | Permission::Unknown) => theme.muted_foreground,
         Some(Permission::Denied | Permission::Undecided | Permission::Rejected) => theme.warning,
     };
     v_flex()
