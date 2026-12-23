@@ -56,7 +56,7 @@
 | `package.description` | 與根目錄 `Cargo.toml` 相同（cargo-bundle 必填） |
 | `name` | `Kurabak` |
 | `identifier` | `io.github.kaguyascarlet.kurabak`，與 LaunchAgent 的標籤相同 |
-| `icon` | `assets/icon.svg` |
+| `icon` | `gui/assets/icon.svg` |
 | `category` | `public.app-category.utilities` |
 | `osx.minimum_system_version` | `11.0`，即執行檔目前的 `LC_BUILD_VERSION` minos〔實測〕 |
 | `osx.info_plist_exts` | 一個片段檔，內容為 `CFBundleLocalizations` = `zh-Hant` |
@@ -64,6 +64,9 @@
 
 `CFBundleLocalizations` 是因為 cargo-bundle 將開發語言固定寫成 English；沒有它，檔案選擇視窗等系統介面
 可能以英文顯示。
+
+路徑相對於執行 `cargo bundle` 的目錄，所以固定從 repo 根目錄執行。圖示或 plist 片段找不到時，cargo-bundle
+不報錯而直接略過〔實測〕，打包腳本須自行檢查兩者都在產出中。
 
 版本號取自 `gui/Cargo.toml`，不另外維護。
 
@@ -93,7 +96,7 @@ Kurabak 是備份工具，完整磁碟取用權限失效的後果是備份悄悄
 
 ## 打包腳本
 
-`script/bundle-mac.sh`：備妥憑證 → `cargo bundle --release --format dmg` → `codesign --verify --strict`。
+`script/bundle-mac.sh`：備妥憑證 → `cargo bundle --release --format dmg` → 檢查圖示、`CFBundleLocalizations` 與 `codesign --verify --strict`。
 輸出 `target/release/bundle/dmg/Kurabak.dmg`。cargo-bundle 未安裝時停止並顯示安裝指令，不自動安裝。
 
 ## CI
