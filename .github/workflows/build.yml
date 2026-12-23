@@ -56,6 +56,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       - run: cargo install cargo-bundle --version 0.12.0 --locked
       # 先於寫入憑證，相依套件的建置腳本執行時讀不到憑證與密碼。
       - run: cargo build --release --package kurabak
@@ -70,7 +72,7 @@ jobs:
       - env:
           KURABAK_SIGNING_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
         run: script/bundle-mac.sh
-      # rust-cache 於 job 結束時保存 target，憑證不得留在其中。
+      # rust-cache 於 job 結束時保存 target（失敗時也是），憑證不得留在其中。
       - run: rm -f target/signing.p12
         if: always()
       - uses: actions/upload-artifact@v4

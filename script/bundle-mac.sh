@@ -13,12 +13,18 @@ P12=target/signing.p12
 OUT=target/release/bundle/dmg
 APP=$OUT/Kurabak.app
 EXPECTED=${KURABAK_SIGNING_FINGERPRINT:-}
-export KURABAK_SIGNING_PASSWORD=${KURABAK_SIGNING_PASSWORD:-development}
 
 die() {
   echo "錯誤：$1" >&2
+  # 顯示在 GitHub Actions 的執行摘要。
+  [[ -z ${GITHUB_ACTIONS:-} ]] || echo "::error::$1"
   exit 1
 }
+
+if [[ -n $EXPECTED && -z ${KURABAK_SIGNING_PASSWORD:-} ]]; then
+  die "缺少簽章憑證的密碼 KURABAK_SIGNING_PASSWORD"
+fi
+export KURABAK_SIGNING_PASSWORD=${KURABAK_SIGNING_PASSWORD:-development}
 
 if [[ "$(cargo bundle --version 2>/dev/null)" != *"$BUNDLE_VERSION"* ]]; then
   die "需要 cargo-bundle ${BUNDLE_VERSION}，請執行：cargo install cargo-bundle --version $BUNDLE_VERSION --locked"
@@ -48,6 +54,9 @@ EOF
   /usr/bin/openssl pkcs12 -export -inkey "$TMP/key.pem" -in "$TMP/cert.pem" \
     -out "$P12" -passout env:KURABAK_SIGNING_PASSWORD
 fi
+
+/usr/bin/openssl pkcs12 -in "$P12" -passin env:KURABAK_SIGNING_PASSWORD -nokeys -out /dev/null 2>/dev/null \
+  || die "無法讀取簽章憑證 ${P12}，檔案損壞或密碼不符"
 
 rm -rf "$OUT"
 # cargo-bundle 0.12.0 建置時不傳 --package，在 workspace 只會建置根套件，所以先自行建置。
