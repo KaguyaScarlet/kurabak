@@ -144,12 +144,12 @@ impl Updater {
 
         // 不綁在視窗上：使用者可能在下載期間關掉主視窗，綁在視窗上的 task 之後無法結束程式。
         cx.spawn(async move |this, cx| {
-            let (url, sha_url) = (release.url.clone(), release.sha256_url.clone());
+            let target = release.clone();
             let fetched = cx
                 .background_spawn(async move {
                     let install = Install::prepare()?;
                     let mut last = None;
-                    let res = fetch(&install, &url, &sha_url, |done, total| {
+                    let res = fetch(&install, &target, |done, total| {
                         if let Some(t) = total.filter(|t| *t > 0) {
                             let p = (done.saturating_mul(100) / t).min(100) as u8;
                             if last != Some(p) {
@@ -266,17 +266,16 @@ impl Updater {
     }
 }
 
-/// 下載新版到 `install`，比對 SHA-256 並確認可以替換。
+/// 下載 `release` 到 `install`，比對 SHA-256 並確認可以替換。
 fn fetch(
     install: &Install,
-    url: &str,
-    sha256_url: &str,
+    release: &Release,
     progress: impl FnMut(u64, Option<u64>),
 ) -> anyhow::Result<()> {
-    let sha = update::fetch_text(sha256_url)?;
-    update::download(url, install.download_path(), progress)?;
+    let sha = update::fetch_text(&release.sha256_url)?;
+    update::download(&release.url, install.download_path(), progress)?;
     update::verify_sha256(install.download_path(), &sha)?;
-    install.check()
+    install.check(&release.version)
 }
 
 fn set_frozen(frozen: bool, cx: &mut App) {

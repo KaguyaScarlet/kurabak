@@ -21,7 +21,8 @@ impl Install {
         &self.download
     }
 
-    pub fn check(&self) -> anyhow::Result<()> {
+    /// exe 沒有可讀取的版本資訊，不比對版本號。
+    pub fn check(&self, _version: &semver::Version) -> anyhow::Result<()> {
         Ok(())
     }
 

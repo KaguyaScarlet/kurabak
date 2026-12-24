@@ -10,6 +10,7 @@ use crate::applog;
 const DITTO: &str = "/usr/bin/ditto";
 const CODESIGN: &str = "/usr/bin/codesign";
 const OPEN: &str = "/usr/bin/open";
+const PLIST_BUDDY: &str = "/usr/libexec/PlistBuddy";
 
 /// `.app` 旁的暫存資料夾：同一個磁碟區才能交換；以點開頭，Finder 不顯示。
 const TEMP_DIR: &str = ".Kurabak-update";
@@ -50,8 +51,8 @@ impl Install {
         self.dir.join(NEW_APP)
     }
 
-    /// 解壓縮並驗證簽章，再交換一次隨即換回，確認系統允許替換 `.app`。
-    pub fn check(&self) -> anyhow::Result<()> {
+    /// 解壓縮，驗證簽章與版本號，再交換一次隨即換回，確認系統允許替換 `.app`。
+    pub fn check(&self, version: &semver::Version) -> anyhow::Result<()> {
         run(Command::new(DITTO)
             .args(["-x", "-k"])
             .args([&self.download, &self.dir]))
@@ -62,6 +63,7 @@ impl Install {
             bail!("新版的內容不正確");
         }
         verify_same_identity(&self.app, &self.new_app())?;
+        verify_version(&self.new_app(), version)?;
         self.swap()?;
         self.swap()
     }
@@ -112,6 +114,19 @@ fn verify_same_identity(current: &Path, new: &Path) -> anyhow::Result<()> {
     })
 }
 
+/// 簽章條件不含版本：以同一張憑證簽章的舊版同樣符合，因此另外比對 Release 的版本號。
+fn verify_version(app: &Path, expected: &semver::Version) -> anyhow::Result<()> {
+    let output = run(Command::new(PLIST_BUDDY)
+        .args(["-c", "Print :CFBundleShortVersionString"])
+        .arg(app.join("Contents/Info.plist")))
+    .context("無法讀取新版的版本號")?;
+    let actual = output.trim();
+    if actual != expected.to_string() {
+        bail!("新版的版本號不符：應為 v{expected}，實際為 v{actual}");
+    }
+    Ok(())
+}
+
 /// 執行系統工具，回傳合併的 stdout 與 stderr；結束碼不為 0 時失敗。
 fn run(cmd: &mut Command) -> anyhow::Result<String> {
     let program = cmd.get_program().to_string_lossy().into_owned();
@@ -142,6 +157,9 @@ mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+    /// 測試用 `.app` 的版本，見 [`make_app`]。
+    const VERSION: semver::Version = semver::Version::new(0, 2, 0);
 
     /// 位於含空白與中文的路徑、名稱與預設不同的已安裝 `.app`。
     struct Fixture {
@@ -180,6 +198,7 @@ mod tests {
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>kurabak</string>
 <key>CFBundleIdentifier</key><string>test.kurabak</string>
+<key>CFBundleShortVersionString</key><string>0.2.0</string>
 </dict></plist>"#,
         )
         .unwrap();
@@ -251,7 +270,7 @@ mod tests {
         let install = Install::at(f.app.clone()).unwrap();
         deliver(&f.app, &install);
         let before = inode(&f.app);
-        install.check().unwrap();
+        install.check(&VERSION).unwrap();
         assert_eq!(inode(&f.app), before);
     }
 
@@ -263,9 +282,25 @@ mod tests {
         let other = f.parent.join("other.app");
         make_app(&other, "new");
         deliver(&other, &install);
-        let e = format!("{:#}", install.check().unwrap_err());
+        let e = format!("{:#}", install.check(&VERSION).unwrap_err());
         assert!(e.contains("新版的簽章與目前版本不符"), "{e}");
         assert_eq!(mark(&f.app), "old");
+    }
+
+    /// 失敗代表舊版的附件誤放到較新的 Release 時會被安裝，之後又一再提示更新。
+    #[::core::prelude::v1::test]
+    fn check_rejects_other_version() {
+        let f = fixture();
+        let install = Install::at(f.app.clone()).unwrap();
+        deliver(&f.app, &install);
+        let before = inode(&f.app);
+        let e = install.check(&semver::Version::new(0, 3, 0)).unwrap_err();
+        let e = format!("{e:#}");
+        assert!(
+            e.contains("新版的版本號不符：應為 v0.3.0，實際為 v0.2.0"),
+            "{e}"
+        );
+        assert_eq!(inode(&f.app), before);
     }
 
     /// 失敗代表損壞的下載檔被當成可用，或影響已安裝的版本。
@@ -274,7 +309,7 @@ mod tests {
         let f = fixture();
         let install = Install::at(f.app.clone()).unwrap();
         fs::write(install.download_path(), "not a zip").unwrap();
-        install.check().unwrap_err();
+        install.check(&VERSION).unwrap_err();
         assert_eq!(mark(&f.app), "old");
     }
 
@@ -296,7 +331,7 @@ mod tests {
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
-        let e = format!("{:#}", install.check().unwrap_err());
+        let e = format!("{:#}", install.check(&VERSION).unwrap_err());
         assert!(e.contains("新版的內容不正確"), "{e}");
         assert_eq!(mark(&f.app), "old");
     }
@@ -308,7 +343,7 @@ mod tests {
         let install = Install::at(f.app.clone()).unwrap();
         deliver(&f.app, &install);
         sh("/usr/bin/chflags", &["uchg".as_ref(), f.app.as_ref()]);
-        let res = install.check();
+        let res = install.check(&VERSION);
         sh("/usr/bin/chflags", &["nouchg".as_ref(), f.app.as_ref()]);
         let e = format!("{:#}", res.unwrap_err());
         assert!(e.contains("無法替換 Kurabak.app"), "{e}");
@@ -321,7 +356,7 @@ mod tests {
         let f = fixture();
         let install = Install::at(f.app.clone()).unwrap();
         deliver(&f.app, &install);
-        install.check().unwrap();
+        install.check(&VERSION).unwrap();
         let new = inode(&f.parent.join(TEMP_DIR).join(NEW_APP));
         install.replace().unwrap();
         assert_eq!(inode(&f.app), new);
