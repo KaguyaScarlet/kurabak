@@ -1,5 +1,9 @@
 #!/bin/bash
-# 產生 macOS 的 Kurabak.dmg（設計 2026-12-23-macos-app-bundle）。本機與 CI 共用。
+# 產生 macOS 的 Kurabak.dmg（設計 2026-12-23-macos-app-bundle）與自動更新用的 Kurabak.app.zip
+# （設計 2026-12-24-macos-self-update）。本機與 CI 共用。
+#
+# 用法：script/bundle-mac.sh [--debug]
+#   --debug  產生 debug 建置，供本機測試更新流程
 #
 # KURABAK_SIGNING_PASSWORD     target/signing.p12 的密碼
 # KURABAK_SIGNING_FINGERPRINT  選填，簽章憑證的 SHA-1（小寫）。有值時不自動產生憑證，且憑證必須相符
@@ -10,8 +14,6 @@ cd "$(dirname "$0")/.."
 
 BUNDLE_VERSION=0.12.0
 P12=target/signing.p12
-OUT=target/release/bundle/dmg
-APP=$OUT/Kurabak.app
 EXPECTED=${KURABAK_SIGNING_FINGERPRINT:-}
 
 die() {
@@ -20,6 +22,18 @@ die() {
   [[ -z ${GITHUB_ACTIONS:-} ]] || echo "::error::$1"
   exit 1
 }
+
+PROFILE=release
+PROFILE_ARGS=(--release)
+if [[ $# -gt 0 ]]; then
+  [[ $# -eq 1 && $1 == --debug ]] || die "不支援的參數：$*"
+  [[ -z $EXPECTED ]] || die "--debug 不得用於正式憑證"
+  PROFILE=debug
+  PROFILE_ARGS=()
+fi
+OUT=target/$PROFILE/bundle/dmg
+APP=$OUT/Kurabak.app
+ZIP=$OUT/Kurabak.app.zip
 
 if [[ -n $EXPECTED && -z ${KURABAK_SIGNING_PASSWORD:-} ]]; then
   die "缺少簽章憑證的密碼 KURABAK_SIGNING_PASSWORD"
@@ -60,8 +74,8 @@ fi
 
 rm -rf "$OUT"
 # cargo-bundle 0.12.0 建置時不傳 --package，在 workspace 只會建置根套件，所以先自行建置。
-cargo build --release --package kurabak
-cargo bundle --release --package kurabak --format dmg --binary-path target/release/kurabak
+cargo build ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} --package kurabak
+cargo bundle ${PROFILE_ARGS[@]+"${PROFILE_ARGS[@]}"} --package kurabak --format dmg --binary-path "target/$PROFILE/kurabak"
 
 # cargo-bundle 0.12.0 找不到 icon 或 info_plist_exts 的檔案時不報錯，直接略過。
 [[ -f $APP/Contents/Resources/Kurabak.icns ]] || die "產出缺少圖示"
@@ -75,4 +89,9 @@ if [[ -n $EXPECTED ]]; then
   [[ $ACTUAL == "$EXPECTED" ]] || die "簽章憑證的指紋不符：$ACTUAL"
 fi
 
+ditto -c -k --keepParent "$APP" "$ZIP"
+ditto -x -k "$ZIP" "$TMP/unzipped"
+codesign --verify --strict "$TMP/unzipped/Kurabak.app" || die "Kurabak.app.zip 解壓縮後簽章驗證失敗"
+
 echo "$OUT/Kurabak.dmg"
+echo "$ZIP"

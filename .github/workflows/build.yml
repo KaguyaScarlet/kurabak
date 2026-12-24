@@ -78,7 +78,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: kurabak-macos
-          path: target/release/bundle/dmg/Kurabak.dmg
+          path: |
+            target/release/bundle/dmg/Kurabak.dmg
+            target/release/bundle/dmg/Kurabak.app.zip
 
   # 程式以 gui/Cargo.toml 的版本比較新舊；兩個 Cargo.toml 不一致時一律失敗。
   # 版本號尚無對應的 tag 即為新版。
@@ -117,7 +119,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: kurabak-macos
-      - run: sha256sum kurabak.exe > kurabak.exe.sha256
+      - run: |
+          sha256sum kurabak.exe > kurabak.exe.sha256
+          sha256sum Kurabak.app.zip > Kurabak.app.zip.sha256
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.version.outputs.version }}
@@ -126,3 +130,5 @@ jobs:
             kurabak.exe
             kurabak.exe.sha256
             Kurabak.dmg
+            Kurabak.app.zip
+            Kurabak.app.zip.sha256
