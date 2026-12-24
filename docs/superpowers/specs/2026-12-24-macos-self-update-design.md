@@ -75,7 +75,8 @@ Release 新增兩個附件 `Kurabak.app.zip` 與 `Kurabak.app.zip.sha256`〔我�
 
 SHA-256 與檔案來自同一個 Release，只能發現下載損壞；簽章才能確認新版出自同一個發行者，且授權得以保留。
 
-1. 以 `/usr/bin/ditto -x -k` 解壓縮到暫存資料夾。
+1. 以 `/usr/bin/ditto -x -k` 解壓縮到暫存資料夾。解出的 `Kurabak.app` 必須是真正的資料夾，不得為符號連結：
+   `codesign` 會跟隨連結，交換則作用於連結本身。
 2. 以 `/usr/bin/codesign -d -r-` 取得**執行中的** `.app` 的 designated requirement（系統用來認定「同一個程式」的條件）。
 3. 以 `/usr/bin/codesign --verify --strict -R=<條件>` 驗證新的 `.app`。不通過時失敗：「新版的簽章與目前版本不符」。
 

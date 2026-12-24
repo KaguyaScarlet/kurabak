@@ -56,6 +56,11 @@ impl Install {
             .args(["-x", "-k"])
             .args([&self.download, &self.dir]))
         .context("無法解壓縮新版")?;
+        // codesign 會跟隨符號連結，交換則作用於連結本身；兩者必須是同一個資料夾。
+        let is_dir = std::fs::symlink_metadata(self.new_app()).is_ok_and(|m| m.is_dir());
+        if !is_dir {
+            bail!("新版的內容不正確");
+        }
         verify_same_identity(&self.app, &self.new_app())?;
         self.swap()?;
         self.swap()
@@ -270,6 +275,43 @@ mod tests {
         let install = Install::at(f.app.clone()).unwrap();
         fs::write(install.download_path(), "not a zip").unwrap();
         install.check().unwrap_err();
+        assert_eq!(mark(&f.app), "old");
+    }
+
+    /// 失敗代表附件中的 `Kurabak.app` 是符號連結時仍被接受：`codesign` 驗證連結的目標，
+    /// 交換的卻是連結本身，替換後「應用程式」中就沒有 Kurabak。
+    #[::core::prelude::v1::test]
+    fn check_rejects_symlink() {
+        let f = fixture();
+        let install = Install::at(f.app.clone()).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let link = tmp.path().join(NEW_APP);
+        std::os::unix::fs::symlink(&f.app, &link).unwrap();
+        // ditto 的來源本身是連結時會跟隨它，因此以 zip 保留連結。
+        let out = Command::new("/usr/bin/zip")
+            .current_dir(tmp.path())
+            .args(["-q", "-y"])
+            .arg(install.download_path())
+            .arg(NEW_APP)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let e = format!("{:#}", install.check().unwrap_err());
+        assert!(e.contains("新版的內容不正確"), "{e}");
+        assert_eq!(mark(&f.app), "old");
+    }
+
+    /// 失敗代表系統不允許替換 `.app` 時檢查仍通過，使用者的作業被終止後才發現不能更新。
+    #[::core::prelude::v1::test]
+    fn check_fails_when_app_cannot_be_replaced() {
+        let f = fixture();
+        let install = Install::at(f.app.clone()).unwrap();
+        deliver(&f.app, &install);
+        sh("/usr/bin/chflags", &["uchg".as_ref(), f.app.as_ref()]);
+        let res = install.check();
+        sh("/usr/bin/chflags", &["nouchg".as_ref(), f.app.as_ref()]);
+        let e = format!("{:#}", res.unwrap_err());
+        assert!(e.contains("無法替換 Kurabak.app"), "{e}");
         assert_eq!(mark(&f.app), "old");
     }
 
