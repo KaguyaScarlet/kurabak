@@ -186,17 +186,14 @@ impl Updater {
             let mut killed = false;
             if let Some(message) = message {
                 applog::line("更新：有作業正在執行，詢問是否終止");
-                let answer =
-                    cx.update(|cx| app::confirm_in_main(&message, &["終止並更新", "取消"], cx));
-                let confirmed = match answer {
-                    Some(a) => a.await,
-                    None => {
-                        applog::line("更新：無法開啟主視窗詢問，不更新");
-                        false
-                    }
-                };
-                if !confirmed {
-                    applog::line("更新：使用者取消");
+                let answer = cx
+                    .update(|cx| app::confirm_in_main(message, &["終止並更新", "取消"], cx))
+                    .await;
+                if answer != Some(true) {
+                    applog::line(match answer {
+                        Some(_) => "更新：使用者取消",
+                        None => "更新：無法在主視窗詢問，不更新",
+                    });
                     cx.background_spawn(async move { install.discard() }).await;
                     this.update(cx, |t, cx| {
                         set_frozen(false, cx);
@@ -367,7 +364,7 @@ pub fn tone(status: &Status) -> (Tone, &'static str) {
 }
 
 /// 實心按鈕。不用 gpui-component 的 `Button`：它的自訂樣式只用兩成的顏色當底色
-/// （gpui-component 0.11.0 `src/button/button.rs` 的 `bg_color`），而 `primary` 在預設主題是黑色。
+/// （gpui-component 1.1.0 `src/button/button.rs` 的 `bg_color`），而 `primary` 在預設主題是黑色。
 pub fn solid_button(
     id: &'static str,
     label: &'static str,

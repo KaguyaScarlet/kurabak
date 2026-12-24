@@ -389,7 +389,7 @@ const UPDATED_LOCK_ATTEMPTS: u32 = 100;
 const UPDATED_LOCK_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// 背景啟動時是否以 [`WindowingRequest::Headless`] 啟動，讓 macOS 自始不出現 Dock 圖示。
-/// 不得用於 Windows：gpui-pre-windows 0.3.14 `src/platform.rs` 的 `open_window` 在 Headless 下
+/// 不得用於 Windows：gpui_platform_windows 0.3.0 `src/platform.rs` 的 `open_window` 在 Headless 下
 /// 一律失敗，登入時啟動後將無法開啟主視窗。
 fn starts_headless(background: bool, os: Os) -> bool {
     background && os == Os::Macos
@@ -486,25 +486,22 @@ fn show_error_and_quit(message: &'static str, detail: String) {
                 }),
                 ..Default::default()
             };
-            let answer = gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| Blank)).and_then(
-                |(handle, _)| {
+            let window = gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| Blank));
+            cx.spawn(async move |cx| {
+                let answer = window.await.and_then(|(handle, _)| {
                     handle.update(cx, |_, window, cx| {
                         window.prompt(PromptLevel::Critical, message, Some(&detail), &["確定"], cx)
                     })
-                },
-            );
-            match answer {
-                Ok(answer) => cx
-                    .spawn(async move |cx| {
+                });
+                match answer {
+                    Ok(answer) => {
                         answer.await.ok();
-                        cx.update(|cx| cx.quit());
-                    })
-                    .detach(),
-                Err(e) => {
-                    applog::line(&format!("無法開啟視窗顯示錯誤：{e:#}"));
-                    cx.quit();
+                    }
+                    Err(e) => applog::line(&format!("無法開啟視窗顯示錯誤：{e:#}")),
                 }
-            }
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
         });
 }
 

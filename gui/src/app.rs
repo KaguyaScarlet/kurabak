@@ -7,7 +7,7 @@ use gpui_kit::*;
 use kurabak_core::history;
 use kurabak_core::paths::Layout;
 use kurabak_core::tools::{self, ToolPaths};
-use smol::channel::Sender;
+use smol::channel::{Receiver, Sender};
 
 use crate::Shell;
 use crate::applog;
@@ -46,6 +46,8 @@ pub struct AppState {
     pub updater: Entity<Updater>,
     pub rustic: Entity<RusticCheck>,
     main: Option<MainWindow>,
+    /// 主視窗正在開啟時有值；開啟成功或失敗後 channel 關閉，等候的一方再讀 `main`。
+    opening: Option<Receiver<()>>,
     quit_asking: bool,
 }
 
@@ -117,6 +119,7 @@ impl AppState {
             updater,
             rustic,
             main: None,
+            opening: None,
             quit_asking: false,
         }
     }
@@ -313,10 +316,16 @@ fn notify_failure(ev: &OpsEvent, tx: &Sender<Target>, cx: &mut App) {
 
 /// 開啟主視窗並切換到 `screen`。還原進行中時不切換，切換會丟掉還原畫面。
 fn open_screen(screen: Screen, cx: &mut App) {
-    show_main_window(cx);
-    let Some(main) = cx.global::<AppState>().main.clone() else {
-        return;
-    };
+    let opened = main_window(cx);
+    cx.spawn(async move |cx| {
+        if let Some(main) = opened.await {
+            cx.update(|cx| go_in_main(main, screen, cx));
+        }
+    })
+    .detach();
+}
+
+fn go_in_main(main: MainWindow, screen: Screen, cx: &mut App) {
     let Some(shell) = main.shell.upgrade() else {
         applog::line("點擊通知：主視窗已關閉，不切換畫面");
         return;
@@ -383,8 +392,8 @@ fn main_window_bounds(saved: Option<WindowSize>, cx: &App) -> WindowBounds {
 /// 要記錄的主視窗內容區大小；全螢幕時為 `None`，保留上次的視窗大小。
 ///
 /// 開窗時給的大小是內容區，視窗模式不得改用 `window_bounds()` 的大小：macOS 上它是含標題列的
-/// NSWindow frame（gpui-pre-macos 0.3.14 `window.rs` 的 `bounds()`），存回去每次重開都會長高
-/// 一個標題列。最大化只有 Windows 會回報，其還原大小為內容區（gpui-pre-windows 0.3.14
+/// NSWindow frame（gpui_platform_macos 0.3.0 `window.rs` 的 `bounds()`），存回去每次重開都會長高
+/// 一個標題列。最大化只有 Windows 會回報，其還原大小為內容區（gpui_platform_windows 0.3.0
 /// `calculate_window_bounds()`）。
 pub fn window_size_to_save(window: &Window) -> Option<WindowSize> {
     let (size, maximized) = match window.window_bounds() {
@@ -430,18 +439,37 @@ pub fn hide_dock_icon_without_window(cx: &mut App) {
 
 /// 有主視窗就叫到最上層，否則開一個新的。
 pub fn show_main_window(cx: &mut App) {
+    main_window(cx).detach();
+}
+
+/// 同 [`show_main_window`]，結果為該視窗，無法開啟時為 None。
+fn main_window(cx: &mut App) -> Task<Option<MainWindow>> {
     if !cx.has_global::<AppState>() {
-        return;
+        return Task::ready(None);
     }
-    if let Some(main) = cx.global::<AppState>().main.clone()
-        && main
-            .handle
-            .update(cx, |_, window, _| window.activate_window())
-            .is_ok()
-    {
-        cx.activate(true);
-        return;
-    }
+    let opened = match cx.global::<AppState>().opening.clone() {
+        Some(opened) => opened,
+        None => {
+            if let Some(main) = cx.global::<AppState>().main.clone()
+                && main
+                    .handle
+                    .update(cx, |_, window, _| window.activate_window())
+                    .is_ok()
+            {
+                cx.activate(true);
+                return Task::ready(Some(main));
+            }
+            open_main_window(cx)
+        }
+    };
+    cx.spawn(async move |cx| {
+        opened.recv().await.ok();
+        cx.update(|cx| cx.global::<AppState>().main.clone())
+    })
+}
+
+/// 開始開啟主視窗並記在 [`AppState`]；回傳的 channel 在開啟成功或失敗後關閉。
+fn open_main_window(cx: &mut App) -> Receiver<()> {
     let saved = cx.global::<AppState>().settings.window;
     // 必須先於 activate，否則 macOS 的選單列可能不出現（gpui 的 set_activation_policy 文件）。
     cx.set_activation_policy(ActivationPolicy::Regular);
@@ -453,24 +481,38 @@ pub fn show_main_window(cx: &mut App) {
         }),
         ..Default::default()
     };
-    match gpui_kit::open_window(options, cx, |window, cx| {
+    let window = gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| Shell::new(window, cx))
-    }) {
-        Ok((handle, shell)) => {
-            cx.global_mut::<AppState>().main = Some(MainWindow {
-                handle,
-                shell: shell.downgrade(),
-            });
-            cx.activate(true);
-            // 尚未回答時送出的通知不會顯示，所以早於任何失敗就請求。
-            #[cfg(target_os = "macos")]
-            notify::permission::request_once();
-        }
-        Err(e) => {
-            applog::line(&format!("無法開啟主視窗：{e:#}"));
-            cx.set_activation_policy(ActivationPolicy::Accessory);
-        }
-    }
+    });
+    let (done, opened) = smol::channel::bounded(1);
+    cx.global_mut::<AppState>().opening = Some(opened.clone());
+    cx.spawn(async move |cx| {
+        let window = window.await;
+        cx.update(|cx| {
+            let state = cx.global_mut::<AppState>();
+            state.opening = None;
+            match window {
+                Ok((handle, shell)) => {
+                    state.main = Some(MainWindow {
+                        handle,
+                        shell: shell.downgrade(),
+                    });
+                    cx.activate(true);
+                    // 尚未回答時送出的通知不會顯示，所以早於任何失敗就請求。
+                    #[cfg(target_os = "macos")]
+                    notify::permission::request_once();
+                }
+                Err(e) => {
+                    state.main = None;
+                    applog::line(&format!("無法開啟主視窗：{e:#}"));
+                    cx.set_activation_policy(ActivationPolicy::Accessory);
+                }
+            }
+        });
+        drop(done);
+    })
+    .detach();
+    opened
 }
 
 /// 被中止的操作要寫進 status.toml（lib 在子行程結束後記錄），所以中止後先等它們收尾再結束程式。
@@ -485,19 +527,22 @@ pub fn quit_needs_confirm(ops_running: bool, restoring: bool) -> bool {
 /// 開啟（或叫到最上層）主視窗並在其上詢問；結果為是否選了第一個按鈕。
 /// 主視窗無法開啟時回傳 None。視窗可能在詢問前被使用者關掉，所以每次都取當下的視窗。
 pub(crate) fn confirm_in_main(
-    message: &str,
-    answers: &[&str],
+    message: String,
+    answers: &'static [&'static str],
     cx: &mut App,
-) -> Option<impl Future<Output = bool> + use<>> {
-    show_main_window(cx);
-    let main = cx.global::<AppState>().main.clone()?;
-    let answer = main
-        .handle
-        .update(cx, |_, window, cx| {
-            window.prompt(PromptLevel::Warning, message, None, answers, cx)
-        })
-        .ok()?;
-    Some(async move { answer.await == Ok(0) })
+) -> Task<Option<bool>> {
+    let opened = main_window(cx);
+    cx.spawn(async move |cx| {
+        let answer = opened
+            .await?
+            .handle
+            .update(cx, |_, window, cx| {
+                window.prompt(PromptLevel::Warning, &message, None, answers, cx)
+            })
+            .inspect_err(|e| applog::line(&format!("無法在主視窗詢問：{e:#}")))
+            .ok()?;
+        Some(answer.await == Ok(0))
+    })
 }
 
 /// 主視窗的還原畫面正在 dry-run 或還原。
@@ -526,35 +571,24 @@ pub fn request_quit(cx: &mut App) {
         cx.quit();
         return;
     }
-    show_main_window(cx);
     if cx.global::<AppState>().quit_asking {
+        show_main_window(cx);
         return;
     }
-    let Some(main) = cx.global::<AppState>().main.clone() else {
-        applog::line("結束程式：有作業正在執行，但無法開啟主視窗詢問，不結束");
-        return;
-    };
-    applog::line("結束程式：有作業正在執行，詢問是否中止");
-    let answer = main.handle.update(cx, |_, window, cx| {
-        window.prompt(
-            PromptLevel::Warning,
-            "有任務正在執行，結束程式將中止執行。",
-            None,
-            &["中止並結束", "取消"],
-            cx,
-        )
-    });
-    let answer = match answer {
-        Ok(a) => a,
-        Err(e) => {
-            applog::line(&format!("結束程式：無法在主視窗詢問，不結束：{e:#}"));
-            return;
-        }
-    };
     cx.global_mut::<AppState>().quit_asking = true;
+    applog::line("結束程式：有作業正在執行，詢問是否中止");
+    let answer = confirm_in_main(
+        "有任務正在執行，結束程式將中止執行。".into(),
+        &["中止並結束", "取消"],
+        cx,
+    );
     cx.spawn(async move |cx| {
-        if answer.await != Ok(0) {
-            applog::line("使用者取消結束");
+        let answer = answer.await;
+        if answer != Some(true) {
+            applog::line(match answer {
+                Some(_) => "使用者取消結束",
+                None => "結束程式：無法在主視窗詢問，不結束",
+            });
             cx.update(|cx| cx.global_mut::<AppState>().quit_asking = false);
             return;
         }
