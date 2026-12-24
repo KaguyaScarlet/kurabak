@@ -1,5 +1,6 @@
 //! 檢查更新與執行更新的狀態，以及頁腳的更新狀態標籤（設計 2026-11-30-self-update §5–§7）。
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::*;
@@ -8,27 +9,9 @@ use gpui_kit::*;
 
 use crate::app::{self, AppState};
 use crate::applog;
-use crate::update::{self, Release};
+use crate::update::{self, Install, Release};
 
 pub const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
-
-/// 頁腳的更新按鈕。
-#[cfg(windows)]
-const FOOTER_UPDATE_LABEL: &str = "更新";
-#[cfg(unix)]
-const FOOTER_UPDATE_LABEL: &str = "前往下載";
-
-/// 設定頁新版區塊的更新按鈕。
-#[cfg(windows)]
-pub const SETTINGS_UPDATE_LABEL: &str = "立即更新";
-#[cfg(unix)]
-pub const SETTINGS_UPDATE_LABEL: &str = "前往下載";
-
-/// 設定頁新版區塊的說明。
-#[cfg(windows)]
-pub const UPDATE_HINT: &str = "更新後將自動重新啟動。";
-#[cfg(unix)]
-pub const UPDATE_HINT: &str = "請下載 Kurabak.dmg，結束 Kurabak 後取代「應用程式」中的舊版。";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
@@ -47,7 +30,7 @@ pub enum Status {
         release: Release,
         reason: String,
     },
-    /// 已替換 exe 或已終止作業，但無法啟動新的行程；只能由使用者重新啟動。
+    /// 已替換或已終止作業，但無法啟動新的行程；只能由使用者重新啟動。
     RestartRequired(String),
 }
 
@@ -105,7 +88,7 @@ impl Updater {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let res = cx
-                .background_spawn(async { update::fetch_latest(update::API) })
+                .background_spawn(async { update::fetch_latest(&update::api()) })
                 .await;
             this.update(cx, |t, cx| t.apply_check(res, cx)).ok();
         })
@@ -128,23 +111,13 @@ impl Updater {
         cx.notify();
     }
 
-    /// 頁腳與設定頁的更新按鈕。macOS 上開啟該版的 Release 頁面，由使用者下載 DMG；
-    /// Windows 上下載並驗證新版，有作業或還原時詢問，終止後替換 exe 並重新啟動。
+    /// 頁腳與設定頁的更新按鈕：下載並驗證新版，有作業或還原時詢問，終止後替換並重新啟動。
     /// 詢問放在驗證完成之後：還原不經 `OpsState`，凍結擋不住下載期間才開始的還原。
     pub fn start_update(&mut self, cx: &mut Context<Self>) {
         let release = match &self.status {
             Status::Available(r) | Status::UpdateFailed { release: r, .. } => r.clone(),
             _ => return,
         };
-        if cfg!(unix) {
-            cx.open_url(&release.html_url);
-            return;
-        }
-        let exe = match std::env::current_exe() {
-            Ok(p) => p,
-            Err(e) => return self.fail(release, format!("無法取得執行檔路徑：{e}"), None, cx),
-        };
-        let tmp = exe.with_file_name(format!("{}.download", update::EXE_ASSET));
         applog::line(&format!("更新：開始下載 v{}", release.version));
         set_frozen(true, cx);
         self.status = Status::Downloading {
@@ -171,16 +144,12 @@ impl Updater {
 
         // 不綁在視窗上：使用者可能在下載期間關掉主視窗，綁在視窗上的 task 之後無法結束程式。
         cx.spawn(async move |this, cx| {
-            let (exe_url, sha_url, dest) = (
-                release.exe_url.clone(),
-                release.sha256_url.clone(),
-                tmp.clone(),
-            );
+            let (url, sha_url) = (release.url.clone(), release.sha256_url.clone());
             let fetched = cx
                 .background_spawn(async move {
-                    let sha = update::fetch_text(&sha_url)?;
+                    let install = Install::prepare()?;
                     let mut last = None;
-                    update::download(&exe_url, &dest, |done, total| {
+                    let res = fetch(&install, &url, &sha_url, |done, total| {
                         if let Some(t) = total.filter(|t| *t > 0) {
                             let p = (done.saturating_mul(100) / t).min(100) as u8;
                             if last != Some(p) {
@@ -188,17 +157,24 @@ impl Updater {
                                 tx.try_send(p).ok();
                             }
                         }
-                    })?;
-                    update::verify_sha256(&dest, &sha)
+                    });
+                    match res {
+                        Ok(()) => Ok(Arc::new(install)),
+                        Err(e) => {
+                            install.discard();
+                            Err(e)
+                        }
+                    }
                 })
                 .await;
-            if let Err(e) = fetched {
-                this.update(cx, |t, cx| {
-                    t.fail(release, format!("{e:#}"), Some(&tmp), cx)
-                })
-                .ok();
-                return;
-            }
+            let install = match fetched {
+                Ok(i) => i,
+                Err(e) => {
+                    this.update(cx, |t, cx| t.fail(release, format!("{e:#}"), cx))
+                        .ok();
+                    return;
+                }
+            };
 
             let message = this
                 .update(cx, |_, cx| {
@@ -221,7 +197,7 @@ impl Updater {
                 };
                 if !confirmed {
                     applog::line("更新：使用者取消");
-                    std::fs::remove_file(&tmp).ok();
+                    cx.background_spawn(async move { install.discard() }).await;
                     this.update(cx, |t, cx| {
                         set_frozen(false, cx);
                         t.status = Status::Available(release);
@@ -241,32 +217,23 @@ impl Updater {
                 }
             }
 
-            let (src, dst) = (tmp.clone(), exe.clone());
-            let (replaced, kept) = cx
-                .background_spawn(async move {
-                    let replaced = self_replace::self_replace(&src);
-                    (replaced, update::ensure_exe(&dst, &src))
-                })
+            let replacing = install.clone();
+            let replaced = cx
+                .background_spawn(async move { replacing.replace() })
                 .await;
-            if let Err(e) = &kept {
-                applog::line(&format!("更新：替換後整理執行檔失敗：{e}"));
-            }
-            let replace_error = replaced.err().map(|e| format!("無法替換執行檔：{e}"));
+            let replace_error = replaced.err().map(|e| format!("{e:#}"));
             if let Some(e) = &replace_error {
                 applog::line(&format!("更新：{e}"));
             }
             if !update::must_restart(replace_error.is_none(), killed) {
                 let reason = replace_error.unwrap_or_default();
-                this.update(cx, |t, cx| t.fail(release, reason, None, cx))
-                    .ok();
+                this.update(cx, |t, cx| t.fail(release, reason, cx)).ok();
                 return;
             }
             // 替換失敗但已終止作業時也要重新啟動：kill_all 後本行程無法再啟動 rustic。
-            match std::process::Command::new(&exe)
-                .arg(crate::UPDATED_ARG)
-                .spawn()
-            {
-                Ok(_) => {
+            let restarted = cx.background_spawn(async move { install.restart() }).await;
+            match restarted {
+                Ok(()) => {
                     applog::line(&match &replace_error {
                         None => format!("更新：已替換為 v{}，重新啟動", release.version),
                         Some(_) => "更新：替換失敗，但作業已終止，重新啟動".to_string(),
@@ -274,13 +241,13 @@ impl Updater {
                     cx.update(|cx| cx.quit());
                 }
                 Err(e) => {
-                    applog::line(&format!("更新：無法重新啟動：{e}"));
+                    applog::line(&format!("更新：無法重新啟動：{e:#}"));
                     this.update(cx, |t, cx| {
                         // 已終止作業時維持凍結：本行程已無法啟動 rustic，作業只會失敗且不發通知。
                         if !killed {
                             set_frozen(false, cx);
                         }
-                        t.status = Status::RestartRequired(format!("無法啟動新的程式：{e}"));
+                        t.status = Status::RestartRequired(format!("無法啟動新的程式：{e:#}"));
                         cx.notify();
                     })
                     .ok();
@@ -290,22 +257,26 @@ impl Updater {
         .detach();
     }
 
-    /// 更新失敗：保留舊版繼續執行，解除凍結，暫存檔刪除。已終止的作業不重跑，由排程補上。
-    fn fail(
-        &mut self,
-        release: Release,
-        reason: String,
-        tmp: Option<&std::path::Path>,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(tmp) = tmp {
-            std::fs::remove_file(tmp).ok();
-        }
+    /// 更新失敗：保留舊版繼續執行，解除凍結。已終止的作業不重跑，由排程補上。
+    fn fail(&mut self, release: Release, reason: String, cx: &mut Context<Self>) {
         applog::line(&format!("更新失敗：{reason}"));
         set_frozen(false, cx);
         self.status = Status::UpdateFailed { release, reason };
         cx.notify();
     }
+}
+
+/// 下載新版到 `install`，比對 SHA-256 並確認可以替換。
+fn fetch(
+    install: &Install,
+    url: &str,
+    sha256_url: &str,
+    progress: impl FnMut(u64, Option<u64>),
+) -> anyhow::Result<()> {
+    let sha = update::fetch_text(sha256_url)?;
+    update::download(url, install.download_path(), progress)?;
+    update::verify_sha256(install.download_path(), &sha)?;
+    install.check()
 }
 
 fn set_frozen(frozen: bool, cx: &mut App) {
@@ -455,7 +426,7 @@ pub fn render_footer(cx: &mut App) -> AnyElement {
             .when_some(action, |el, action| {
                 let updater = updater.clone();
                 el.child(match action {
-                    FooterAction::Update => solid("footer-update", FOOTER_UPDATE_LABEL)
+                    FooterAction::Update => solid("footer-update", "更新")
                         .on_click(move |_, _, cx| updater.update(cx, |u, cx| u.start_update(cx))),
                     FooterAction::Retry => {
                         solid("footer-retry", "重試").on_click(move |_, _, cx| {
@@ -494,7 +465,7 @@ mod tests {
         Release {
             version: v.parse().unwrap(),
             html_url: String::new(),
-            exe_url: String::new(),
+            url: String::new(),
             sha256_url: String::new(),
         }
     }

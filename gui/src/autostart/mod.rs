@@ -23,8 +23,8 @@ fn run_value(exe: &Path) -> String {
 }
 
 /// macOS 從唯讀的隨機路徑執行未移動過的下載程式（App Translocation），該路徑在程式結束後即消失。
-#[cfg_attr(windows, allow(dead_code))] // 只有 unix 的 apply 使用；測試涵蓋所有平台
-fn is_translocated(exe: &Path) -> bool {
+#[cfg_attr(windows, allow(dead_code))] // 只有 unix 使用；測試涵蓋所有平台
+pub fn is_translocated(exe: &Path) -> bool {
     exe.components()
         .any(|c| c.as_os_str() == "AppTranslocation")
 }

@@ -14,9 +14,7 @@ use crate::notify::telegram;
 use crate::settings::Telegram;
 use crate::ui::rustic_check::{home_warning, installed_text, latest_text};
 use crate::ui::tool_paths::ToolPathsView;
-use crate::ui::updater::{
-    SETTINGS_UPDATE_LABEL, Status, Trigger, UPDATE_HINT, settings_text, solid_button,
-};
+use crate::ui::updater::{Status, Trigger, settings_text, solid_button};
 use crate::ui::{NavEvent, Screen};
 use crate::update;
 
@@ -312,12 +310,12 @@ impl Render for SettingsView {
                         .child("●")
                         .child(format!("發現新版本 v{version}")),
                 )
-                .child(div().text_color(muted).child(UPDATE_HINT))
+                .child(div().text_color(muted).child("更新後將自動重新啟動。"))
                 .child(
                     h_flex()
                         .gap_2()
                         .child(
-                            solid_button("update-now", SETTINGS_UPDATE_LABEL, accent, radius)
+                            solid_button("update-now", "立即更新", accent, radius)
                                 .h_6()
                                 .px_3()
                                 .flex()

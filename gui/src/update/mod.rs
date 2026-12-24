@@ -1,22 +1,37 @@
-//! 內建更新：查詢 GitHub 最新 Release、下載並驗證新版 exe（設計 2026-11-30-self-update）。
-//! 這裡只有純邏輯與網路，狀態與畫面在 `ui::updater`。
+//! 內建更新：查詢 GitHub 最新 Release、下載並比對 SHA-256（設計 2026-11-30-self-update），
+//! 以及各平台的替換與重新啟動 [`Install`]（macOS 見設計 2026-12-24-macos-self-update）。
+//! 狀態與畫面在 `ui::updater`。
 
-use std::path::Path;
+#[cfg_attr(windows, path = "windows.rs")]
+#[cfg_attr(unix, path = "unix.rs")]
+mod imp;
+
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context as _, anyhow, bail};
 use serde::Deserialize;
 
-pub const API: &str = "https://api.github.com/repos/KaguyaScarlet/kurabak/releases/latest";
-pub const EXE_ASSET: &str = "kurabak.exe";
+pub use imp::Install;
+
+const API: &str = "https://api.github.com/repos/KaguyaScarlet/kurabak/releases/latest";
+
+/// 本平台用來更新的附件與它的校驗檔。
+#[cfg(windows)]
+pub const ASSET: &str = "kurabak.exe";
+#[cfg(windows)]
 pub const SHA_ASSET: &str = "kurabak.exe.sha256";
+#[cfg(unix)]
+pub const ASSET: &str = "Kurabak.app.zip";
+#[cfg(unix)]
+pub const SHA_ASSET: &str = "Kurabak.app.zip.sha256";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Release {
     pub version: semver::Version,
     /// Release 頁面，「版本說明」開啟它。
     pub html_url: String,
-    pub exe_url: String,
+    pub url: String,
     pub sha256_url: String,
 }
 
@@ -40,7 +55,7 @@ struct ApiAsset {
     browser_download_url: String,
 }
 
-/// 解析 `releases/latest` 的回應。缺少 exe 或校驗檔時視為無法更新。
+/// 解析 `releases/latest` 的回應。缺少附件或校驗檔時視為無法更新。
 pub fn parse_release(json: &str) -> anyhow::Result<Release> {
     let r: ApiRelease = serde_json::from_str(json).context("無法解析 GitHub 的回應")?;
     let tag = r.tag_name.strip_prefix('v').unwrap_or(&r.tag_name);
@@ -56,10 +71,19 @@ pub fn parse_release(json: &str) -> anyhow::Result<Release> {
     };
     Ok(Release {
         version,
-        exe_url: asset(EXE_ASSET)?,
+        url: asset(ASSET)?,
         sha256_url: asset(SHA_ASSET)?,
         html_url: r.html_url,
     })
+}
+
+/// 查詢新版的網址。debug 建置可由 `KURABAK_UPDATE_API` 指定，供本機測試更新流程。
+pub fn api() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(url) = std::env::var("KURABAK_UPDATE_API") {
+        return url;
+    }
+    API.to_string()
 }
 
 /// GitHub API 拒絕沒有 User-Agent 的請求。
@@ -113,7 +137,7 @@ pub fn fetch_text(url: &str) -> anyhow::Result<String> {
     resp.body_mut().read_to_string().context("無法讀取校驗檔")
 }
 
-/// 下載 exe 到 `dest`，每讀一塊回報（已下載位元組, Content-Length）。失敗時刪除 `dest`。
+/// 下載附件到 `dest`，每讀一塊回報（已下載位元組, Content-Length）。失敗時刪除 `dest`。
 pub fn download(
     url: &str,
     dest: &Path,
@@ -132,7 +156,7 @@ fn download_to(
     mut progress: impl FnMut(u64, Option<u64>),
 ) -> anyhow::Result<()> {
     use std::io::{Read as _, Write as _};
-    // 下載期間作業被凍結，連線卡住不能無限等下去；30 分鐘足以在慢速網路下載完 exe。
+    // 下載期間作業被凍結，連線卡住不能無限等下去；30 分鐘足以在慢速網路下載完附件。
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(30)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
@@ -200,18 +224,28 @@ pub fn verify_sha256(path: &Path, sha_file: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 替換結束後（不論成敗）確保 `exe` 存在：self-replace 先把 exe 改名再複製新檔，中途失敗時
-/// 原路徑可能已經沒有 exe（self-replace 1.5.1 `src/windows.rs` 的 `self_replace`），此時把已驗證的
-/// 下載檔放回去；exe 存在時刪除下載檔。
-pub fn ensure_exe(exe: &Path, download: &Path) -> std::io::Result<()> {
-    if exe.exists() {
-        match std::fs::remove_file(download) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-            _ => Ok(()),
-        }
-    } else {
-        std::fs::rename(download, exe)
+/// 執行檔所在的 `.app`。不在 `.app` 內，或從 App Translocation 的唯讀路徑執行時無法更新。
+#[cfg_attr(windows, allow(dead_code))] // 只有 unix 的 Install 使用；測試涵蓋所有平台
+fn bundle_of(exe: &Path) -> anyhow::Result<PathBuf> {
+    if crate::autostart::is_translocated(exe) {
+        bail!("請將 Kurabak 移至「應用程式」資料夾後重新開啟");
     }
+    exe.parent()
+        .filter(|macos| macos.ends_with("Contents/MacOS"))
+        .and_then(|macos| macos.ancestors().nth(2))
+        .filter(|app| app.extension().is_some_and(|e| e == "app"))
+        .map(Path::to_path_buf)
+        .ok_or_else(|| anyhow!("不是從 Kurabak.app 執行，無法更新"))
+}
+
+/// 從 `codesign -d -r-` 的輸出取出 designated requirement：系統以它認定兩個版本是同一個程式。
+#[cfg_attr(windows, allow(dead_code))] // 只有 unix 的 Install 使用；測試涵蓋所有平台
+fn designated_requirement(codesign_output: &str) -> Option<&str> {
+    codesign_output.lines().find_map(|line| {
+        line.trim_start_matches("# ")
+            .strip_prefix("designated => ")
+            .map(str::trim)
+    })
 }
 
 /// 替換後是否必須重新啟動：替換成功，或已終止作業（`kill_all` 後本行程無法再啟動 rustic）。
@@ -226,18 +260,13 @@ mod tests {
     /// 失敗代表 tag 的 `v` 前綴沒去掉、或 asset 網址對應錯檔案。
     #[::core::prelude::v1::test]
     fn parse_release_reads_tag_and_assets() {
-        let r = parse_release(
-            r#"{"tag_name":"v0.3.0","html_url":"https://h",
-              "assets":[{"name":"kurabak.exe","browser_download_url":"https://e"},
-                        {"name":"kurabak.exe.sha256","browser_download_url":"https://s"}]}"#,
-        )
-        .unwrap();
+        let r = parse_release(&release_json()).unwrap();
         assert_eq!(
             r,
             Release {
                 version: semver::Version::new(0, 3, 0),
                 html_url: "https://h".into(),
-                exe_url: "https://e".into(),
+                url: "https://e".into(),
                 sha256_url: "https://s".into(),
             }
         );
@@ -246,19 +275,16 @@ mod tests {
     /// 失敗代表缺少校驗檔的 Release 仍被當成可更新，下載後無從驗證。
     #[::core::prelude::v1::test]
     fn parse_release_requires_both_assets() {
-        let e = parse_release(
-            r#"{"tag_name":"v0.3.0","html_url":"h",
-              "assets":[{"name":"kurabak.exe","browser_download_url":"e"}]}"#,
-        )
-        .unwrap_err();
-        assert!(format!("{e:#}").contains("kurabak.exe.sha256"), "{e:#}");
+        let json = release_json().replace(SHA_ASSET, "other");
+        let e = parse_release(&json).unwrap_err();
+        assert!(format!("{e:#}").contains(SHA_ASSET), "{e:#}");
     }
 
     fn rel(v: &str) -> Release {
         Release {
             version: v.parse().unwrap(),
             html_url: String::new(),
-            exe_url: String::new(),
+            url: String::new(),
             sha256_url: String::new(),
         }
     }
@@ -296,9 +322,13 @@ mod tests {
         (url, handle)
     }
 
-    const RELEASE_JSON: &str = r#"{"tag_name":"v0.3.0","html_url":"https://h",
-      "assets":[{"name":"kurabak.exe","browser_download_url":"https://e"},
-                {"name":"kurabak.exe.sha256","browser_download_url":"https://s"}]}"#;
+    fn release_json() -> String {
+        format!(
+            r#"{{"tag_name":"v0.3.0","html_url":"https://h",
+              "assets":[{{"name":"{ASSET}","browser_download_url":"https://e"}},
+                        {{"name":"{SHA_ASSET}","browser_download_url":"https://s"}}]}}"#
+        )
+    }
 
     fn json_head(status: &str, body: &str) -> String {
         format!(
@@ -310,7 +340,7 @@ mod tests {
     /// 失敗代表沒帶 GitHub API 要求的 User-Agent，或回應沒有解析成 Release。
     #[::core::prelude::v1::test]
     fn fetch_latest_parses_200() {
-        let (url, req) = serve_once(json_head("200 OK", RELEASE_JSON), RELEASE_JSON.into());
+        let (url, req) = serve_once(json_head("200 OK", &release_json()), release_json().into());
         let r = fetch_latest(&url).unwrap();
         assert_eq!(r.version, semver::Version::new(0, 3, 0));
         let req = req.join().unwrap().to_ascii_lowercase();
@@ -342,7 +372,7 @@ mod tests {
         assert_eq!(last, Some((1000, Some(1000))));
     }
 
-    /// 失敗代表連線中斷時留下不完整的 exe，之後可能被拿去替換。
+    /// 失敗代表連線中斷時留下不完整的檔案，之後可能被拿去替換。
     #[::core::prelude::v1::test]
     fn truncated_download_fails_and_removes_file() {
         let head = "HTTP/1.1 200 OK\r\nContent-Length: 1000".to_string();
@@ -354,27 +384,53 @@ mod tests {
         assert!(!dest.exists());
     }
 
-    /// 失敗代表替換中途失敗、原路徑已沒有 exe 時，已驗證的新版仍被刪掉，下次登入時程式不見了。
+    /// 失敗代表更新會替換錯誤的資料夾，或改過名稱、不在「應用程式」的 Kurabak 無法更新。
     #[::core::prelude::v1::test]
-    fn ensure_exe_restores_missing_exe_from_download() {
-        let dir = tempfile::tempdir().unwrap();
-        let (exe, tmp) = (dir.path().join("kurabak.exe"), dir.path().join("dl"));
-        std::fs::write(&tmp, "new").unwrap();
-        ensure_exe(&exe, &tmp).unwrap();
-        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "new");
-        assert!(!tmp.exists());
+    fn bundle_of_finds_app_from_exe() {
+        let f = |p: &str| bundle_of(Path::new(p));
+        assert_eq!(
+            f("/Applications/Kurabak.app/Contents/MacOS/kurabak").unwrap(),
+            Path::new("/Applications/Kurabak.app")
+        );
+        assert_eq!(
+            f("/Users/a/Applications/備份 工具.app/Contents/MacOS/kurabak").unwrap(),
+            Path::new("/Users/a/Applications/備份 工具.app")
+        );
+        // 上層資料夾碰巧以 .app 結尾，但執行檔不在 .app 的標準位置
+        for p in [
+            "/repo/target/debug/kurabak",
+            "/x/My.app/target/debug/kurabak",
+        ] {
+            let e = format!("{:#}", f(p).unwrap_err());
+            assert!(e.contains("不是從 Kurabak.app 執行，無法更新"), "{e}");
+        }
+        let e = f("/private/var/folders/x/AppTranslocation/1/d/Kurabak.app/Contents/MacOS/kurabak")
+            .unwrap_err();
+        let e = format!("{e:#}");
+        assert!(
+            e.contains("請將 Kurabak 移至「應用程式」資料夾後重新開啟"),
+            "{e}"
+        );
     }
 
-    /// 失敗代表 exe 還在時暫存檔沒有清掉，或把既有的 exe 覆蓋掉。
+    /// 失敗代表取不到目前程式的簽章條件，所有更新都會被拒絕。
     #[::core::prelude::v1::test]
-    fn ensure_exe_keeps_existing_exe_and_removes_download() {
-        let dir = tempfile::tempdir().unwrap();
-        let (exe, tmp) = (dir.path().join("kurabak.exe"), dir.path().join("dl"));
-        std::fs::write(&exe, "old").unwrap();
-        std::fs::write(&tmp, "new").unwrap();
-        ensure_exe(&exe, &tmp).unwrap();
-        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "old");
-        assert!(!tmp.exists());
+    fn designated_requirement_reads_codesign_output() {
+        let out = "Executable=/A.app/Contents/MacOS/kurabak\n\
+                   designated => identifier \"a.b\" and certificate root = H\"00\"\n";
+        assert_eq!(
+            designated_requirement(out),
+            Some("identifier \"a.b\" and certificate root = H\"00\"")
+        );
+        // ad-hoc 簽章時 codesign 在前面加上 `# `
+        assert_eq!(
+            designated_requirement("# designated => cdhash H\"00\"\n"),
+            Some("cdhash H\"00\"")
+        );
+        assert_eq!(
+            designated_requirement("code object is not signed at all\n"),
+            None
+        );
     }
 
     /// 失敗代表終止作業後（rustic 已無法再啟動）替換失敗時，舊版被留著繼續跑而靜默停止備份；
