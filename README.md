@@ -43,7 +43,8 @@ rclone lsd gdrive:     # 列得出目錄就代表授權成功
 4. 在 Kurabak 設定頁的「完整磁碟取用權限」按「開啟系統設定」，加入並開啟 Kurabak，再重新啟動程式。
    沒有這項權限時，「文件」「桌面」等位置的檔案會被略過。
 
-更新時先結束 Kurabak，再以新版 DMG 中的程式取代「應用程式」中的舊版。已授予的權限會保留。
+有新版時在 Kurabak 按「立即更新」即可（見[更新](#更新)），已授予的權限會保留。v0.1.14 以前的版本沒有自動更新，
+須先結束 Kurabak，再以新版 DMG 中的程式取代「應用程式」中的舊版一次。
 
 ### 2. 建立任務
 
@@ -313,11 +314,12 @@ GUI 一律還原到你選的資料夾，不會直接還原回原位置。
 - 所有畫面底部的頁腳左側顯示目前版本；右側只在有新版、下載中、更新失敗或自動查詢失敗時出現，
   有新版時附「更新」，查詢失敗時附「重試」。
 - 有新版時，設定頁「檢查更新」旁顯示「發現新版本 vX.Y.Z」與「版本說明」「立即更新」：「版本說明」開啟該版的
-  Release 頁面，「立即更新」（與頁腳「更新」相同）下載新版、比對 `kurabak.exe.sha256` 後替換 exe 並重新啟動。
+  Release 頁面，「立即更新」（與頁腳「更新」相同）下載新版、比對 SHA-256 後替換並重新啟動。
+  macOS 另外驗證新版與目前版本以同一張憑證簽章，並確認系統允許替換，才會詢問是否終止作業。
 - 有備份、維護、建立備份包或還原正在執行時，下載完成後先詢問是否終止；取消則不更新。
 - 設定頁的「檢查更新」隨時手動查詢，結果（已是最新版本、失敗原因）顯示在按鈕旁。
-- macOS 尚無自動更新：按鈕顯示為「前往下載」，按下後開啟該版的 Release 頁面。
-- exe 所在資料夾必須可寫入（例如 `C:\Tools\`），否則更新失敗，頁腳顯示原因，舊版照常執行。
+- 程式所在的資料夾必須可寫入（例如 `C:\Tools\`；macOS 為 `Kurabak.app` 所在的「應用程式」，需要管理員帳號），
+  否則更新失敗，頁腳顯示原因，舊版照常執行。
 
 ### GUI 的 log
 
@@ -354,7 +356,7 @@ cargo build --release --workspace
 
 交付形式是單一執行檔：模板與排除清單庫都以 `include_str!` 編進 exe，把它複製到任意固定位置就是全部的安裝步驟。
 
-在 Mac 上產生 `Kurabak.dmg`（輸出於 `target/release/bundle/dmg/`）：
+在 Mac 上產生 `Kurabak.dmg` 與自動更新用的 `Kurabak.app.zip`（輸出於 `target/release/bundle/dmg/`）：
 
 ```
 cargo install cargo-bundle --version 0.12.0 --locked    # 只需一次
@@ -364,19 +366,22 @@ script/bundle-mac.sh
 首次執行會產生本機開發用的簽章憑證 `target/signing.p12`。macOS 依簽章憑證辨識程式，所以本機建置的版本與
 正式版的「完整磁碟取用權限」互不相通；`cargo clean` 刪除憑證後，本機版本也須重新授權。
 
+`script/bundle-mac.sh --debug` 產生 debug 建置（輸出於 `target/debug/bundle/dmg/`），用來測試更新流程：debug 建置改向環境變數
+`KURABAK_UPDATE_API` 指定的網址查詢新版，內容為 GitHub `releases/latest` 的格式。正式版不讀取該變數。
+
 ## 發版
 
 把 `Cargo.toml` 與 `gui/Cargo.toml` 的 `version` 改成新版本號（兩者必須相同），commit 後 push 到 `gui`。
 
 CI 在 push 到 `gui` 時檢查版本號：還沒有對應的 `vX.Y.Z` tag，且測試與建置都通過，就建立該 tag 與 Release，
-附上 `kurabak.exe`、`kurabak.exe.sha256` 與 `Kurabak.dmg`。版本號沒變的 push 只跑測試與建置，不發佈。兩個 `Cargo.toml`
+附上 `kurabak.exe`、`Kurabak.app.zip`（macOS 自動更新用）、兩者的 `.sha256` 與 `Kurabak.dmg`。版本號沒變的 push 只跑測試與建置，不發佈。兩個 `Cargo.toml`
 版本不一致時 CI 失敗。已安裝的 GUI 從 `KaguyaScarlet/kurabak` 的 Releases 取得新版，repo 必須是這個名稱且公開，
 內建更新才查得到。
 
 `Kurabak.dmg` 以固定的自簽憑證簽章，存於 GitHub Actions secrets：`MACOS_SIGNING_P12`（`.p12` 的 base64）與
 `MACOS_SIGNING_PASSWORD`。secret 無法讀回，憑證與密碼須另外保存一份。`build.yml` 的
 `KURABAK_SIGNING_FINGERPRINT` 記錄憑證的 SHA-1，缺少憑證或不相符時 CI 失敗、不發佈。
-遺失憑證時只能換新並更新該值，所有 Mac 使用者須重新授予完整磁碟取用權限。
+遺失憑證時只能換新並更新該值，舊版會拒絕自動更新，所有 Mac 使用者須手動安裝一次並重新授予完整磁碟取用權限。
 
 ## 測試
 
@@ -394,7 +399,7 @@ cargo test
 
 ## 在 macOS 上開發與使用
 
-macOS（Apple Silicon）為支援平台，備份、維護、排程與執行紀錄皆可使用。尚未支援：自動更新、Apple 公證。
+macOS（Apple Silicon）為支援平台，備份、維護、排程與執行紀錄皆可使用。尚未支援：Apple 公證。
 開發時以 `cargo run -p kurabak` 執行。
 
 - 執行檔：設定頁的「rustic 執行檔」「rclone 執行檔」留空時自動偵測；子行程的 `PATH` 依序為設定的工具目錄、繼承的 `PATH`、
