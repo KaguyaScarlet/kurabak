@@ -30,6 +30,7 @@ use crate::ui::error_panel::{ErrorPanel, compact_error_panel};
 use crate::ui::grid::{backup_grid, legend, tone_color};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState, SETUP_RUNNING, can_start};
 use crate::ui::overview::{BUSY_REFRESH_EVERY, REFRESH_EVERY, backup_run_label, run_button};
+use crate::ui::roof::{self, Roof};
 use crate::ui::schedule_editor::{ScheduleChanged, ScheduleEditor};
 use crate::ui::scheduler::{self, slot_text};
 use crate::ui::{Back, NavEvent, Screen};
@@ -750,40 +751,17 @@ impl JobView {
             .is_some_and(|r| r.kind == OpKind::Usage)
     }
 
-    fn top_bar(&self, cx: &mut Context<Self>) -> Div {
-        h_flex()
-            .gap_2()
-            .px_3()
-            .py_2p5()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                Button::new("back")
-                    .flex_shrink_0()
-                    .small()
+    pub fn title_bar(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Roof {
+        Roof::new()
+            .left(
+                roof::button("back", cx)
                     .label("← 總覽")
                     .on_click(cx.listener(Self::go(Screen::Overview))),
             )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_lg()
-                    .font_weight(FontWeight::BOLD)
-                    .child(self.name.clone()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_sm()
-                    .text_color(cx.theme().warning)
-                    .truncate()
-                    .children(self.notice.clone()),
-            )
-            .child(
-                Button::new("open-logs")
-                    .flex_shrink_0()
-                    .small()
+            .title(self.name.clone())
+            .notice(self.notice.clone())
+            .right(
+                roof::button("open-logs", cx)
                     .label("開啟 log 資料夾")
                     .on_click(cx.listener(|this, _, _, cx| this.open_logs(cx))),
             )
@@ -1460,7 +1438,6 @@ impl Render for JobView {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .text_sm()
-            .child(self.top_bar(cx))
             .child(self.ops_bar(cx))
             .child(
                 div()

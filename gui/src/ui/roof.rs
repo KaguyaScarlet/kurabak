@@ -3,7 +3,6 @@
 use gpui_kit::component::button::*;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::*;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::theme::palette;
@@ -151,6 +150,8 @@ pub fn button(id: impl Into<ElementId>, cx: &App) -> Button {
                 .active(p.roof_border.opacity(0.6)),
         )
         .bg(cx.theme().transparent)
+        .border_1()
+        .border_color(p.roof_border)
 }
 
 /// 屋瓦上的主按鈕：屋瓦文字色的底、屋瓦色的字。

@@ -13,6 +13,7 @@ use kurabak_core::verbs::portable::{ExportPlan, export_plan};
 use crate::applog;
 use crate::ui::error_panel::{ErrorPanel, sync_panel};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
+use crate::ui::roof::{self, Roof};
 use crate::ui::{NavEvent, Screen};
 
 impl EventEmitter<NavEvent> for ExportView {}
@@ -188,36 +189,16 @@ impl ExportView {
         }
     }
 
-    fn top_bar(&self, cx: &mut Context<Self>) -> Div {
+    pub fn title_bar(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Roof {
         let back = self.back.clone();
-        h_flex()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                Button::new("back")
-                    .flex_shrink_0()
-                    .small()
+        Roof::new()
+            .left(
+                roof::button("back", cx)
                     .label("← 返回")
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(NavEvent::Go(back.clone())))),
             )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .font_weight(FontWeight::BOLD)
-                    .child(format!("{}：離線保存", self.job)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_sm()
-                    .text_color(cx.theme().warning)
-                    .truncate()
-                    .children(self.notice.clone()),
-            )
+            .title(format!("{}：離線保存", self.job))
+            .notice(self.notice.clone())
     }
 
     fn plan_section(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -377,7 +358,6 @@ impl Render for ExportView {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .text_sm()
-            .child(self.top_bar(cx))
             .child(
                 div()
                     .id("export-body")

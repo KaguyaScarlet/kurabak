@@ -381,7 +381,8 @@ fn record_close_hint(cx: &mut App) {
 fn main_window_bounds(saved: Option<WindowSize>, cx: &App) -> WindowBounds {
     let (w, h, maximized) =
         saved.map_or((1360., 880., false), |s| (s.width, s.height, s.maximized));
-    let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
+    let mut bounds = Bounds::centered(None, size(px(w), px(h)), cx);
+    bounds.origin = bounds.origin.map(|v| v.floor());
     if maximized {
         WindowBounds::Maximized(bounds)
     } else {
@@ -391,10 +392,8 @@ fn main_window_bounds(saved: Option<WindowSize>, cx: &App) -> WindowBounds {
 
 /// 要記錄的主視窗內容區大小；全螢幕時為 `None`，保留上次的視窗大小。
 ///
-/// 開窗時給的大小是內容區，視窗模式不得改用 `window_bounds()` 的大小：macOS 上它是含標題列的
-/// NSWindow frame（gpui_platform_macos 0.3.0 `window.rs` 的 `bounds()`），存回去每次重開都會長高
-/// 一個標題列。最大化只有 Windows 會回報，其還原大小為內容區（gpui_platform_windows 0.3.0
-/// `calculate_window_bounds()`）。
+/// 開窗時給的大小是內容區，所以視窗模式取 `viewport_size()`。最大化只有 Windows 會回報，
+/// 其還原大小為內容區（gpui_platform_windows 0.3.0 `calculate_window_bounds()`）。
 pub fn window_size_to_save(window: &Window) -> Option<WindowSize> {
     let (size, maximized) = match window.window_bounds() {
         WindowBounds::Windowed(_) => (window.viewport_size(), false),
@@ -477,8 +476,13 @@ fn open_main_window(cx: &mut App) -> Receiver<()> {
         window_bounds: Some(main_window_bounds(saved, cx)),
         titlebar: Some(TitlebarOptions {
             title: Some("Kurabak".into()),
-            ..Default::default()
+            appears_transparent: true,
+            // 按鈕高約 14px，在標題列中垂直置中
+            traffic_light_position: Some(point(px(16.), px(23.))),
         }),
+        // 標題列自行處理拖曳與雙擊；系統同時處理會重複縮放（gpui-component 1.1.0
+        // `src/title_bar.rs` 的 `window_options`）
+        app_owns_titlebar_drag: true,
         ..Default::default()
     };
     let window = gpui_kit::open_window(options, cx, |window, cx| {
@@ -606,4 +610,32 @@ pub fn request_quit(cx: &mut App) {
         cx.update(|cx| cx.quit());
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    // 不以 glob 匯入：gpui_kit 在 test-support 下含同名的 test 巨集，會遮蔽 #[test]
+    use super::main_window_bounds;
+    use crate::settings::WindowSize;
+    use gpui_kit::TestAppContext;
+
+    /// 失敗代表視窗的起點落在半個像素上：macOS 會把外框對齊到整數而多出 1px，
+    /// 移動視窗後存下這個大小，之後每次重開都再長高 1px。
+    #[gpui_kit::test]
+    fn window_origin_is_whole_pixels(cx: &mut TestAppContext) {
+        for height in [700., 701.] {
+            let saved = WindowSize {
+                width: height + 300.,
+                height,
+                maximized: false,
+            };
+            let bounds = cx
+                .update(|cx| main_window_bounds(Some(saved), cx))
+                .get_bounds();
+            for v in [bounds.origin.x, bounds.origin.y] {
+                assert_eq!(v.as_f32().fract(), 0., "{bounds:?}");
+            }
+            assert_eq!(bounds.size.height.as_f32(), height);
+        }
+    }
 }

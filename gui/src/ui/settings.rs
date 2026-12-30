@@ -13,6 +13,7 @@ use crate::notify::permission::{self, Permission};
 use crate::notify::telegram;
 use crate::settings::Telegram;
 use crate::theme::TINT;
+use crate::ui::roof::{self, Roof};
 use crate::ui::rustic_check::{home_warning, installed_text, latest_text};
 use crate::ui::tool_paths::ToolPathsView;
 use crate::ui::updater::{Status, Trigger, settings_text, solid_button};
@@ -169,6 +170,18 @@ impl SettingsView {
     }
 }
 
+impl SettingsView {
+    pub fn title_bar(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Roof {
+        Roof::new()
+            .left(
+                roof::button("back", cx)
+                    .label("← 總覽")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(NavEvent::Go(Screen::Overview)))),
+            )
+            .title("設定")
+    }
+}
+
 impl Render for SettingsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = cx.global::<AppState>();
@@ -179,26 +192,6 @@ impl Render for SettingsView {
         let disabled = load_error.is_some() || state.layout.is_none();
         let (danger, muted) = (cx.theme().danger, cx.theme().muted_foreground);
         let this = cx.entity();
-
-        let bar = h_flex()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                Button::new("back")
-                    .flex_shrink_0()
-                    .small()
-                    .label("← 總覽")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(NavEvent::Go(Screen::Overview)))),
-            )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .font_weight(FontWeight::BOLD)
-                    .child("設定"),
-            );
 
         let row = h_flex()
             .gap_3()
@@ -437,7 +430,6 @@ impl Render for SettingsView {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .text_sm()
-            .child(bar)
             .child(
                 div()
                     .id("settings-body")

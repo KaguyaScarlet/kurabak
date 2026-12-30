@@ -21,6 +21,7 @@ use crate::model::snapshot::{
     Node, SnapshotTree, build_tree, filter_tree, restore_name, restore_target, to_snapshot_path,
 };
 use crate::ui::error_panel::{ErrorPanel, error_panel};
+use crate::ui::roof::{self, Roof};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum RestoreEvent {
@@ -613,6 +614,19 @@ fn loading(text: impl Into<SharedString>) -> impl IntoElement {
         .child(div().min_w_0().text_sm().child(text.into()))
 }
 
+impl RestoreView {
+    pub fn title_bar(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Roof {
+        Roof::new()
+            .left(
+                roof::button("back", cx)
+                    .label("← 返回")
+                    .disabled(self.restoring)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RestoreEvent::Back))),
+            )
+            .title(format!("{}：還原檔案", self.job))
+    }
+}
+
 impl Render for RestoreView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let border = cx.theme().border;
@@ -622,29 +636,6 @@ impl Render for RestoreView {
             Some(s) => format!("已選取：{}", s.label).into(),
             None => "尚未選取".into(),
         };
-
-        let bar = h_flex()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(border)
-            .child(
-                Button::new("back")
-                    .flex_shrink_0()
-                    .small()
-                    .label("← 返回")
-                    .disabled(restoring)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(RestoreEvent::Back))),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::BOLD)
-                    .child(format!("{}：還原檔案", self.job)),
-            );
 
         let left = div()
             .w(rems(26.25))
@@ -695,7 +686,6 @@ impl Render for RestoreView {
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(bar)
             .child(
                 h_flex()
                     .flex_1()

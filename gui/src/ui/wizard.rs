@@ -33,6 +33,7 @@ use crate::model::wizard::{
 use crate::ui::checks::ChecksView;
 use crate::ui::error_panel::{ErrorPanel, sync_panel};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
+use crate::ui::roof::{self, Roof};
 use crate::ui::schedule_editor::{ScheduleChanged, ScheduleEditor};
 use crate::ui::scheduler::{self, SlotView, slot_text};
 use crate::ui::{Back, NavEvent, Screen};
@@ -753,37 +754,21 @@ impl WizardView {
 
     // ---- 畫面 ----
 
-    fn top_bar(&self, cx: &mut Context<Self>) -> Div {
-        h_flex()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                Button::new("to-overview")
-                    .flex_shrink_0()
-                    .small()
+    pub fn title_bar(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Roof {
+        let title = if self.created.is_some() {
+            format!("新增任務：{}", self.job)
+        } else {
+            "新增任務".to_string()
+        };
+        Roof::new()
+            .left(
+                roof::button("to-overview", cx)
                     .label("← 總覽")
                     .disabled(self.creating)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(NavEvent::Go(Screen::Overview)))),
             )
-            .child(div().flex_shrink_0().font_weight(FontWeight::BOLD).child(
-                if self.created.is_some() {
-                    format!("新增任務：{}", self.job)
-                } else {
-                    "新增任務".into()
-                },
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_sm()
-                    .text_color(cx.theme().warning)
-                    .truncate()
-                    .children(self.notice.clone()),
-            )
+            .title(title)
+            .notice(self.notice.clone())
     }
 
     fn steps_bar(&self, cx: &App) -> Div {
@@ -1477,7 +1462,6 @@ impl Render for WizardView {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .text_sm()
-            .child(self.top_bar(cx))
             .child(self.steps_bar(cx))
             .child(
                 div()

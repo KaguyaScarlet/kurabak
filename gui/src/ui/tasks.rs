@@ -24,6 +24,7 @@ use crate::ui::error_panel::{ErrorPanel, compact_error_panel};
 use crate::ui::log_view::{Jump, LogView};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
 use crate::ui::overview::{BUSY_REFRESH_EVERY, REFRESH_EVERY};
+use crate::ui::roof::{self, Roof};
 use crate::ui::{Back, NavEvent, hover_fade};
 
 /// 執行中任務的 log 重讀間隔。
@@ -633,50 +634,37 @@ impl TasksView {
         (run.kind == OpKind::Backup).then_some(run.progress.as_ref()?.percent)
     }
 
-    fn top_bar(&self, cx: &mut Context<Self>) -> Div {
+    pub fn title_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Roof {
+        self.sync_job_select(window, cx);
         let back_label = match &self.back {
             Back::Overview => "← 總覽".to_string(),
             Back::Job(j) => format!("← {j}"),
         };
         let back = self.back.screen();
-        h_flex()
-            .gap_2()
-            .px_3()
-            .py_2p5()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                Button::new("back")
-                    .flex_shrink_0()
-                    .small()
+        Roof::new()
+            .left(
+                roof::button("back", cx)
                     .label(back_label)
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(NavEvent::Go(back.clone())))),
             )
-            .child(
+            .title("執行紀錄")
+            .notice(self.notice.clone())
+            // Select 的最外層是 `size_full()`，`.w()` 只套到內層輸入框，寬度要由外層 div 限制
+            .right(
                 div()
                     .flex_shrink_0()
-                    .font_weight(FontWeight::BOLD)
-                    .child("執行紀錄"),
+                    .w(rems(12.))
+                    .rounded(cx.theme().radius)
+                    .bg(cx.theme().background)
+                    .text_color(cx.theme().foreground)
+                    .child(
+                        Select::new(&self.job_select)
+                            .small()
+                            .search_placeholder("搜尋任務…")
+                            .menu_max_h(rems(20.)),
+                    ),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_sm()
-                    .text_color(cx.theme().warning)
-                    .truncate()
-                    .children(self.notice.clone()),
-            )
-            // Select 的最外層是 `size_full()`，`.w()` 只套到內層輸入框，寬度要由外層 div 限制
-            .child(
-                div().flex_shrink_0().w(rems(12.)).child(
-                    Select::new(&self.job_select)
-                        .small()
-                        .search_placeholder("搜尋任務…")
-                        .menu_max_h(rems(20.)),
-                ),
-            )
-            .child(
+            .right(
                 Switch::new("only-failed")
                     .flex_shrink_0()
                     .small()
@@ -980,10 +968,8 @@ impl TasksView {
 }
 
 impl Render for TasksView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_job_select(window, cx);
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_error_panel(cx);
-        let bar = self.top_bar(cx);
         let body: AnyElement = if self.layout.is_none() {
             div()
                 .p_3()
@@ -1031,7 +1017,6 @@ impl Render for TasksView {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .text_sm()
-            .child(bar)
             .child(div().flex_1().min_h_0().child(body))
     }
 }

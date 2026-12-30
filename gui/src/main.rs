@@ -350,29 +350,37 @@ fn close_needs_confirm(_ops_running: bool, restoring: bool) -> bool {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = match (
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // 標題列畫在淡入之外：Windows 的視窗按鈕與拖曳區不得隨動畫位移
+        macro_rules! screen {
+            ($view:expr) => {{
+                let bar = $view.update(cx, |v, cx| v.title_bar(window, cx));
+                (bar, AnyView::from($view.clone()))
+            }};
+        }
+        let (bar, view) = match (
             &self.screen,
             &self.settings,
             &self.export,
             &self.wizard,
             &self.import,
         ) {
-            (Screen::Settings, Some((v, _)), ..) => AnyView::from(v.clone()),
-            (Screen::Export(_), _, Some((v, _)), ..) => AnyView::from(v.clone()),
-            (Screen::NewJob, _, _, Some((v, _)), _) => AnyView::from(v.clone()),
-            (Screen::Import, .., Some((v, _))) => AnyView::from(v.clone()),
+            (Screen::Settings, Some((v, _)), ..) => screen!(v),
+            (Screen::Export(_), _, Some((v, _)), ..) => screen!(v),
+            (Screen::NewJob, _, _, Some((v, _)), _) => screen!(v),
+            (Screen::Import, .., Some((v, _))) => screen!(v),
             _ => match (&self.screen, &self.restore, &self.tasks, &self.job) {
-                (Screen::Restore(_), Some((v, _, _)), _, _) => AnyView::from(v.clone()),
-                (Screen::Tasks { .. }, _, Some((v, _)), _) => AnyView::from(v.clone()),
-                (Screen::Job(_), _, _, Some((v, _))) => AnyView::from(v.clone()),
-                _ => AnyView::from(self.overview.clone()),
+                (Screen::Restore(_), Some((v, _, _)), _, _) => screen!(v),
+                (Screen::Tasks { .. }, _, Some((v, _)), _) => screen!(v),
+                (Screen::Job(_), _, _, Some((v, _))) => screen!(v),
+                _ => screen!(self.overview),
             },
         };
         let id = ElementId::Name(format!("screen-{:?}", self.screen).into());
         let footer = ui::updater::render_footer(cx);
         gpui_kit::component::v_flex()
             .size_full()
+            .child(bar)
             .child(div().flex_1().min_h_0().child(ui::fade_in(id, view)))
             .child(footer)
     }

@@ -13,6 +13,7 @@ use kurabak_core::verbs::portable::{Imported, import_from};
 use crate::applog;
 use crate::ui::checks::ChecksView;
 use crate::ui::error_panel::{ErrorPanel, sync_panel};
+use crate::ui::roof::{self, Roof};
 use crate::ui::{NavEvent, Screen};
 
 impl EventEmitter<NavEvent> for ImportView {}
@@ -169,36 +170,16 @@ impl ImportView {
         }
     }
 
-    fn top_bar(&self, cx: &mut Context<Self>) -> Div {
-        h_flex()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                Button::new("back")
-                    .flex_shrink_0()
-                    .small()
+    pub fn title_bar(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Roof {
+        Roof::new()
+            .left(
+                roof::button("back", cx)
                     .label("← 總覽")
                     .disabled(self.importing)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(NavEvent::Go(Screen::Overview)))),
             )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .font_weight(FontWeight::BOLD)
-                    .child("匯入"),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_sm()
-                    .text_color(cx.theme().warning)
-                    .truncate()
-                    .children(self.notice.clone()),
-            )
+            .title("匯入")
+            .notice(self.notice.clone())
     }
 
     fn form(&self, cx: &mut Context<Self>) -> Div {
@@ -378,7 +359,6 @@ impl Render for ImportView {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .text_sm()
-            .child(self.top_bar(cx))
             .child(
                 div()
                     .id("import-body")

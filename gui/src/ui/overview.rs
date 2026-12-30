@@ -28,6 +28,7 @@ use crate::tray::TRAY_NAME;
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel, error_panel};
 use crate::ui::grid::{backup_grid, grid_width, legend, tone_color};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
+use crate::ui::roof::{self, Roof};
 use crate::ui::rustic_check::home_warning;
 use crate::ui::scheduler::{self, SlotView, slot_text};
 use crate::ui::{Back, NavEvent, Screen, hover_fade};
@@ -603,10 +604,8 @@ impl Overview {
     /// 按鈕列最右側的齒輪選單：不常用的設定、重新整理與開啟 log 資料夾。
     fn more_menu(&self, root: Option<PathBuf>, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
-        Button::new("more")
-            .flex_shrink_0()
-            .small()
-            .ghost()
+        roof::button("more", cx)
+            .border_color(cx.theme().transparent)
             .icon(IconName::Settings)
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let settings = view.clone();
@@ -636,10 +635,8 @@ impl Overview {
     }
 }
 
-impl Render for Overview {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_error_panels(cx);
-
+impl Overview {
+    pub fn title_bar(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Roof {
         let ops = self.ops.read(cx);
         let n = running_count(&self.rows, |job| ops.running(job).map(|r| r.kind));
         let tasks_label = if n > 0 {
@@ -648,48 +645,12 @@ impl Render for Overview {
             "執行紀錄".to_string()
         };
         let root = self.layout.as_ref().map(|l| l.root().to_path_buf());
-        let bar = h_flex()
-            .gap_2()
-            .px_3()
-            .py_2p5()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(img(LOGO.clone()).flex_shrink_0().size_7())
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_lg()
-                    .font_weight(FontWeight::BOLD)
-                    .child("Kurabak"),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_sm()
-                    .text_color(cx.theme().warning)
-                    .truncate()
-                    .children(self.notice.clone()),
-            )
-            .child(
-                Button::new("new-job")
-                    .flex_shrink_0()
-                    .small()
-                    .primary()
-                    .label("新增任務")
-                    .on_click(cx.listener(Self::go(Screen::NewJob))),
-            )
-            .child(
-                Button::new("import")
-                    .flex_shrink_0()
-                    .small()
-                    .label("匯入")
-                    .on_click(cx.listener(Self::go(Screen::Import))),
-            )
-            .child(
-                Button::new("tasks")
-                    .flex_shrink_0()
-                    .small()
+        Roof::new()
+            .left(img(LOGO.clone()).flex_shrink_0().size_7())
+            .title("Kurabak")
+            .notice(self.notice.clone())
+            .right(
+                roof::button("tasks", cx)
                     .label(tasks_label)
                     .on_click(cx.listener(Self::go(Screen::Tasks {
                         job: None,
@@ -697,7 +658,23 @@ impl Render for Overview {
                         back: Back::Overview,
                     }))),
             )
-            .child(self.more_menu(root, cx));
+            .right(
+                roof::button("import", cx)
+                    .label("匯入")
+                    .on_click(cx.listener(Self::go(Screen::Import))),
+            )
+            .right(
+                roof::primary_button("new-job", cx)
+                    .label("新增任務")
+                    .on_click(cx.listener(Self::go(Screen::NewJob))),
+            )
+            .right(self.more_menu(root, cx))
+    }
+}
+
+impl Render for Overview {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_error_panels(cx);
 
         let body: AnyElement = if let Some((_, panel)) = &self.error_view {
             div().p_3().child(panel.clone()).into_any_element()
@@ -741,7 +718,6 @@ impl Render for Overview {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .text_sm()
-            .child(bar)
             .when_some(self.tray_error_view.clone(), |v, panel| {
                 v.child(div().flex_shrink_0().p_3().child(panel))
             })
