@@ -75,7 +75,7 @@ pub fn palette(cx: &App) -> Palette {
 fn palette_for(dark: bool) -> Palette {
     let c = |light: u32, night: u32| Hsla::from(rgb(if dark { night } else { light }));
     Palette {
-        cell_ok: c(0xc5d4a8, 0x566a49),
+        cell_ok: c(0x93ad68, 0x566a49),
         cell_failed: c(0xd2565a, 0xe67e80),
         seal: c(0xb83e43, 0xe67e80),
         seal_text: c(0xfff8ea, 0x262e34),
