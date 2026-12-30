@@ -136,6 +136,8 @@ pub fn remove_confirmed(name: &str, typed: &str) -> bool {
 pub fn recent_when(t: DateTime, now: DateTime) -> String {
     let day = if t.date() == now.date() {
         "今天".to_string()
+    } else if now.date().tomorrow().is_ok_and(|d| t.date() == d) {
+        "明天".to_string()
     } else {
         month_day(t.date())
     };
@@ -222,13 +224,17 @@ mod tests {
         assert!(!remove_confirmed("d-drive", ""));
     }
 
-    /// 失敗代表最近任務列的時間沒有區分今天與其他日期。
+    /// 失敗代表最近執行、下次備份的時間沒有區分今天、明天與其他日期。
     #[::core::prelude::v1::test]
     fn recent_time_text() {
         let now = datetime(2026, 11, 10, 15, 0, 0, 0);
         assert_eq!(
             recent_when(datetime(2026, 11, 10, 14, 40, 0, 0), now),
             "今天 14:40"
+        );
+        assert_eq!(
+            recent_when(datetime(2026, 11, 11, 2, 0, 0, 0), now),
+            "明天 02:00"
         );
         assert_eq!(
             recent_when(datetime(2026, 11, 7, 3, 0, 0, 0), now),

@@ -88,11 +88,11 @@ fn next_backup_text(
         (Some(SlotView::NotInitialized), _) => "尚未 init",
         (Some(SlotView::Unreadable(_)), _) => "無法讀取 kurabak.toml",
         (Some(SlotView::Next(_)), _) | (None, Ok(())) => {
-            let (tone, text) = slot_text(view, health, now);
+            let (tone, text) = slot_text(TaskKind::Backup, view, health, now);
             return (tone, text, None);
         }
     };
-    let (tone, full) = slot_text(view, health, now);
+    let (tone, full) = slot_text(TaskKind::Backup, view, health, now);
     (tone, short.to_string(), Some(full))
 }
 
@@ -835,7 +835,7 @@ mod tests {
             (SlotView::NotInitialized, "尚未 init"),
             (SlotView::Unreadable("壞了".into()), "無法讀取 kurabak.toml"),
         ] {
-            let (tone, full) = slot_text(Some(&view), Ok(()), now);
+            let (tone, full) = slot_text(TaskKind::Backup, Some(&view), Ok(()), now);
             assert_eq!(
                 next_backup_text(Some(&view), Ok(()), now),
                 (tone, short.into(), Some(full))

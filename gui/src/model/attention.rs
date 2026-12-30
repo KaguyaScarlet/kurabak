@@ -1,8 +1,10 @@
 //! 任務需要說明的事、由此決定的「異常」，以及總覽與任務頁的按鈕（設計文件「任務名稱下方的說明」「按鈕」）。
 
+use jiff::civil::DateTime;
 use kurabak_core::history::TaskKind;
 
-use super::overview::{JobRow, MaintState, RowLink, missed_count};
+use super::job::recent_when;
+use super::overview::{JobRow, MaintState, RowLink, Tone, missed_count};
 
 /// 說明的種類，依顯示的優先順序排列。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,12 +132,62 @@ pub fn right_button(start: TaskKind, running: Option<TaskKind>) -> RightButton {
     }
 }
 
+/// 總覽的大標：上方小字、放大的字，以及其右側的補充。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Headline {
+    pub caption: String,
+    pub title: String,
+    /// `title` 的語氣。
+    pub tone: Tone,
+    pub aside: Option<String>,
+}
+
+/// 依序為：自動備份已停止、異常任務數、最早的下次備份；都沒有時為 `None`。
+/// `next`：有下次備份時間的任務，依清單順序。
+pub fn headline(
+    health: Result<(), String>,
+    rows: &[JobRow],
+    next: &[(String, DateTime)],
+    now: DateTime,
+) -> Option<Headline> {
+    let abnormal = rows.iter().filter(|r| r.abnormal()).count();
+    if let Err(reason) = health {
+        return Some(Headline {
+            caption: reason,
+            title: "自動備份已停止".to_string(),
+            tone: Tone::Bad,
+            aside: (abnormal > 0).then(|| format!("另有 {abnormal} 個任務需要處理")),
+        });
+    }
+    if abnormal > 0 {
+        return Some(Headline {
+            caption: "需要處理".to_string(),
+            title: format!("{abnormal} 個任務"),
+            tone: Tone::Bad,
+            aside: None,
+        });
+    }
+    let at = next.iter().map(|(_, t)| *t).min()?;
+    let mut names = next.iter().filter(|(_, t)| *t == at).map(|(n, _)| n);
+    let first = names.next()?;
+    let aside = match names.count() {
+        0 => first.clone(),
+        rest => format!("{first}等 {} 個任務", rest + 1),
+    };
+    Some(Headline {
+        caption: "下次備份".to_string(),
+        title: recent_when(at, now),
+        tone: Tone::Ok,
+        aside: Some(aside),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::overview::{BackupFailure, DayCell, DayInfo};
     use NoteKind::*;
-    use jiff::civil::{DateTime, date, datetime};
+    use jiff::civil::{date, datetime};
     use kurabak_core::verbs::portable::ExportSource;
 
     fn at() -> DateTime {
@@ -422,5 +474,58 @@ mod tests {
         assert_eq!(right_button(Maintain, Some(Maintain)), Running(Maintain));
         assert_eq!(right_button(Backup, Some(Maintain)), Start(Backup));
         assert_eq!(right_button(Backup, None), Start(Backup));
+    }
+
+    /// 失敗代表大標沒有先說自動備份已停止、異常的數量不對、下次備份不是最早的那個，
+    /// 或沒有下次備份時間時顯示空白或錯誤的時間。
+    #[::core::prelude::v1::test]
+    fn headline_cases() {
+        let now = datetime(2026, 11, 9, 14, 0, 0, 0);
+        let bad = JobRow {
+            days: missed(1),
+            ..fine()
+        };
+        let dead = || Err("排程器沒有回應".to_string());
+        let next = |v: &[(&str, i8)]| -> Vec<(String, DateTime)> {
+            v.iter()
+                .map(|(n, h)| (n.to_string(), datetime(2026, 11, 10, *h, 0, 0, 0)))
+                .collect()
+        };
+        let want = |caption: &str, title: &str, tone, aside: Option<&str>| {
+            Some(Headline {
+                caption: caption.into(),
+                title: title.into(),
+                tone,
+                aside: aside.map(Into::into),
+            })
+        };
+        let two = next(&[("a", 5), ("b", 2)]);
+        assert_eq!(
+            headline(dead(), &[fine()], &two, now),
+            want("排程器沒有回應", "自動備份已停止", Tone::Bad, None)
+        );
+        assert_eq!(
+            headline(dead(), &[bad.clone(), fine(), bad.clone()], &[], now),
+            want(
+                "排程器沒有回應",
+                "自動備份已停止",
+                Tone::Bad,
+                Some("另有 2 個任務需要處理")
+            )
+        );
+        assert_eq!(
+            headline(Ok(()), &[bad.clone(), bad.clone(), fine(), bad], &two, now),
+            want("需要處理", "3 個任務", Tone::Bad, None)
+        );
+        assert_eq!(
+            headline(Ok(()), &[fine()], &two, now),
+            want("下次備份", "明天 02:00", Tone::Ok, Some("b"))
+        );
+        let same = next(&[("a", 5), ("b", 2), ("c", 2)]);
+        assert_eq!(
+            headline(Ok(()), &[fine()], &same, now),
+            want("下次備份", "明天 02:00", Tone::Ok, Some("b等 2 個任務"))
+        );
+        assert_eq!(headline(Ok(()), &[fine()], &[], now), None);
     }
 }

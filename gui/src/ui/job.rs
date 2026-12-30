@@ -1005,7 +1005,7 @@ impl JobView {
 
         let next_run = |kind: TaskKind| {
             let view = scheduler::slot(cx, &self.name, kind);
-            let (tone, text) = slot_text(view.as_ref(), scheduler::health(cx), now);
+            let (tone, text) = slot_text(kind, view.as_ref(), scheduler::health(cx), now);
             let color = tone.map_or(fg, |t| tone_color(t, cx));
             div().text_color(color).child(text)
         };

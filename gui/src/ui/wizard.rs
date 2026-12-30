@@ -1368,7 +1368,13 @@ impl WizardView {
             }
             view => format!(
                 "下次備份：{}",
-                slot_text(view.as_ref(), scheduler::health(cx), now()).1
+                slot_text(
+                    TaskKind::Backup,
+                    view.as_ref(),
+                    scheduler::health(cx),
+                    now()
+                )
+                .1
             ),
         };
         let job = self.job.clone();

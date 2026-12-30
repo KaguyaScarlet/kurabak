@@ -126,8 +126,9 @@ pub fn plan_tick(
 }
 
 /// job 頁「下次備份」「下次維護」與總覽「下次備份」欄的文字與語氣（`None` 為一般文字色）。
-/// `view` 是 [`Scheduler::slot`]；沒有時看 `health`：排程器異常時寫出原因，否則還在第一次讀取。
+/// `view` 是 [`Scheduler::slot`]；沒有時看 `health`：排程器異常時寫出 `kind` 已停止與原因，否則還在第一次讀取。
 pub fn slot_text(
+    kind: TaskKind,
     view: Option<&SlotView>,
     health: Result<(), String>,
     now: DateTime,
@@ -141,7 +142,7 @@ pub fn slot_text(
         (Some(SlotView::Unreadable(e)), _) => {
             (Some(Tone::Bad), format!("kurabak.toml 無法讀取：{e}"))
         }
-        (None, Err(e)) => (Some(Tone::Bad), format!("✘ 排程器異常：{e}")),
+        (None, Err(e)) => (Some(Tone::Bad), format!("自動{}已停止：{e}", kind.label())),
         (None, Ok(())) => (Some(Tone::Muted), "讀取中…".to_string()),
     }
 }
@@ -679,7 +680,9 @@ mod tests {
     #[::core::prelude::v1::test]
     fn slot_text_wording() {
         let now = datetime(2026, 11, 9, 3, 30, 0, 0);
-        let text = |v: Option<SlotView>, h: Result<(), String>| slot_text(v.as_ref(), h, now);
+        let text = |v: Option<SlotView>, h: Result<(), String>| {
+            slot_text(TaskKind::Backup, v.as_ref(), h, now)
+        };
         assert_eq!(
             text(
                 Some(SlotView::Next(datetime(2026, 11, 9, 5, 0, 0, 0))),
@@ -713,7 +716,11 @@ mod tests {
         );
         assert_eq!(
             text(None, Err("排程器沒有回應".into())),
-            (Some(Tone::Bad), "✘ 排程器異常：排程器沒有回應".into())
+            (Some(Tone::Bad), "自動備份已停止：排程器沒有回應".into())
+        );
+        assert_eq!(
+            slot_text(TaskKind::Maintain, None, Err("排程器沒有回應".into()), now),
+            (Some(Tone::Bad), "自動維護已停止：排程器沒有回應".into())
         );
     }
 
