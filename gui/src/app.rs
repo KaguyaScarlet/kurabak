@@ -14,7 +14,7 @@ use crate::applog;
 use crate::autostart;
 use crate::instance::Primary;
 use crate::notify::{self, Target};
-use crate::settings::{self, Settings, Telegram, WindowSize};
+use crate::settings::{self, OverviewLayout, Settings, Telegram, WindowSize};
 use crate::theme;
 use crate::tray::{self, Tray};
 use crate::ui::Screen;
@@ -167,8 +167,18 @@ pub fn set_autostart(enabled: bool, cx: &mut App) -> Result<(), String> {
 /// 原因回傳給畫面顯示。
 pub fn set_dark_mode(dark: bool, cx: &mut App) -> Result<(), String> {
     theme::apply(dark, cx);
-    let state = cx.global_mut::<AppState>();
-    state.settings.dark_mode = dark;
+    cx.global_mut::<AppState>().settings.dark_mode = dark;
+    save_choice(cx)
+}
+
+/// 總覽切換清單或卡片；存檔失敗時的行為同 [`set_dark_mode`]。
+pub fn set_overview_layout(layout: OverviewLayout, cx: &mut App) -> Result<(), String> {
+    cx.global_mut::<AppState>().settings.overview_layout = layout;
+    save_choice(cx)
+}
+
+fn save_choice(cx: &App) -> Result<(), String> {
+    let state = cx.global::<AppState>();
     if state.settings_error.is_some() {
         return Err("設定檔無法讀取，本次選擇將不會保存".to_string());
     }

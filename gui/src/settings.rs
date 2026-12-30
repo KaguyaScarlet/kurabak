@@ -17,6 +17,8 @@ pub struct Settings {
     pub close_hint_shown: bool,
     /// 使用深色主題。
     pub dark_mode: bool,
+    /// 總覽的排法。
+    pub overview_layout: OverviewLayout,
     /// 備份、維護失敗時另送 Telegram 訊息。
     pub telegram: Telegram,
     /// 設定頁指定的 rustic、rclone 執行檔位置；未指定的自動偵測。
@@ -31,11 +33,20 @@ impl Default for Settings {
             autostart: true,
             close_hint_shown: false,
             dark_mode: false,
+            overview_layout: OverviewLayout::default(),
             telegram: Telegram::default(),
             tools: ToolPaths::default(),
             window: None,
         }
     }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum OverviewLayout {
+    #[default]
+    List,
+    Cards,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
@@ -98,6 +109,7 @@ mod tests {
             autostart: true,
             close_hint_shown: false,
             dark_mode: false,
+            overview_layout: OverviewLayout::List,
             telegram: Telegram::default(),
             tools: ToolPaths::default(),
             window: None,
@@ -109,6 +121,7 @@ mod tests {
             autostart: false,
             close_hint_shown: true,
             dark_mode: true,
+            overview_layout: OverviewLayout::Cards,
             telegram: Telegram {
                 bot_token: "123:abc".into(),
                 chat_id: "-100".into(),
@@ -125,6 +138,8 @@ mod tests {
         };
         save(root, &changed).unwrap();
         assert_eq!(load(root).unwrap(), changed);
+        let text = std::fs::read_to_string(root.join("settings.toml")).unwrap();
+        assert!(text.contains("overview_layout = \"cards\""), "{text}");
         assert!(!root.join("settings.toml.tmp").exists());
 
         // 缺少的欄位用預設值
@@ -135,6 +150,7 @@ mod tests {
                 autostart: true,
                 close_hint_shown: true,
                 dark_mode: false,
+                overview_layout: OverviewLayout::List,
                 telegram: Telegram::default(),
                 tools: ToolPaths::default(),
                 window: None,
