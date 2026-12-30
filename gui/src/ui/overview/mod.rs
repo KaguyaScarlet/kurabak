@@ -1,6 +1,7 @@
 //! 首頁總覽：每個 job 一列，含 30 天備份格子、上次成功備份、下次備份、維護欄與按鈕（設計 §5）。
 //! 資料只讀本機檔案。
 
+mod cards;
 mod list;
 mod parts;
 
@@ -551,9 +552,13 @@ impl Render for Overview {
                 .iter()
                 .filter(|n| n.iter().any(|n| n.kind.bad()))
                 .count();
+            let body = match overview_layout(cx) {
+                OverviewLayout::List => self.list(&notes, abnormal, window, cx),
+                OverviewLayout::Cards => self.cards(&notes, abnormal, window, cx),
+            };
             v_flex()
                 .child(self.headline_row(cx))
-                .child(self.list(&notes, abnormal, window, cx))
+                .child(body)
                 .child(div().px(rems(EDGE)).py_3().child(legend(cx)))
                 .into_any_element()
         };
