@@ -23,7 +23,7 @@ use crate::model::helper_form::{init_summary, job_edit, max_unused_error};
 use crate::model::job::{
     JobPage, UsageText, export_text, load_page, recent_when, remove_confirmed, usage_text,
 };
-use crate::model::overview::{MaintLink, maint_text, schedule_text, when_text};
+use crate::model::overview::{RowLink, maint_text, schedule_text, when_text};
 use crate::model::tasks::TaskState;
 use crate::ui::checks::ChecksView;
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel};
@@ -988,14 +988,14 @@ impl JobView {
             .id("maint")
             .text_color(tone_color(maint.tone, cx))
             .child(maint.text);
-        // 結果來自 status.toml（MaintLink::Job）時已在 job 頁，不再連結
+        // 結果來自 status.toml（RowLink::Job）時已在 job 頁，不再連結
         let maint_el = match link {
-            Some(MaintLink::Task(id)) => maint_el
+            Some(RowLink::Task(id)) => maint_el
                 .cursor_pointer()
                 .hover(|s| s.underline())
                 .on_click(cx.listener(Self::go(self.tasks_screen(Some(id)))))
                 .into_any_element(),
-            Some(MaintLink::Job) | None => maint_el.into_any_element(),
+            Some(RowLink::Job) | None => maint_el.into_any_element(),
         };
 
         let schedule = |raw: Option<&str>| match raw {
@@ -1487,7 +1487,7 @@ mod tests {
                 stale: false,
                 maint: MaintState::Never,
                 running: vec![],
-                latest_failed: false,
+                backup_failure: None,
                 bad_lines: 0,
                 backup_schedule: None,
                 maint_schedule: None,

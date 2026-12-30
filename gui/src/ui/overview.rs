@@ -19,7 +19,7 @@ use kurabak_core::paths::Layout;
 use crate::app::AppState;
 use crate::applog;
 use crate::model::overview::{
-    JobRow, MaintLink, Tone, load_rows, maint_text, row_reminder, summary_text, when_text,
+    JobRow, RowLink, Tone, load_rows, maint_text, row_reminder, summary_text, when_text,
 };
 use crate::model::progress::BackupProgress;
 use crate::rustic_version::DOWNLOAD_PAGE;
@@ -468,12 +468,12 @@ impl Overview {
         let maint_el = match link {
             Some(link) => {
                 let screen = match link {
-                    MaintLink::Task(id) => Screen::Tasks {
+                    RowLink::Task(id) => Screen::Tasks {
                         job: Some(name.clone()),
                         select: Some(id),
                         back: Back::Overview,
                     },
-                    MaintLink::Job => Screen::Job(name.clone()),
+                    RowLink::Job => Screen::Job(name.clone()),
                 };
                 maint_el
                     .cursor_pointer()
@@ -750,7 +750,7 @@ mod tests {
             stale: false,
             maint: MaintState::Never,
             running: vec![],
-            latest_failed: false,
+            backup_failure: None,
             bad_lines: 0,
             backup_schedule: None,
             maint_schedule: None,

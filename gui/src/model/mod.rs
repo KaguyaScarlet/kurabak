@@ -1,3 +1,4 @@
+pub mod attention;
 pub mod autorun;
 pub mod card;
 pub mod helper_form;

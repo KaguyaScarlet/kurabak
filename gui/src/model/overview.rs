@@ -11,6 +11,7 @@ use kurabak_core::task::{self, RunningTask};
 use kurabak_core::verbs::load_job;
 use kurabak_core::verbs::portable::{ExportSource, last_exported};
 
+use super::attention::notes;
 use super::card::{maintain_outcome, relative};
 
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
@@ -150,18 +151,38 @@ pub fn last_success(history: &[TaskRecord], status: Option<&Status>) -> Option<D
         })
 }
 
-/// 最晚一筆非中止的 backup 是否失敗；歷程沒有時看 `status.toml`。
-fn latest_failed(history: &[TaskRecord], status: Option<&Status>) -> bool {
-    let latest = history
+/// 最近一次備份失敗。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupFailure {
+    pub reason: String,
+    /// 上次成功後的失敗次數，不含使用者中止的。
+    pub count: usize,
+    /// 歷程 id；來自 `status.toml` 時為 `None`。
+    pub task: Option<String>,
+}
+
+/// 最晚一筆非中止的 backup 失敗時的原因與次數；歷程沒有時看 `status.toml`。
+fn backup_failure(history: &[TaskRecord], status: Option<&Status>) -> Option<BackupFailure> {
+    let mut recs: Vec<(DateTime, &TaskRecord)> = history
         .iter()
         .filter(|r| is_backup(r) && r.result != TaskResult::Cancelled)
         .filter_map(|r| parse(&r.started).map(|t| (t, r)))
-        .max_by_key(|(t, _)| *t);
-    match latest {
-        Some((_, r)) => is_failure(r),
+        .collect();
+    recs.sort_by_key(|(t, _)| *t);
+    match recs.last() {
+        Some((_, latest)) => is_failure(latest).then(|| BackupFailure {
+            reason: record_reason(latest),
+            count: recs.iter().rev().take_while(|(_, r)| is_failure(r)).count(),
+            task: Some(latest.id.clone()),
+        }),
         None => status
             .and_then(|s| s.last.get("backup"))
-            .is_some_and(|r| r.exit_code != 0),
+            .filter(|r| r.exit_code != 0)
+            .map(|_| BackupFailure {
+                reason: "備份失敗".to_string(),
+                count: 1,
+                task: None,
+            }),
     }
 }
 
@@ -172,12 +193,14 @@ fn stale(history: &[TaskRecord], days: &[DayInfo], last_success: Option<DateTime
         .filter(|r| is_backup(r) && is_failure(r))
         .filter_map(|r| parse(&r.started))
         .any(|t| last_success.is_none_or(|ls| t > ls));
-    failed_after || missed_after(days, last_success)
+    failed_after || missed_count(days, last_success) > 0
 }
 
-fn missed_after(days: &[DayInfo], last_success: Option<DateTime>) -> bool {
+/// `last_success` 那天之後「未執行」的格子數；從未成功過時全部計入。
+pub fn missed_count(days: &[DayInfo], last_success: Option<DateTime>) -> usize {
     days.iter()
-        .any(|d| d.cell == DayCell::Missed && last_success.is_none_or(|ls| d.date > ls.date()))
+        .filter(|d| d.cell == DayCell::Missed && last_success.is_none_or(|ls| d.date > ls.date()))
+        .count()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -270,7 +293,7 @@ pub struct JobRow {
     pub stale: bool,
     pub maint: MaintState,
     pub running: Vec<RunningTask>,
-    pub latest_failed: bool,
+    pub backup_failure: Option<BackupFailure>,
     /// 歷程中無法解析而略過的行數。
     pub bad_lines: usize,
     /// kurabak.toml 的備份排程，格式同 [`Schedule::parse`] 的輸入。
@@ -315,13 +338,7 @@ pub fn row_reminder(row: &JobRow) -> Option<String> {
 impl JobRow {
     /// 設計 §5.1 的「異常」。尚未初始化（`initialized == false`）不算。
     pub fn abnormal(&self) -> bool {
-        self.latest_failed
-            || (self.stale && missed_after(&self.days, self.last_success))
-            || matches!(
-                self.maint,
-                MaintState::Failed { .. } | MaintState::Overdue { .. }
-            )
-            || !self.errors.is_empty()
+        notes(self).iter().any(|n| n.kind.bad())
     }
 }
 
@@ -432,18 +449,24 @@ fn record_line(r: &TaskRecord) -> Line {
     }
 }
 
-/// 維護欄可點時要去的地方。
+/// 點下說明或維護欄要去的地方。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MaintLink {
+pub enum RowLink {
     /// 任務頁並選取這筆歷程
     Task(String),
-    /// 結果來自 status.toml，沒有歷程可選：改去 job 頁
+    /// 沒有可選的歷程：任務頁
     Job,
 }
 
+impl RowLink {
+    /// `task`：歷程 id。
+    pub fn to(task: &Option<String>) -> Self {
+        task.clone().map_or(Self::Job, Self::Task)
+    }
+}
+
 /// 維護欄的文字（設計 §5.4）。可點的結尾加 ` ›`。
-pub fn maint_text(m: &MaintState, maint_schedule: Option<&str>) -> (Line, Option<MaintLink>) {
-    let link = |task: &Option<String>| Some(task.clone().map_or(MaintLink::Job, MaintLink::Task));
+pub fn maint_text(m: &MaintState, maint_schedule: Option<&str>) -> (Line, Option<RowLink>) {
     match m {
         MaintState::Ok(at) => (
             Line {
@@ -457,7 +480,7 @@ pub fn maint_text(m: &MaintState, maint_schedule: Option<&str>) -> (Line, Option
                 tone: Tone::Bad,
                 text: format!("✘ {} {reason} ›", month_day(at.date())),
             },
-            link(task),
+            Some(RowLink::to(task)),
         ),
         MaintState::Overdue { days, task, .. } => {
             let sched = maint_schedule
@@ -468,7 +491,7 @@ pub fn maint_text(m: &MaintState, maint_schedule: Option<&str>) -> (Line, Option
                     tone: Tone::Warn,
                     text: format!("⚠ 已 {days} 天未執行{sched} ›"),
                 },
-                link(task),
+                Some(RowLink::to(task)),
             )
         }
         MaintState::Never => (
@@ -575,7 +598,7 @@ fn build_row(layout: &Layout, name: &str, now: DateTime) -> JobRow {
     JobRow {
         name: name.to_string(),
         stale: stale(records, &days, last_success),
-        latest_failed: latest_failed(records, status.as_ref()),
+        backup_failure: backup_failure(records, status.as_ref()),
         errors,
         days,
         last_success,
@@ -640,7 +663,7 @@ mod tests {
             stale: false,
             maint,
             running: vec![],
-            latest_failed: false,
+            backup_failure: None,
             bad_lines: 0,
             backup_schedule: None,
             maint_schedule: None,
@@ -998,7 +1021,7 @@ mod tests {
                     tone: Tone::Bad,
                     text: "✘ 11/7 prune 階段 NAS 連線中斷 ›".into()
                 },
-                Some(MaintLink::Task("t1".into()))
+                Some(RowLink::Task("t1".into()))
             )
         );
         let overdue = MaintState::Overdue {
@@ -1013,7 +1036,7 @@ mod tests {
                     tone: Tone::Warn,
                     text: "⚠ 已 15 天未執行（排程：每週日 04:00） ›".into()
                 },
-                Some(MaintLink::Job)
+                Some(RowLink::Job)
             )
         );
         assert_eq!(
@@ -1110,6 +1133,70 @@ mod tests {
         assert!(row_reminder(&r).unwrap().contains("尚未建立"));
     }
 
+    /// 失敗代表連續失敗的次數把使用者中止、或上次成功之前的失敗也算進去，或原因不是最近一次的。
+    #[::core::prelude::v1::test]
+    fn backup_failure_counts_since_last_success() {
+        let mut recs = vec![
+            rec(TaskKind::Backup, "2026-11-04 03:00:00", TaskResult::Failed),
+            rec(TaskKind::Backup, "2026-11-05 03:00:00", TaskResult::Ok),
+            rec(TaskKind::Backup, "2026-11-06 03:00:00", TaskResult::Failed),
+            rec(
+                TaskKind::Backup,
+                "2026-11-07 03:00:00",
+                TaskResult::Cancelled,
+            ),
+            rec(TaskKind::Backup, "2026-11-08 03:00:00", TaskResult::Failed),
+        ];
+        recs[4].reason = Some("遠端拒絕上傳".into());
+        assert_eq!(
+            backup_failure(&recs, None),
+            Some(BackupFailure {
+                reason: "遠端拒絕上傳".into(),
+                count: 2,
+                task: Some(recs[4].id.clone()),
+            })
+        );
+        recs.push(rec(TaskKind::Backup, "2026-11-09 03:00:00", TaskResult::Ok));
+        assert_eq!(backup_failure(&recs, None), None);
+    }
+
+    /// 失敗代表歷程是空的、只有 `status.toml` 記下失敗時，任務沒有被當成異常。
+    #[::core::prelude::v1::test]
+    fn backup_failure_from_status_only() {
+        let status = |code| status_of(&[("backup", "2026-11-09 03:00:00", code)]);
+        assert_eq!(
+            backup_failure(&[], Some(&status(1))),
+            Some(BackupFailure {
+                reason: "備份失敗".into(),
+                count: 1,
+                task: None,
+            })
+        );
+        assert_eq!(backup_failure(&[], Some(&status(0))), None);
+    }
+
+    /// 失敗代表「錯過 N 次」把上次成功當天或之前的也算進去，或從未成功時少算。
+    #[::core::prelude::v1::test]
+    fn missed_count_since_last_success() {
+        let day = |d, cell| DayInfo {
+            date: date(2026, 11, d),
+            cell,
+            tasks: vec![],
+        };
+        let days = [
+            day(5, DayCell::Missed),
+            day(6, DayCell::Missed),
+            day(7, DayCell::Missed),
+            day(8, DayCell::NotScheduled),
+            day(9, DayCell::Missed),
+        ];
+        assert_eq!(
+            missed_count(&days, Some(datetime(2026, 11, 6, 9, 0, 0, 0))),
+            2
+        );
+        assert_eq!(missed_count(&days, None), 4);
+    }
+
     /// 失敗代表尚未 init 的 job 被計入異常，或其格子被畫成未執行。
     #[::core::prelude::v1::test]
     fn not_initialized_is_not_abnormal() {
@@ -1131,7 +1218,11 @@ mod tests {
     fn scheduler_error_overrides_summary() {
         let ok = row(MaintState::Ok(datetime(2026, 11, 8, 4, 0, 0, 0)));
         let bad = JobRow {
-            latest_failed: true,
+            backup_failure: Some(BackupFailure {
+                reason: "壞了".into(),
+                count: 1,
+                task: None,
+            }),
             ..ok.clone()
         };
         assert_eq!(summary_text(Ok(()), std::slice::from_ref(&ok)), None);
