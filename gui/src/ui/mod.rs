@@ -38,6 +38,16 @@ pub fn fade_in(id: impl Into<ElementId>, child: impl IntoElement) -> impl IntoEl
     )
 }
 
+/// 以同一 `key` 呼叫 [`hover_fade`] 的元件目前是否被滑鼠移入。
+pub fn hovered(key: &SharedString, window: &mut Window, cx: &mut App) -> bool {
+    *hover_state(key, window, cx).read(cx)
+}
+
+fn hover_state(key: &SharedString, window: &mut Window, cx: &mut App) -> Entity<bool> {
+    let id = ElementId::Name(format!("{key}-hovered").into());
+    window.use_keyed_state(id, cx, |_, _| false)
+}
+
 /// 滑鼠移入時底色淡入成 `color`，移出時淡出。`key` 在同一個 view 內不得重複。
 /// 必須在 render 期間呼叫（用到 `use_keyed_state`）。
 pub fn hover_fade(
@@ -48,11 +58,7 @@ pub fn hover_fade(
     cx: &mut App,
 ) -> Stateful<Div> {
     let key: SharedString = key.into();
-    let hovered = window.use_keyed_state(
-        ElementId::Name(format!("{key}-hovered").into()),
-        cx,
-        |_, _| false,
-    );
+    let hovered = hover_state(&key, window, cx);
     let target = if *hovered.read(cx) {
         color
     } else {

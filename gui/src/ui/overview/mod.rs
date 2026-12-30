@@ -1,6 +1,9 @@
 //! 首頁總覽：每個 job 一列，含 30 天備份格子、上次成功備份、下次備份、維護欄與按鈕（設計 §5）。
 //! 資料只讀本機檔案。
 
+mod list;
+mod parts;
+
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
@@ -8,6 +11,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::*;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::tab::TabBar;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -16,36 +20,35 @@ use jiff::civil::DateTime;
 use kurabak_core::history::TaskKind;
 use kurabak_core::paths::Layout;
 
-use crate::app::AppState;
+use crate::app::{self, AppState};
 use crate::applog;
-use crate::model::overview::{
-    JobRow, RowLink, Tone, load_rows, maint_text, row_reminder, summary_text, when_text,
-};
+use crate::model::attention::{Headline, Note, headline, notes};
+use crate::model::overview::{JobRow, Tone, load_rows};
 use crate::model::progress::BackupProgress;
 use crate::rustic_version::DOWNLOAD_PAGE;
+use crate::settings::OverviewLayout;
 use crate::theme::PROGRESS_TINT;
 use crate::tray::TRAY_NAME;
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel, error_panel};
-use crate::ui::grid::{CellSize, backup_grid, grid_width, legend, tone_color};
+use crate::ui::grid::{legend, tone_color};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
 use crate::ui::roof::{self, Roof};
 use crate::ui::rustic_check::home_warning;
 use crate::ui::scheduler::{self, SlotView, slot_text};
-use crate::ui::{Back, NavEvent, Screen, hover_fade};
+use crate::ui::{Back, NavEvent, Screen};
 
 pub(crate) const REFRESH_EVERY: Duration = Duration::from_secs(30);
 /// 輪詢間隔：有任務執行中時每次都重讀，閒置時等滿 [`REFRESH_EVERY`]。
 pub(crate) const BUSY_REFRESH_EVERY: Duration = Duration::from_secs(2);
 
-const JOB_W: f32 = 9.375;
-const COL_MIN_W: f32 = 7.5;
-const NEXT_MIN_W: f32 = 5.5;
+/// 內容的左右邊距（rem）。
+const EDGE: f32 = 1.2;
 const RUN_BTN_W: f32 = 7.;
 
 static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
     Arc::new(Image::from_bytes(
         ImageFormat::Png,
-        include_bytes!("../../assets/logo.png").to_vec(),
+        include_bytes!("../../../assets/logo.png").to_vec(),
     ))
 });
 
@@ -76,7 +79,7 @@ fn now() -> DateTime {
 }
 
 /// 「下次備份」欄的語氣、短文字，以及放在 tooltip 的完整說明（[`slot_text`]）。
-/// 排程器異常時只寫 `—`，原因由摘要列顯示。
+/// 排程器異常時只寫 `—`，原因由大標顯示。
 fn next_backup_text(
     view: Option<&SlotView>,
     health: Result<(), String>,
@@ -157,22 +160,43 @@ pub(crate) fn run_button<V: EventEmitter<NavEvent>>(
         .into_any_element()
 }
 
-/// 列上錯誤圖示的提示（一句話）與完整內容；沒有錯誤時為 `None`。
-fn row_error_text(row: &JobRow, history_file: Option<PathBuf>) -> Option<(String, String)> {
-    let mut items = row.errors.clone();
-    if row.bad_lines > 0 {
-        let mut s = format!("歷程有 {} 筆無法解析", row.bad_lines);
-        if let Some(p) = history_file {
-            s.push_str(&format!("：{}", p.display()));
-        }
-        items.push(s);
-    }
-    let first = items.first()?.lines().next().unwrap_or_default();
-    let summary = match items.len() {
-        1 => format!("{}：{first}", row.name),
-        n => format!("{}：{first}（共 {n} 項）", row.name),
+fn overview_layout(cx: &App) -> OverviewLayout {
+    cx.try_global::<AppState>()
+        .map(|s| s.settings.overview_layout)
+        .unwrap_or_default()
+}
+
+fn headline_text(h: Headline, cx: &App) -> Div {
+    let part = |id: &'static str, text: String| {
+        let full = text.clone();
+        div()
+            .id(id)
+            .min_w_0()
+            .truncate()
+            .child(text)
+            .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
     };
-    Some((summary, items.join("\n")))
+    v_flex()
+        .child(
+            part("headline-caption", h.caption)
+                .text_xs()
+                .text_color(cx.theme().muted_foreground),
+        )
+        .child(
+            h_flex()
+                .items_baseline()
+                .gap_3()
+                .child(
+                    part("headline-title", h.title)
+                        .flex_shrink_0()
+                        .max_w_full()
+                        .text_size(rems(1.65))
+                        .line_height(rems(2.2))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(tone_color(h.tone, cx)),
+                )
+                .children(h.aside.map(|t| part("headline-aside", t).text_base())),
+        )
 }
 
 impl Overview {
@@ -347,223 +371,50 @@ impl Overview {
         }
     }
 
-    fn header(&self, cx: &App) -> Div {
-        h_flex()
-            .px_3()
-            .py_2()
-            .gap_2()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().muted)
-            .text_xs()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(cx.theme().muted_foreground)
-            .child(div().w(rems(JOB_W)).flex_shrink_0().child("任務"))
-            .child(
-                div()
-                    .w(grid_width(crate::model::overview::DAYS))
-                    .flex_shrink_0()
-                    .child("備份紀錄（近 30 天）"),
-            )
-            .child(div().flex_1().min_w(rems(COL_MIN_W)).child("上次成功備份"))
-            .child(div().flex_1().min_w(rems(NEXT_MIN_W)).child("下次備份"))
-            .child(div().flex_1().min_w(rems(COL_MIN_W)).child("維護"))
-            .child(div().w(rems(RUN_BTN_W + 3.25)).flex_shrink_0())
-    }
-
-    fn render_row(
-        &self,
-        ix: usize,
-        row: &JobRow,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let now = self.loaded_at;
-        let name = row.name.clone();
-        let (warn, muted) = (cx.theme().warning, cx.theme().muted_foreground);
-
-        let file = self.layout.as_ref().map(|l| l.job(&name).history_file());
-        let error_icon = row_error_text(row, file).map(|(summary, _)| {
-            div()
-                .id(("job-error", ix))
-                .flex_shrink_0()
-                .text_color(cx.theme().danger)
-                .cursor_pointer()
-                .child("⚠")
-                .tooltip(move |window, cx| {
-                    Tooltip::new(format!("{summary}\n點擊查看詳情")).build(window, cx)
-                })
-                .on_click(cx.listener(Self::go(Screen::Job(name.clone()))))
-        });
-        let reminder_icon = row_reminder(row).map(|text| {
-            div()
-                .id(("job-reminder", ix))
-                .flex_shrink_0()
-                .text_color(warn)
-                .cursor_pointer()
-                .child("⚠")
-                .tooltip(move |window, cx| {
-                    Tooltip::new(format!("{text}\n點擊前往任務頁")).build(window, cx)
-                })
-                .on_click(cx.listener(Self::go(Screen::Job(name.clone()))))
-        });
-        let job_cell = h_flex()
-            .w(rems(JOB_W))
-            .flex_shrink_0()
-            .min_w_0()
-            .gap_1()
-            .child(
-                div()
-                    .id(("job", ix))
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::BOLD)
-                    .cursor_pointer()
-                    .hover(|s| s.underline())
-                    .child(format!("{name} ›"))
-                    .on_click(cx.listener(Self::go(Screen::Job(name.clone())))),
-            )
-            .children(reminder_icon)
-            .children(error_icon);
-
-        let grid = backup_grid(&name, &row.days, Back::Overview, CellSize::Fixed, cx);
-
-        let last = match row.last_success {
-            Some(t) => {
-                let color = if row.stale {
-                    warn
+    /// 大標與排法切換。
+    fn headline_row(&self, cx: &mut Context<Self>) -> Div {
+        let next: Vec<(String, DateTime)> = self
+            .rows
+            .iter()
+            .filter_map(|r| match scheduler::slot(cx, &r.name, TaskKind::Backup)? {
+                SlotView::Next(t) => Some((r.name.clone(), t)),
+                _ => None,
+            })
+            .collect();
+        let head = headline(scheduler::health(cx), &self.rows, &next, self.loaded_at);
+        let selected = match overview_layout(cx) {
+            OverviewLayout::List => 0,
+            OverviewLayout::Cards => 1,
+        };
+        let toggle = TabBar::new("overview-layout")
+            .segmented()
+            .selected_index(selected)
+            .child("清單")
+            .child("卡片")
+            .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                let layout = if *ix == 0 {
+                    OverviewLayout::List
                 } else {
-                    cx.theme().foreground
+                    OverviewLayout::Cards
                 };
-                div().text_color(color).child(when_text(t, now))
-            }
-            None => div().text_color(muted).child("尚無成功紀錄"),
-        };
-        let last_cell = h_flex()
-            .flex_1()
-            .min_w(rems(COL_MIN_W))
-            .flex_wrap()
-            .gap_x_1()
-            .child(last);
-
-        let view = scheduler::slot(cx, &name, TaskKind::Backup);
-        let (tone, text, detail) = next_backup_text(view.as_ref(), scheduler::health(cx), now);
-        let next_cell = div()
-            .id(("next-backup", ix))
-            .flex_1()
-            .min_w(rems(NEXT_MIN_W))
-            .line_clamp(2)
-            .text_color(tone.map_or(cx.theme().foreground, |t| tone_color(t, cx)))
-            .child(text)
-            .when_some(detail, |el, detail| {
-                el.tooltip(move |window, cx| Tooltip::new(detail.clone()).build(window, cx))
-            });
-
-        let (maint, link) = maint_text(&row.maint, row.maint_schedule.as_deref());
-        let maint_el = div()
-            .id(("maint", ix))
-            .text_color(tone_color(maint.tone, cx))
-            .line_clamp(2)
-            .child(maint.text);
-        let maint_el = match link {
-            Some(link) => {
-                let screen = match link {
-                    RowLink::Task(id) => Screen::Tasks {
-                        job: Some(name.clone()),
-                        select: Some(id),
-                        back: Back::Overview,
-                    },
-                    RowLink::Job => Screen::Job(name.clone()),
-                };
-                maint_el
-                    .cursor_pointer()
-                    .hover(|s| s.underline())
-                    .on_click(cx.listener(Self::go(screen)))
-                    .into_any_element()
-            }
-            None => maint_el.into_any_element(),
-        };
-        let maint_cell = h_flex()
-            .flex_1()
-            .min_w(rems(COL_MIN_W))
-            .flex_wrap()
-            .gap_x_1()
-            .child(maint_el);
-
-        let buttons = h_flex()
-            .flex_shrink_0()
-            .gap_1()
-            .justify_end()
-            .w(rems(RUN_BTN_W + 3.25))
+                if let Err(e) = app::set_overview_layout(layout, cx) {
+                    this.set_notice(e, cx);
+                }
+                cx.notify();
+            }));
+        h_flex()
+            .px(rems(EDGE))
+            .pt_4()
+            .pb_3()
+            .gap_4()
+            .justify_between()
             .child(
-                Button::new(("restore", ix))
-                    .small()
-                    .label("還原")
-                    .on_click(cx.listener(Self::go(Screen::Restore(name.clone())))),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .children(head.map(|h| headline_text(h, cx))),
             )
-            .child(self.backup_button(ix, row, cx));
-
-        let (hover, border) = (cx.theme().muted.opacity(0.5), cx.theme().border);
-        let line = h_flex()
-            .id(("job-row", ix))
-            .px_3()
-            .py_2p5()
-            .gap_2()
-            .items_center()
-            .child(job_cell)
-            .child(grid)
-            .child(last_cell)
-            .child(next_cell)
-            .child(maint_cell)
-            .child(buttons)
-            .when(ix + 1 < self.rows.len(), |l| {
-                l.border_b_1().border_color(border)
-            });
-        hover_fade(line, format!("job-row-{name}"), hover, window, cx)
-    }
-
-    /// 「立即備份」（排程等待中時改為 `排程等待中`）；備份執行中時改為進度按鈕，
-    /// 點下去進任務頁並選取該任務。
-    fn backup_button(&self, ix: usize, row: &JobRow, cx: &mut Context<Self>) -> AnyElement {
-        let name = row.name.clone();
-        let gui = self
-            .ops
-            .read(cx)
-            .running(&name)
-            .filter(|r| r.kind == OpKind::Backup);
-        let Some(gui) = gui else {
-            return Button::new(("backup", ix))
-                .small()
-                .label(scheduler::run_now_label(
-                    cx,
-                    &name,
-                    TaskKind::Backup,
-                    "立即備份",
-                ))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.start_op(name.clone(), OpKind::Backup, cx)
-                }))
-                .into_any_element();
-        };
-        let (label, pct) = backup_run_label(gui.progress, gui.retry_at);
-        // 執行中標記在作業執行緒建立任務後才出現；還沒重讀到時進任務頁不選取
-        let task = row.running.iter().find(|t| t.kind == TaskKind::Backup);
-        let screen = Screen::Tasks {
-            job: Some(name),
-            select: task.map(|t| t.id.clone()),
-            back: Back::Overview,
-        };
-        run_button(("backup-run", ix), label, pct, screen, cx)
-    }
-
-    fn summary(&self, cx: &App) -> Option<Div> {
-        let text = summary_text(scheduler::health(cx), &self.rows)?;
-        Some(
-            div()
-                .mx_3()
-                .mt_3()
-                .child(Alert::error("summary", text).font_weight(FontWeight::SEMIBOLD)),
-        )
+            .child(div().flex_shrink_0().child(toggle))
     }
 }
 
@@ -576,7 +427,7 @@ impl Overview {
         Some(
             h_flex()
                 .flex_shrink_0()
-                .mx_3()
+                .mx(rems(EDGE))
                 .mt_3()
                 .gap_2()
                 .items_center()
@@ -677,7 +528,11 @@ impl Render for Overview {
         self.sync_error_panels(cx);
 
         let body: AnyElement = if let Some((_, panel)) = &self.error_view {
-            div().p_3().child(panel.clone()).into_any_element()
+            div()
+                .px(rems(EDGE))
+                .py_3()
+                .child(panel.clone())
+                .into_any_element()
         } else if self.rows.is_empty() {
             let text = if self.loading {
                 "讀取中…"
@@ -685,31 +540,21 @@ impl Render for Overview {
                 "尚無任務，請按「新增任務」建立，或按「匯入」從備份包還原"
             };
             div()
-                .p_3()
+                .px(rems(EDGE))
+                .py_3()
                 .text_color(cx.theme().muted_foreground)
                 .child(text)
                 .into_any_element()
         } else {
-            let rows: Vec<Stateful<Div>> = self
-                .rows
+            let notes: Vec<Vec<Note>> = self.rows.iter().map(notes).collect();
+            let abnormal = notes
                 .iter()
-                .enumerate()
-                .map(|(ix, r)| self.render_row(ix, r, window, cx))
-                .collect();
+                .filter(|n| n.iter().any(|n| n.kind.bad()))
+                .count();
             v_flex()
-                .children(self.summary(cx))
-                .child(
-                    v_flex()
-                        .mx_3()
-                        .mt_3()
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .rounded_lg()
-                        .overflow_hidden()
-                        .child(self.header(cx))
-                        .children(rows),
-                )
-                .child(div().px_3().py_3().child(legend(cx)))
+                .child(self.headline_row(cx))
+                .child(self.list(&notes, abnormal, window, cx))
+                .child(div().px(rems(EDGE)).py_3().child(legend(cx)))
                 .into_any_element()
         };
 
@@ -719,10 +564,10 @@ impl Render for Overview {
             .text_color(cx.theme().foreground)
             .text_sm()
             .when_some(self.tray_error_view.clone(), |v, panel| {
-                v.child(div().flex_shrink_0().p_3().child(panel))
+                v.child(div().flex_shrink_0().px(rems(EDGE)).pt_3().child(panel))
             })
             .when_some(self.settings_error_view.clone(), |v, panel| {
-                v.child(div().flex_shrink_0().p_3().child(panel))
+                v.child(div().flex_shrink_0().px(rems(EDGE)).pt_3().child(panel))
             })
             .children(self.rustic_warning(cx))
             .child(
@@ -788,26 +633,7 @@ mod tests {
         assert_eq!(running_count(&rows, |_| None), 0);
     }
 
-    /// 失敗代表某列的讀檔錯誤或無法解析的歷程行數沒有出現在錯誤圖示的提示上（設計 §7：不得靜默），
-    /// 或多行的錯誤整段塞進提示的那一句話。
-    #[::core::prelude::v1::test]
-    fn row_errors_include_bad_lines() {
-        let mut r = row("j");
-        assert_eq!(row_error_text(&r, None), None);
-        r.bad_lines = 2;
-        let (summary, detail) = row_error_text(&r, Some(PathBuf::from("h.jsonl"))).unwrap();
-        assert_eq!(summary, "j：歷程有 2 筆無法解析：h.jsonl");
-        assert_eq!(detail, "歷程有 2 筆無法解析：h.jsonl");
-        r.errors = vec!["設定檔讀取失敗：壞了\n  | backup = [".into()];
-        let (summary, detail) = row_error_text(&r, None).unwrap();
-        assert_eq!(summary, "j：設定檔讀取失敗：壞了（共 2 項）");
-        assert_eq!(
-            detail,
-            "設定檔讀取失敗：壞了\n  | backup = [\n歷程有 2 筆無法解析"
-        );
-    }
-
-    /// 失敗代表排程器異常時每一列都重複摘要列的錯誤、下次時間和 job 頁的寫法不同，
+    /// 失敗代表排程器異常時每一列都重複大標的錯誤、下次時間和 job 頁的寫法不同，
     /// 或縮短的文字沒有在 tooltip 留下 job 頁的完整說明與語氣。
     #[::core::prelude::v1::test]
     fn next_backup_text_short_with_full_tooltip() {

@@ -30,6 +30,7 @@ pub fn grid_width(days: usize) -> Rems {
 pub fn tone_color(tone: Tone, cx: &App) -> Hsla {
     let t = cx.theme();
     match tone {
+        Tone::Plain => t.foreground,
         Tone::Ok => t.success,
         Tone::Bad => t.danger,
         Tone::Warn => t.warning,

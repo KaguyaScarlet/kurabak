@@ -324,17 +324,6 @@ pub fn init_failed(status: &Status) -> bool {
     })
 }
 
-/// 總覽列名稱旁的提醒（與紅色 ⚠ 錯誤分開）。
-pub fn row_reminder(row: &JobRow) -> Option<String> {
-    if !row.initialized || row.init_failed {
-        Some("尚未建立 repository".to_string())
-    } else if row.exported.is_none() {
-        Some("repo 密碼尚未離線保存".to_string())
-    } else {
-        None
-    }
-}
-
 impl JobRow {
     /// 設計 §5.1 的「異常」。尚未初始化（`initialized == false`）不算。
     pub fn abnormal(&self) -> bool {
@@ -342,20 +331,11 @@ impl JobRow {
     }
 }
 
-/// 總覽頂端的摘要；全部正常時為 `None`，不顯示。排程器異常優先於 job 的異常（設計 §3.5）。
-pub fn summary_text(scheduler: Result<(), String>, rows: &[JobRow]) -> Option<String> {
-    if let Err(e) = scheduler {
-        return Some(format!("排程器異常：{e}"));
-    }
-    match rows.iter().filter(|r| r.abnormal()).count() {
-        0 => None,
-        bad => Some(format!("{bad} 個任務異常")),
-    }
-}
-
 /// 畫面文字的語氣，由畫面對應成顏色。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
+    /// 一般文字色
+    Plain,
     Ok,
     Bad,
     Warn,
@@ -501,6 +481,19 @@ pub fn maint_text(m: &MaintState, maint_schedule: Option<&str>) -> (Line, Option
             },
             None,
         ),
+    }
+}
+
+/// 總覽「上次維護」的短文字；詳細原因見 [`maint_text`]。
+pub fn maint_short(m: &MaintState) -> (Line, Option<RowLink>) {
+    let line = |tone, text: String| Line { tone, text };
+    match m {
+        MaintState::Ok(at) => (line(Tone::Plain, month_day(at.date())), None),
+        MaintState::Failed { task, .. } => {
+            (line(Tone::Bad, "失敗".to_string()), Some(RowLink::to(task)))
+        }
+        MaintState::Overdue { .. } => (line(Tone::Bad, "逾期".to_string()), Some(RowLink::Job)),
+        MaintState::Never => (line(Tone::Muted, "尚未執行".to_string()), None),
     }
 }
 
@@ -1051,26 +1044,41 @@ mod tests {
         );
     }
 
-    /// 失敗代表沒有離線保存紀錄的 job 不會提醒，或已保存的仍然提醒，或未 init 的沒有提醒。
+    /// 失敗代表總覽的「上次維護」沒有寫明失敗、逾期或尚未執行，或點下去的去處錯了
+    /// （逾期時上一筆維護是成功的，沒有原因可看）。
     #[::core::prelude::v1::test]
-    fn reminder_for_missing_export() {
-        let ok = MaintState::Ok(datetime(2026, 11, 8, 4, 0, 0, 0));
-        let r = JobRow {
-            initialized: true,
-            exported: None,
-            ..row(ok)
+    fn maint_short_text() {
+        let at = datetime(2026, 12, 20, 4, 0, 0, 0);
+        let line = |tone, text: &str| Line {
+            tone,
+            text: text.into(),
         };
-        assert!(row_reminder(&r).unwrap().contains("離線保存"));
-        let saved = JobRow {
-            exported: Some(("2026-11-13 10:00:00".into(), ExportSource::Marked)),
-            ..r.clone()
+        assert_eq!(
+            maint_short(&MaintState::Ok(at)),
+            (line(Tone::Plain, "12/20"), None)
+        );
+        let failed = |task: Option<&str>| MaintState::Failed {
+            at,
+            reason: "壞了".into(),
+            task: task.map(Into::into),
         };
-        assert_eq!(row_reminder(&saved), None);
-        let fresh = JobRow {
-            initialized: false,
-            ..r
-        };
-        assert!(row_reminder(&fresh).unwrap().contains("尚未建立"));
+        assert_eq!(
+            maint_short(&failed(Some("m1"))),
+            (line(Tone::Bad, "失敗"), Some(RowLink::Task("m1".into())))
+        );
+        assert_eq!(maint_short(&failed(None)).1, Some(RowLink::Job));
+        assert_eq!(
+            maint_short(&MaintState::Overdue {
+                last: at,
+                days: 9,
+                task: Some("m1".into())
+            }),
+            (line(Tone::Bad, "逾期"), Some(RowLink::Job))
+        );
+        assert_eq!(
+            maint_short(&MaintState::Never),
+            (line(Tone::Muted, "尚未執行"), None)
+        );
     }
 
     fn status_of(records: &[(&str, &str, i32)]) -> Status {
@@ -1125,12 +1133,6 @@ mod tests {
             let s = status_of(&[failed, (later, "2026-11-09 04:00:00", 0)]);
             assert!(!init_failed(&s), "{later}");
         }
-
-        let r = JobRow {
-            init_failed: true,
-            ..row(MaintState::Never)
-        };
-        assert!(row_reminder(&r).unwrap().contains("尚未建立"));
     }
 
     /// 失敗代表連續失敗的次數把使用者中止、或上次成功之前的失敗也算進去，或原因不是最近一次的。
@@ -1210,33 +1212,5 @@ mod tests {
         let start = Some(datetime(2026, 10, 20, 0, 0, 0, 0));
         let days = day_cells(&[], &[], Some(&s), r.initialized, start, now());
         assert!(days.iter().all(|d| d.cell != DayCell::Missed));
-    }
-
-    /// 失敗代表排程器停擺時總覽沒有顯示摘要（設計 §2 反目標）、排程器異常沒有優先於 job 的異常，
-    /// 或全部正常時仍顯示摘要。
-    #[::core::prelude::v1::test]
-    fn scheduler_error_overrides_summary() {
-        let ok = row(MaintState::Ok(datetime(2026, 11, 8, 4, 0, 0, 0)));
-        let bad = JobRow {
-            backup_failure: Some(BackupFailure {
-                reason: "壞了".into(),
-                count: 1,
-                task: None,
-            }),
-            ..ok.clone()
-        };
-        assert_eq!(summary_text(Ok(()), std::slice::from_ref(&ok)), None);
-        assert_eq!(
-            summary_text(Ok(()), &[ok.clone(), bad.clone()]),
-            Some("1 個任務異常".into())
-        );
-        assert_eq!(
-            summary_text(Err("排程器沒有回應".into()), std::slice::from_ref(&ok)),
-            Some("排程器異常：排程器沒有回應".into())
-        );
-        assert_eq!(
-            summary_text(Err("排程器沒有回應".into()), &[ok, bad]),
-            Some("排程器異常：排程器沒有回應".into())
-        );
     }
 }
