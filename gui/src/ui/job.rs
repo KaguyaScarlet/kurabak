@@ -1305,8 +1305,6 @@ impl JobView {
         h_flex().px_3().pb_3().child(
             Button::new("remove-job")
                 .small()
-                .danger()
-                .outline()
                 .label("移除任務…")
                 .loading(self.gui_kind(cx) == Some(OpKind::Remove))
                 .disabled(blocked.is_some())

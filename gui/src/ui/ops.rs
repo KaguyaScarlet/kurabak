@@ -569,8 +569,6 @@ impl OpsState {
         Some(
             Button::new("abort")
                 .small()
-                .danger()
-                .outline()
                 .label("中止")
                 .on_click(move |_, window, cx| Self::confirm_abort(&ops, &job, window, cx))
                 .into_any_element(),

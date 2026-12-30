@@ -14,6 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::model::tasks::{LOG_TAIL_BYTES, LogText, is_error_line};
+use crate::theme::TINT;
 
 /// 第一個錯誤行上方保留的行數，捲動後看得到錯誤前的脈絡。
 const CONTEXT_LINES: usize = 2;
@@ -224,7 +225,7 @@ fn line_element(
     let err = is_error_line(text);
     div()
         .px_2()
-        .when(err, |d| d.bg(danger.opacity(0.12)).text_color(danger))
+        .when(err, |d| d.bg(danger.opacity(TINT)).text_color(danger))
         .child(
             div().relative().children(marks).child(
                 SelectableText::new(("log-line", ix), text.clone()).document_order(ix as u64),

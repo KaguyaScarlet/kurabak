@@ -12,6 +12,7 @@ use crate::app::{self, AppState};
 use crate::notify::permission::{self, Permission};
 use crate::notify::telegram;
 use crate::settings::Telegram;
+use crate::theme::TINT;
 use crate::ui::rustic_check::{home_warning, installed_text, latest_text};
 use crate::ui::tool_paths::ToolPathsView;
 use crate::ui::updater::{Status, Trigger, settings_text, solid_button};
@@ -292,7 +293,7 @@ impl Render for SettingsView {
         let now = updater.clone();
         // 與頁腳「有新版本」標籤同色
         let accent = cx.theme().blue;
-        let radius = cx.theme().radius;
+        let (radius, text) = (cx.theme().radius, cx.theme().background);
         let release_box = available.map(|(version, html_url)| {
             v_flex()
                 .max_w(rems(32.))
@@ -301,7 +302,7 @@ impl Render for SettingsView {
                 .rounded(cx.theme().radius_lg)
                 .border_1()
                 .border_color(accent.opacity(0.4))
-                .bg(accent.opacity(0.08))
+                .bg(accent.opacity(TINT))
                 .child(
                     h_flex()
                         .gap_1p5()
@@ -315,7 +316,7 @@ impl Render for SettingsView {
                     h_flex()
                         .gap_2()
                         .child(
-                            solid_button("update-now", "立即更新", accent, radius)
+                            solid_button("update-now", "立即更新", accent, text, radius)
                                 .h_6()
                                 .px_3()
                                 .flex()

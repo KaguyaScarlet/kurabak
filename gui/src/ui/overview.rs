@@ -23,6 +23,7 @@ use crate::model::overview::{
 };
 use crate::model::progress::BackupProgress;
 use crate::rustic_version::DOWNLOAD_PAGE;
+use crate::theme::PROGRESS_TINT;
 use crate::tray::TRAY_NAME;
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel, error_panel};
 use crate::ui::grid::{backup_grid, grid_width, legend, tone_color};
@@ -148,7 +149,7 @@ pub(crate) fn run_button<V: EventEmitter<NavEvent>>(
                 .top_0()
                 .bottom_0()
                 .w(gpui_kit::relative(pct / 100.))
-                .bg(primary.opacity(0.22)),
+                .bg(primary.opacity(PROGRESS_TINT)),
         )
         .child(div().relative().truncate().child(label))
         .on_click(cx.listener(move |_, _, _, cx| cx.emit(NavEvent::Go(screen.clone()))))

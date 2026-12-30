@@ -9,6 +9,7 @@ use gpui_kit::*;
 
 use crate::app::{self, AppState};
 use crate::applog;
+use crate::theme::TINT;
 use crate::update::{self, Install, Release};
 
 pub const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -369,6 +370,7 @@ pub fn solid_button(
     id: &'static str,
     label: &'static str,
     color: Hsla,
+    text: Hsla,
     radius: Pixels,
 ) -> Stateful<Div> {
     div()
@@ -376,9 +378,9 @@ pub fn solid_button(
         .flex_shrink_0()
         .rounded(radius)
         .bg(color)
-        .text_color(gpui_kit::white())
+        .text_color(text)
         .cursor_pointer()
-        .hover(move |s| s.bg(color.opacity(0.85)))
+        .hover(move |s| s.bg(color.opacity(0.92)))
         .active(move |s| s.bg(color.opacity(0.7)))
         .child(label)
 }
@@ -399,9 +401,10 @@ pub fn render_footer(cx: &mut App) -> AnyElement {
         Tone::Danger => cx.theme().red,
     };
     let theme = cx.theme();
-    let radius = theme.radius;
-    let solid =
-        move |id: &'static str, label: &'static str| solid_button(id, label, color, radius).px_2();
+    let (radius, text) = (theme.radius, theme.background);
+    let solid = move |id: &'static str, label: &'static str| {
+        solid_button(id, label, color, text, radius).px_2()
+    };
     let badge = shown.map(|(text, action)| {
         h_flex()
             .min_w_0()
@@ -414,7 +417,7 @@ pub fn render_footer(cx: &mut App) -> AnyElement {
             .rounded(theme.radius)
             .border_1()
             .border_color(color.opacity(0.5))
-            .bg(color.opacity(0.15))
+            .bg(color.opacity(TINT))
             .text_color(color)
             .font_weight(FontWeight::MEDIUM)
             .child(div().flex_shrink_0().child(icon))
