@@ -11,8 +11,18 @@ use crate::ui::{Back, NavEvent, Screen};
 const CELL_W: f32 = 0.5;
 const CELL_H: f32 = 1.25;
 const CELL_GAP: f32 = 0.125;
+const DOT: f32 = 0.2;
 
-/// 格子列的寬度，供呼叫端對齊表頭。
+/// 格子的大小。
+#[derive(Debug, Clone, Copy)]
+pub enum CellSize {
+    /// 固定大小，整列寬 [`grid_width`]。
+    Fixed,
+    /// 平分可用寬度，高度為指定的 rem。
+    Fill(f32),
+}
+
+/// [`CellSize::Fixed`] 格子列的寬度，供呼叫端對齊表頭。
 pub fn grid_width(days: usize) -> Rems {
     rems(days as f32 * (CELL_W + CELL_GAP) - CELL_GAP)
 }
@@ -27,11 +37,11 @@ pub fn tone_color(tone: Tone, cx: &App) -> Hsla {
     }
 }
 
-/// 一個格子的外觀（不含互動），圖例也用它。
-fn swatch(cell: DayCell, w: f32, h: f32, cx: &App) -> Div {
+/// 一個格子的外觀（不含大小與互動），圖例也用它。
+fn swatch(cell: DayCell, cx: &App) -> Div {
     let t = cx.theme();
     let p = theme::palette(cx);
-    let base = div().w(rems(w)).h(rems(h)).flex_shrink_0().rounded(px(3.));
+    let base = div().rounded(px(3.));
     match cell {
         DayCell::Success => base.bg(p.cell_ok),
         DayCell::Failed => base.bg(p.cell_failed),
@@ -39,9 +49,11 @@ fn swatch(cell: DayCell, w: f32, h: f32, cx: &App) -> Div {
             .bg(pattern_slash(t.warning, 1.5, 1.5))
             .border_1()
             .border_color(t.warning),
-        DayCell::NotScheduled | DayCell::NoRecord => {
-            base.border_1().border_dashed().border_color(t.border)
-        }
+        DayCell::NotScheduled | DayCell::NoRecord => base
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(div().size(rems(DOT)).rounded_full().bg(t.border)),
     }
 }
 
@@ -51,6 +63,7 @@ pub fn backup_grid<V: EventEmitter<NavEvent>>(
     job: &str,
     days: &[DayInfo],
     back: Back,
+    size: CellSize,
     cx: &mut Context<V>,
 ) -> Div {
     let cells = days.iter().enumerate().map(|(i, day)| {
@@ -62,7 +75,12 @@ pub fn backup_grid<V: EventEmitter<NavEvent>>(
             select: Some(r.id.clone()),
             back: back.clone(),
         });
-        let cell = swatch(day.cell, CELL_W, CELL_H, cx)
+        let cell = swatch(day.cell, cx);
+        let cell = match size {
+            CellSize::Fixed => cell.w(rems(CELL_W)).h(rems(CELL_H)).flex_shrink_0(),
+            CellSize::Fill(h) => cell.flex_1().min_w_0().h(rems(h)),
+        };
+        let cell = cell
             .id(id)
             .hover(|s| s.opacity(0.7))
             .tooltip(move |window, cx| {
@@ -100,7 +118,12 @@ pub fn legend(cx: &App) -> Div {
     let item = |cell, label: &'static str| {
         h_flex()
             .gap_1()
-            .child(swatch(cell, 0.625, 0.8125, cx))
+            .child(
+                swatch(cell, cx)
+                    .w(rems(0.625))
+                    .h(rems(0.8125))
+                    .flex_shrink_0(),
+            )
             .child(label)
     };
     h_flex()

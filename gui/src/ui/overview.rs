@@ -26,7 +26,7 @@ use crate::rustic_version::DOWNLOAD_PAGE;
 use crate::theme::PROGRESS_TINT;
 use crate::tray::TRAY_NAME;
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel, error_panel};
-use crate::ui::grid::{backup_grid, grid_width, legend, tone_color};
+use crate::ui::grid::{CellSize, backup_grid, grid_width, legend, tone_color};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState};
 use crate::ui::roof::{self, Roof};
 use crate::ui::rustic_check::home_warning;
@@ -426,7 +426,7 @@ impl Overview {
             .children(reminder_icon)
             .children(error_icon);
 
-        let grid = backup_grid(&name, &row.days, Back::Overview, cx);
+        let grid = backup_grid(&name, &row.days, Back::Overview, CellSize::Fixed, cx);
 
         let last = match row.last_success {
             Some(t) => {

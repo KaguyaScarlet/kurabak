@@ -17,6 +17,7 @@ pub mod roof;
 pub mod rustic_check;
 pub mod schedule_editor;
 pub mod scheduler;
+pub mod seal;
 pub mod settings;
 pub mod tasks;
 pub mod tool_paths;

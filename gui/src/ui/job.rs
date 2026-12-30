@@ -27,7 +27,7 @@ use crate::model::overview::{RowLink, maint_text, schedule_text, when_text};
 use crate::model::tasks::TaskState;
 use crate::ui::checks::ChecksView;
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel};
-use crate::ui::grid::{backup_grid, legend, tone_color};
+use crate::ui::grid::{CellSize, backup_grid, legend, tone_color};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState, SETUP_RUNNING, can_start};
 use crate::ui::overview::{BUSY_REFRESH_EVERY, REFRESH_EVERY, backup_run_label, run_button};
 use crate::ui::roof::{self, Roof};
@@ -1407,6 +1407,7 @@ impl Render for JobView {
                         &self.name,
                         &page.row.days,
                         Back::Job(self.name.clone()),
+                        CellSize::Fixed,
                         cx,
                     ))
                     .child(legend(cx));
