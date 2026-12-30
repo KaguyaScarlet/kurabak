@@ -5,6 +5,7 @@ use gpui_kit::component::*;
 use gpui_kit::*;
 
 use crate::model::overview::{DayCell, DayInfo, Line, Tone, day_tip, day_tip_title, pick_task};
+use crate::theme;
 use crate::ui::{Back, NavEvent, Screen};
 
 const CELL_W: f32 = 0.5;
@@ -29,10 +30,11 @@ pub fn tone_color(tone: Tone, cx: &App) -> Hsla {
 /// 一個格子的外觀（不含互動），圖例也用它。
 fn swatch(cell: DayCell, w: f32, h: f32, cx: &App) -> Div {
     let t = cx.theme();
+    let p = theme::palette(cx);
     let base = div().w(rems(w)).h(rems(h)).flex_shrink_0().rounded(px(3.));
     match cell {
-        DayCell::Success => base.bg(t.success),
-        DayCell::Failed => base.bg(t.danger),
+        DayCell::Success => base.bg(p.cell_ok),
+        DayCell::Failed => base.bg(p.cell_failed),
         DayCell::Missed => base
             .bg(pattern_slash(t.warning, 1.5, 1.5))
             .border_1()
