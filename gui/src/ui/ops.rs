@@ -39,7 +39,7 @@ impl OpKind {
             OpKind::Usage => "空間用量",
             OpKind::Backup => "備份",
             OpKind::Maintain => "維護",
-            OpKind::Verify => "verify",
+            OpKind::Verify => "驗證",
             OpKind::Init => "建立 repository",
             OpKind::Adopt => "沿用既有 repository",
             OpKind::Remove => "移除任務",
@@ -610,7 +610,7 @@ mod tests {
     use super::*;
     use jiff::civil::datetime;
 
-    /// 失敗代表下一次嘗試開始後，按鈕仍停在「等待重試」，看不到進度。
+    /// 失敗代表下一次嘗試開始後，按鈕仍停在「HH:MM 重試」，看不到進度。
     #[::core::prelude::v1::test]
     fn progress_clears_retry_wait() {
         let at = datetime(2026, 12, 2, 2, 0, 0, 0);

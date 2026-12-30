@@ -42,8 +42,8 @@ pub(crate) const REFRESH_EVERY: Duration = Duration::from_secs(30);
 /// 輪詢間隔：有任務執行中時每次都重讀，閒置時等滿 [`REFRESH_EVERY`]。
 pub(crate) const BUSY_REFRESH_EVERY: Duration = Duration::from_secs(2);
 
-/// 內容的左右邊距（rem）。
-const EDGE: f32 = 1.2;
+/// 總覽與任務頁內容的左右邊距（rem）。
+pub(crate) const EDGE: f32 = 1.2;
 const RUN_BTN_W: f32 = 7.;
 
 static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
@@ -114,7 +114,7 @@ pub(crate) fn backup_run_label(
     retry_at: Option<DateTime>,
 ) -> (String, f32) {
     if let Some(t) = retry_at {
-        return (format!("⟳ 等待重試 {}", t.strftime("%H:%M")), 0.);
+        return (format!("⟳ {} 重試", t.strftime("%H:%M")), 0.);
     }
     match progress {
         Some(p) => (format!("⟳ 備份中 {:.0}%", p.percent), p.percent as f32),
@@ -616,7 +616,7 @@ mod tests {
         let t = jiff::civil::date(2026, 12, 2).at(3, 10, 0, 0);
         assert_eq!(
             backup_run_label(None, Some(t)),
-            ("⟳ 等待重試 03:10".to_string(), 0.)
+            ("⟳ 03:10 重試".to_string(), 0.)
         );
         assert_eq!(
             backup_run_label(None, None),

@@ -4,7 +4,9 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::*;
 use gpui_kit::*;
 
-use crate::model::overview::{DayCell, DayInfo, Line, Tone, day_tip, day_tip_title, pick_task};
+use crate::model::overview::{
+    DayCell, DayInfo, Line, Tone, day_tip, day_tip_title, month_day, pick_task,
+};
 use crate::theme;
 use crate::ui::{Back, NavEvent, Screen};
 
@@ -100,6 +102,22 @@ pub fn backup_grid<V: EventEmitter<NavEvent>>(
         .gap(rems(CELL_GAP))
         .flex_shrink_0()
         .children(cells.collect::<Vec<_>>())
+}
+
+/// [`CellSize::Fill`] 格子列下方的日期：最早一天、中間、今天，各自對齊所在的格子。
+pub fn date_axis(days: &[DayInfo], cx: &App) -> Div {
+    let date = |ix: usize| days.get(ix).map(|d| month_day(d.date)).unwrap_or_default();
+    h_flex()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(div().flex_1().child(date(0)))
+        .child(
+            h_flex()
+                .flex_1()
+                .justify_between()
+                .child(date(days.len() / 2))
+                .child("今天"),
+        )
 }
 
 fn tip_body(title: &str, lines: &[Line], cx: &App) -> Div {

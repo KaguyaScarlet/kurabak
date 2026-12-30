@@ -1,4 +1,4 @@
-//! job 頁（設計 §5.5、phase 2 §4.2）：操作按鈕、概況、30 天備份格子與最近任務，
+//! 任務頁：狀態與主要按鈕、30 天備份格子、排程與設定、最近執行，
 //! 加上未完成的設定步驟、檢查與修改設定、離線保存狀態、移除 job。資料只讀本機檔案，
 //! 空間用量與檢查設定除外（使用者按下按鈕才連遠端）。
 
@@ -19,6 +19,7 @@ use kurabak_core::paths::Layout;
 use kurabak_core::verbs::portable::mark_exported;
 
 use crate::applog;
+use crate::model::attention::{Note, RightButton, notes, right_button, row_actions};
 use crate::model::helper_form::{init_summary, job_edit, max_unused_error};
 use crate::model::job::{
     JobPage, UsageText, export_text, load_page, recent_when, remove_confirmed, usage_text,
@@ -27,13 +28,13 @@ use crate::model::overview::{RowLink, maint_text, schedule_text, when_text};
 use crate::model::tasks::TaskState;
 use crate::ui::checks::ChecksView;
 use crate::ui::error_panel::{ErrorPanel, compact_error_panel};
-use crate::ui::grid::{CellSize, backup_grid, legend, tone_color};
+use crate::ui::grid::{CellSize, backup_grid, date_axis, legend, tone_color};
 use crate::ui::ops::{OpKind, OpsEvent, OpsState, SETUP_RUNNING, can_start};
-use crate::ui::overview::{BUSY_REFRESH_EVERY, REFRESH_EVERY, backup_run_label, run_button};
+use crate::ui::overview::{BUSY_REFRESH_EVERY, EDGE, REFRESH_EVERY, backup_run_label, run_button};
 use crate::ui::roof::{self, Roof};
 use crate::ui::schedule_editor::{ScheduleChanged, ScheduleEditor};
 use crate::ui::scheduler::{self, slot_text};
-use crate::ui::{Back, NavEvent, Screen};
+use crate::ui::{Back, NavEvent, Screen, seal};
 
 const LABEL_W: f32 = 6.;
 const HELPER_BROKEN: &str = "kurabak.toml 內容有誤，請以編輯器修正";
@@ -62,13 +63,13 @@ pub struct JobView {
     action_error_view: Option<(String, Entity<ErrorPanel>)>,
     /// 移除對話框的名稱輸入框變動時重繪對話框
     _remove_input_sub: Option<Subscription>,
-    /// 概況的編輯模式；None = 一般顯示。
+    /// 「排程與設定」的編輯模式；None = 一般顯示。
     edit: Option<EditState>,
     _poll: Task<()>,
     _subs: Vec<Subscription>,
 }
 
-/// 概況就地編輯排程與 max-unused 的狀態。
+/// 「排程與設定」就地編輯排程與 max-unused 的狀態。
 struct EditState {
     /// 進入編輯（或重新載入）時讀的版本，存檔時以它比對檔案是否被改過
     file: JobFile,
@@ -121,6 +122,26 @@ impl EditState {
     fn max_unused_text(&self, cx: &App) -> String {
         self.max_unused.read(cx).value().to_string()
     }
+}
+
+/// 頁首的按鈕是 `start` 時，放在「最近執行」下方的另一種任務。
+fn secondary_start(start: TaskKind) -> TaskKind {
+    if start == TaskKind::Maintain {
+        TaskKind::Backup
+    } else {
+        TaskKind::Maintain
+    }
+}
+
+/// 「查看原因」要選取的執行紀錄；異常都沒有對應的紀錄時為 `None`。
+fn failed_task(notes: &[Note]) -> Option<&str> {
+    notes
+        .iter()
+        .filter(|n| n.kind.bad())
+        .find_map(|n| match &n.link {
+            RowLink::Task(id) => Some(id.as_str()),
+            RowLink::Job => None,
+        })
 }
 
 fn now() -> DateTime {
@@ -758,7 +779,6 @@ impl JobView {
                     .label("← 總覽")
                     .on_click(cx.listener(Self::go(Screen::Overview))),
             )
-            .title(self.name.clone())
             .notice(self.notice.clone())
             .right(
                 roof::button("open-logs", cx)
@@ -769,7 +789,13 @@ impl JobView {
 
     /// 可啟動時為一般按鈕；被 [`can_start`] 擋下時停用，滑過顯示原因。
     /// 備份、維護的排程等待中時文字改為 `排程等待中`。
-    fn op_button(&self, kind: OpKind, label: &'static str, cx: &mut Context<Self>) -> AnyElement {
+    fn op_button(
+        &self,
+        kind: OpKind,
+        label: &'static str,
+        primary: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let blocked = self.blocked(cx);
         let text = match kind {
             OpKind::Backup => scheduler::run_now_label(cx, &self.name, TaskKind::Backup, label),
@@ -783,6 +809,7 @@ impl JobView {
         };
         Button::new(label)
             .small()
+            .when(primary, |b| b.primary())
             .label(text)
             .disabled(blocked.is_some())
             .when_some(blocked, |b, why| b.tooltip(why))
@@ -790,73 +817,131 @@ impl JobView {
             .into_any_element()
     }
 
-    fn ops_bar(&self, cx: &mut Context<Self>) -> Div {
-        let gui = self
-            .ops
-            .read(cx)
-            .running(&self.name)
-            .map(|r| (r.kind, (r.progress, r.retry_at)));
-        // 執行中標記在作業執行緒建立任務後才出現；頁面還沒重讀到時進任務頁不選取
-        let running = self
-            .page
-            .as_ref()
-            .map(|p| p.row.running.clone())
-            .unwrap_or_default();
-        let task_of = |kind: TaskKind| {
-            running
-                .iter()
-                .find(|t| t.kind == kind)
-                .map(|t| t.id.clone())
+    /// 執行中時為進度按鈕，點下去進執行紀錄並選取該任務；否則同 [`Self::op_button`]。
+    fn task_button(
+        &self,
+        kind: TaskKind,
+        primary: bool,
+        page: Option<&JobPage>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (op, idle, id) = match kind {
+            TaskKind::Backup => (OpKind::Backup, "立即備份", "backup-run"),
+            TaskKind::Maintain => (OpKind::Maintain, "立即維護", "maint-run"),
+            TaskKind::Verify => (OpKind::Verify, "驗證", "verify-run"),
+            TaskKind::Init => (OpKind::Init, "建立 repository", "init-run"),
         };
-
-        let backup = match gui.filter(|(k, _)| *k == OpKind::Backup) {
-            Some((_, (progress, retry_at))) => {
-                let (label, pct) = backup_run_label(progress, retry_at);
-                run_button(
-                    "backup-run",
-                    label,
-                    pct,
-                    self.tasks_screen(task_of(TaskKind::Backup)),
-                    cx,
-                )
-            }
-            None => self.op_button(OpKind::Backup, "立即備份", cx),
+        let gui = self.ops.read(cx).running(&self.name);
+        let Some(gui) = gui.filter(|r| r.kind == op) else {
+            return self.op_button(op, idle, primary, cx);
         };
-
-        let maint = if gui.is_some_and(|(k, _)| k == OpKind::Maintain) {
-            let screen = self.tasks_screen(task_of(TaskKind::Maintain));
-            run_button("maint-run", "⟳ 維護中".into(), 0., screen, cx)
+        let (label, pct) = if kind == TaskKind::Backup {
+            backup_run_label(gui.progress, gui.retry_at)
         } else {
-            self.op_button(OpKind::Maintain, "立即維護", cx)
+            (format!("⟳ {}中", kind.label()), 0.)
         };
+        // 執行中標記在作業執行緒建立任務後才出現；頁面還沒重讀到時進執行紀錄不選取
+        let task = page
+            .and_then(|p| p.row.running.iter().find(|t| t.kind == kind))
+            .map(|t| t.id.clone());
+        run_button(id, label, pct, self.tasks_screen(task), cx)
+    }
 
-        let verify = if gui.is_some_and(|(k, _)| k == OpKind::Verify) {
-            let screen = self.tasks_screen(task_of(TaskKind::Verify));
-            run_button("verify-run", "⟳ verify 中".into(), 0., screen, cx)
-        } else {
-            self.op_button(OpKind::Verify, "verify", cx)
-        };
+    /// 任務目前執行中的備份或維護。
+    fn running_task(&self, cx: &App) -> Option<TaskKind> {
+        match self.gui_kind(cx)? {
+            OpKind::Backup => Some(TaskKind::Backup),
+            OpKind::Maintain => Some(TaskKind::Maintain),
+            _ => None,
+        }
+    }
 
-        let usage = if self.querying(cx) {
-            Button::new("usage-run")
+    /// 頁首主要按鈕的任務。
+    fn main_task(&self, notes: &[Note], cx: &App) -> TaskKind {
+        let start = row_actions(notes, 1).start;
+        match right_button(start, self.running_task(cx)) {
+            RightButton::Start(kind) | RightButton::Running(kind) => kind,
+        }
+    }
+
+    /// 頁首：朱印、任務名稱、狀態與主要按鈕。`page`：尚未讀取完成時為 `None`。
+    fn header(&self, page: Option<&JobPage>, notes: &[Note], cx: &mut Context<Self>) -> Div {
+        let (danger, success, muted) = (
+            cx.theme().danger,
+            cx.theme().success,
+            cx.theme().muted_foreground,
+        );
+        let bad: Vec<&Note> = notes.iter().filter(|n| n.kind.bad()).collect();
+        let status = v_flex().map(|el| match page {
+            None => el,
+            Some(_) if !bad.is_empty() => el
+                .text_color(danger)
+                .children(bad.iter().map(|n| div().child(n.text.clone()))),
+            Some(p) => match p.row.last_success {
+                Some(t) => el.text_color(success).child(format!(
+                    "備份正常，上次成功：{}",
+                    when_text(t, self.loaded_at)
+                )),
+                None => el.text_color(muted).child("尚無成功紀錄"),
+            },
+        });
+        let reason = failed_task(notes).map(|id| {
+            let screen = self.tasks_screen(Some(id.to_string()));
+            Button::new("reason")
                 .small()
-                .label("查詢空間用量")
-                .loading(true)
-                .into_any_element()
-        } else {
-            self.op_button(OpKind::Usage, "查詢空間用量", cx)
-        };
+                .label("查看原因")
+                .on_click(cx.listener(Self::go(screen)))
+        });
+        h_flex()
+            .items_start()
+            .gap_4()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_start()
+                    .gap_3()
+                    .when(!bad.is_empty(), |el| el.child(seal::seal(cx)))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(rems(1.65))
+                                    .line_height(rems(2.2))
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(self.name.clone()),
+                            )
+                            .child(status),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .h(rems(2.2))
+                    .gap_2()
+                    .children(reason)
+                    .child(
+                        Button::new("restore")
+                            .small()
+                            .label("還原")
+                            .on_click(cx.listener(Self::go(Screen::Restore(self.name.clone())))),
+                    )
+                    .child(self.task_button(self.main_task(notes, cx), true, page, cx)),
+            )
+    }
 
+    /// 頁首下方、需要時才出現的一列：建立或沿用 repository，以及中止執行中的作業。
+    fn setup_bar(&self, page: Option<&JobPage>, cx: &mut Context<Self>) -> Option<Div> {
         // 還沒有密碼檔，或有密碼檔但 init 失敗：先建立或沿用 repository
         // （進行中時密碼檔已出現，按鈕仍留著顯示進行中）
-        let gui_init = gui.is_some_and(|(k, _)| k == OpKind::Init);
-        let gui_adopt = gui.is_some_and(|(k, _)| k == OpKind::Adopt);
-        let setup = gui_init
-            || gui_adopt
-            || self
-                .page
-                .as_ref()
-                .is_some_and(|p| !p.row.initialized || p.row.init_failed);
+        let gui = self.gui_kind(cx);
+        let gui_init = gui == Some(OpKind::Init);
+        let gui_adopt = gui == Some(OpKind::Adopt);
+        let setup =
+            gui_init || gui_adopt || page.is_some_and(|p| !p.row.initialized || p.row.init_failed);
         let setup_buttons = setup.then(|| {
             let init_button = if gui_init {
                 Button::new("init-run")
@@ -865,9 +950,9 @@ impl JobView {
                     .loading(true)
                     .into_any_element()
             } else {
-                self.op_button(OpKind::Init, "建立 repository", cx)
+                self.op_button(OpKind::Init, "建立 repository", false, cx)
             };
-            let init_failed = self.page.as_ref().is_some_and(|p| p.row.init_failed);
+            let init_failed = page.is_some_and(|p| p.row.init_failed);
             let blocked = if gui_adopt {
                 None
             } else if init_failed {
@@ -885,10 +970,6 @@ impl JobView {
                 .on_click(cx.listener(|this, _, window, cx| this.adopt(window, cx)));
             h_flex()
                 .gap_2()
-                .pr_2()
-                .mr_1()
-                .border_r_1()
-                .border_color(cx.theme().border)
                 .when(!gui_init && !gui_adopt, |el| {
                     let text = if init_failed {
                         "repository 建立失敗："
@@ -900,54 +981,25 @@ impl JobView {
                 .child(init_button)
                 .child(adopt)
         });
-
-        h_flex()
-            .gap_2()
-            .px_3()
-            .py_2()
-            .flex_wrap()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .children(setup_buttons)
-            .child(backup)
-            .child(maint)
-            .child(verify)
-            .child(usage)
-            .child(
-                Button::new("restore")
-                    .small()
-                    .label("還原")
-                    .on_click(cx.listener(Self::go(Screen::Restore(self.name.clone())))),
-            )
-            .children(
-                OpsState::abort_button(&self.ops, &self.name, cx).map(|b| div().ml_auto().child(b)),
-            )
+        let abort = OpsState::abort_button(&self.ops, &self.name, cx);
+        (setup_buttons.is_some() || abort.is_some()).then(|| {
+            h_flex()
+                .gap_2()
+                .flex_wrap()
+                .children(setup_buttons)
+                .children(abort.map(|b| div().ml_auto().child(b)))
+        })
     }
 
-    fn section(title: impl IntoElement, cx: &App) -> Div {
-        let theme = cx.theme();
+    /// 標題與其下的內容。
+    fn section(title: impl IntoElement) -> Div {
         v_flex()
             .gap_2()
-            .px_3()
-            .pb_3()
-            .border_1()
-            .rounded_lg()
-            .overflow_hidden()
-            .border_color(theme.border)
-            .child(
-                div()
-                    .mx_neg_3()
-                    .px_3()
-                    .py_2()
-                    .bg(theme.muted)
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(title),
-            )
+            .child(h_flex().min_h(rems(1.5)).child(div().w_full().child(title)))
     }
 
     fn heading(text: &'static str) -> Div {
-        div().font_weight(FontWeight::SEMIBOLD).child(text)
+        div().text_base().font_weight(FontWeight::BOLD).child(text)
     }
 
     fn kv(label: &'static str, value: impl IntoElement, cx: &App) -> Div {
@@ -1039,7 +1091,7 @@ impl JobView {
         });
         let title = h_flex()
             .justify_between()
-            .child(Self::heading("概況"))
+            .child(Self::heading("排程與設定"))
             .children(edit_button);
 
         let mut rows = v_flex()
@@ -1087,7 +1139,7 @@ impl JobView {
             }
         };
 
-        Self::section(title, cx)
+        Self::section(title)
             .child(
                 rows.child(Self::kv("下次備份", next_backup, cx))
                     .child(Self::kv("下次維護", next_maint, cx))
@@ -1158,7 +1210,7 @@ impl JobView {
         )
     }
 
-    /// 概況區塊底部：用編輯器開啟設定檔、「檢查設定」與檢查清單。
+    /// 「排程與設定」底部：用編輯器開啟設定檔、「檢查設定」與檢查清單。
     fn config_footer(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
         let (link, muted, border) = (theme.link, theme.muted_foreground, theme.border);
@@ -1237,7 +1289,7 @@ impl JobView {
                     .text_color(if exported.is_none() { warn } else { fg })
                     .child(export_text(exported)),
             );
-        Self::section(Self::heading("離線保存"), cx)
+        Self::section(Self::heading("離線保存"))
             .child(
                 h_flex()
                     .gap_3()
@@ -1280,7 +1332,7 @@ impl JobView {
     /// 頁面底部的「移除 job…」。
     fn remove_bar(&self, cx: &mut Context<Self>) -> Div {
         let blocked = self.remove_blocked(cx);
-        h_flex().px_3().pb_3().child(
+        h_flex().child(
             Button::new("remove-job")
                 .small()
                 .label("移除任務…")
@@ -1291,7 +1343,8 @@ impl JobView {
         )
     }
 
-    fn recent_section(&self, page: &JobPage, cx: &mut Context<Self>) -> Div {
+    /// 最近執行，以及頁首之外的操作按鈕。
+    fn recent_section(&self, page: &JobPage, notes: &[Note], cx: &mut Context<Self>) -> Div {
         let title = h_flex()
             .justify_between()
             .child(Self::heading("最近執行"))
@@ -1376,7 +1429,25 @@ impl JobView {
         } else {
             v_flex().children(rows).into_any_element()
         };
-        Self::section(title, cx).child(body)
+        let usage = if self.querying(cx) {
+            Button::new("usage-run")
+                .small()
+                .label("查詢空間用量")
+                .loading(true)
+                .into_any_element()
+        } else {
+            self.op_button(OpKind::Usage, "查詢空間用量", false, cx)
+        };
+        let other = secondary_start(self.main_task(notes, cx));
+        Self::section(title).child(body).child(
+            h_flex()
+                .pt_2()
+                .gap_2()
+                .flex_wrap()
+                .child(self.task_button(other, false, Some(page), cx))
+                .child(self.task_button(TaskKind::Verify, false, Some(page), cx))
+                .child(usage),
+        )
     }
 }
 
@@ -1384,91 +1455,79 @@ impl Render for JobView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_error_panels(cx);
 
-        let body: AnyElement = match self.page.take() {
-            None => {
-                let text = if self.layout.is_some() {
-                    "讀取中…"
-                } else {
-                    ""
-                };
-                div()
-                    .p_3()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(text)
-                    .into_any_element()
+        let page = self.page.take();
+        let notes = page.as_ref().map(|p| notes(&p.row)).unwrap_or_default();
+        let header = self.header(page.as_ref(), &notes, cx);
+        let setup = self.setup_bar(page.as_ref(), cx);
+        let body = page.as_ref().map(|page| {
+            let mut left = v_flex().gap_6().child(self.overview_section(page, cx));
+            if page.row.initialized {
+                left = left.child(self.export_section(page, cx));
             }
-            Some(page) => {
-                let mut left = v_flex().gap_3().child(self.overview_section(&page, cx));
-                if page.row.initialized {
-                    left = left.child(self.export_section(&page, cx));
-                }
-                let grid = Self::section(Self::heading("備份紀錄（近 30 天）"), cx)
-                    .child(backup_grid(
-                        &self.name,
-                        &page.row.days,
-                        Back::Job(self.name.clone()),
-                        CellSize::Fixed,
-                        cx,
-                    ))
-                    .child(legend(cx));
-                let recent = self.recent_section(&page, cx);
-                self.page = Some(page);
-                v_flex()
-                    .child(
-                        h_flex()
-                            .items_start()
-                            .gap_3()
-                            .p_3()
-                            .child(div().flex_1().min_w_0().child(left))
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_3()
-                                    .child(grid)
-                                    .child(recent),
-                            ),
-                    )
-                    .child(self.remove_bar(cx))
-                    .into_any_element()
-            }
+            let days = &page.row.days;
+            let grid = v_flex()
+                .gap_1()
+                .child(backup_grid(
+                    &self.name,
+                    days,
+                    Back::Job(self.name.clone()),
+                    CellSize::Fill(2.2),
+                    cx,
+                ))
+                .child(date_axis(days, cx))
+                .child(legend(cx).pt_1());
+            let recent = self.recent_section(page, &notes, cx);
+            v_flex().gap_6().child(grid).child(
+                h_flex()
+                    .items_start()
+                    .gap(rems(2.2))
+                    .child(div().flex_1().min_w_0().child(left))
+                    .child(div().flex_1().min_w_0().child(recent)),
+            )
+        });
+        self.page = page;
+        let body = match body {
+            Some(body) => body.child(self.remove_bar(cx)),
+            None => div()
+                .text_color(cx.theme().muted_foreground)
+                .when(self.layout.is_some(), |el| el.child("讀取中…")),
         };
+        let action_error = self.action_error_view.as_ref().map(|(_, panel)| {
+            h_flex()
+                .items_start()
+                .gap_2()
+                .child(div().flex_1().min_w_0().child(panel.clone()))
+                .child(
+                    Button::new("dismiss-action-error")
+                        .flex_shrink_0()
+                        .small()
+                        .label("關閉")
+                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_action_errors(cx))),
+                )
+        });
 
         v_flex()
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .text_sm()
-            .child(self.ops_bar(cx))
             .child(
                 div()
                     .id("job-body")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .when_some(self.error_view.as_ref(), |el, (_, panel)| {
-                        el.child(div().px_3().pt_3().child(panel.clone()))
-                    })
-                    .when_some(self.action_error_view.as_ref(), |el, (_, panel)| {
-                        el.child(
-                            h_flex()
-                                .items_start()
-                                .gap_2()
-                                .px_3()
-                                .pt_3()
-                                .child(div().flex_1().min_w_0().child(panel.clone()))
-                                .child(
-                                    Button::new("dismiss-action-error")
-                                        .flex_shrink_0()
-                                        .small()
-                                        .label("關閉")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.dismiss_action_errors(cx)
-                                        })),
-                                ),
-                        )
-                    })
-                    .child(body),
+                    .child(
+                        v_flex()
+                            .px(rems(EDGE))
+                            .py_4()
+                            .gap_4()
+                            .child(header)
+                            .children(setup)
+                            .children(self.error_view.as_ref().map(|(_, panel)| panel.clone()))
+                            .children(action_error)
+                            .child(body),
+                    ),
             )
     }
 }
@@ -1476,6 +1535,7 @@ impl Render for JobView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::attention::NoteKind;
     use crate::model::overview::{JobRow, MaintState};
 
     fn page() -> JobPage {
@@ -1520,5 +1580,28 @@ mod tests {
                 "rustic profile 讀取失敗：找不到 profile\n第二行".into(),
             ]
         );
+    }
+
+    /// 失敗代表右上已是「立即維護」時「立即備份」從任務頁消失，或反過來。
+    #[::core::prelude::v1::test]
+    fn secondary_start_is_the_other_task() {
+        assert_eq!(secondary_start(TaskKind::Maintain), TaskKind::Backup);
+        assert_eq!(secondary_start(TaskKind::Backup), TaskKind::Maintain);
+    }
+
+    /// 失敗代表沒有失敗的執行紀錄時仍出現「查看原因」，或有紀錄時沒有出現。
+    #[::core::prelude::v1::test]
+    fn failed_task_needs_a_record() {
+        let note = |kind, link| Note {
+            kind,
+            text: String::new(),
+            link,
+        };
+        let overdue = note(NoteKind::MaintOverdue, RowLink::Job);
+        let unreadable = note(NoteKind::ReadError, RowLink::Job);
+        let failed = note(NoteKind::MaintFailed, RowLink::Task("m1".into()));
+        assert_eq!(failed_task(&[unreadable.clone(), overdue]), None);
+        assert_eq!(failed_task(&[unreadable, failed]), Some("m1"));
+        assert_eq!(failed_task(&[]), None);
     }
 }

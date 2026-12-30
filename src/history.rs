@@ -41,7 +41,7 @@ impl TaskKind {
             TaskKind::Init => "init",
             TaskKind::Backup => "備份",
             TaskKind::Maintain => "維護",
-            TaskKind::Verify => "verify",
+            TaskKind::Verify => "驗證",
         }
     }
 }
@@ -423,5 +423,12 @@ mod tests {
         assert_eq!(h.records.len(), 1);
         assert!(!h.records[0].manual);
         assert_eq!(h.records[0].added, None);
+    }
+
+    /// 失敗代表畫面上仍寫「verify」，或歷程檔與執行中標記使用的名稱被改掉。
+    #[test]
+    fn verify_is_labelled_in_chinese() {
+        assert_eq!(TaskKind::Verify.label(), "驗證");
+        assert_eq!(TaskKind::Verify.as_str(), "verify");
     }
 }
