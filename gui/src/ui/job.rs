@@ -9,6 +9,7 @@ use std::time::Instant;
 use gpui_kit::component::button::*;
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -885,6 +886,7 @@ impl JobView {
                 None => el.text_color(muted).child("尚無成功紀錄"),
             },
         });
+        let name = self.name.clone();
         let reason = failed_task(notes).map(|id| {
             let screen = self.tasks_screen(Some(id.to_string()));
             Button::new("reason")
@@ -908,11 +910,15 @@ impl JobView {
                             .min_w_0()
                             .child(
                                 div()
+                                    .id("job-name")
                                     .truncate()
                                     .text_size(rems(1.65))
                                     .line_height(rems(2.2))
                                     .font_weight(FontWeight::BOLD)
-                                    .child(self.name.clone()),
+                                    .child(self.name.clone())
+                                    .tooltip(move |window, cx| {
+                                        Tooltip::new(name.clone()).build(window, cx)
+                                    }),
                             )
                             .child(status),
                     ),

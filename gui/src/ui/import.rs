@@ -173,9 +173,7 @@ impl ImportView {
     pub fn title_bar(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Roof {
         Roof::new()
             .left(
-                roof::button("back", cx)
-                    .label("← 總覽")
-                    .disabled(self.importing)
+                roof::disabled(roof::button("back", cx).label("← 總覽"), self.importing, cx)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(NavEvent::Go(Screen::Overview)))),
             )
             .title("匯入")

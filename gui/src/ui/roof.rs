@@ -3,6 +3,7 @@
 use gpui_kit::component::button::*;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::*;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::theme::palette;
@@ -94,9 +95,9 @@ impl RenderOnce for Roof {
                     .size_full()
                     .gap_2()
                     .pr_3()
-                    .children(self.left)
+                    .children(self.left.into_iter().map(control))
                     .child(div().relative().flex_1().min_w_0().h_full().child(text))
-                    .children(self.right),
+                    .children(self.right.into_iter().map(control)),
             );
         v_flex().w_full().flex_shrink_0().child(bar).child(
             lattice(p.lattice_line)
@@ -104,6 +105,16 @@ impl RenderOnce for Roof {
                 .bg(p.lattice),
         )
     }
+}
+
+/// 包住標題列上的元件，按下的事件到此為止。
+/// 不得移除：gpui_platform_windows 0.3.0 的 `handle_nc_mouse_down_msg` 只在事件停止傳遞時才不交給系統，
+/// 否則系統開始移動視窗並吃掉放開的事件，元件收不到點擊。
+fn control(el: AnyElement) -> Div {
+    div()
+        .flex_shrink_0()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(el)
 }
 
 /// 兩條互相交錯的鋸齒線，週期為高度的 2 倍。
@@ -154,6 +165,15 @@ pub fn button(id: impl Into<ElementId>, cx: &App) -> Button {
         .border_color(p.roof_border)
 }
 
+/// `disabled` 時停用 [`button`]，文字用變淡的屋瓦文字色：元件庫停用時的文字色為底色淺的畫面設計，
+/// 在屋瓦上看不見。
+pub fn disabled(button: Button, disabled: bool, cx: &App) -> Button {
+    let text = palette(cx).roof_text;
+    button
+        .disabled(disabled)
+        .when(disabled, |b| b.text_color(text.opacity(0.5)))
+}
+
 /// 屋瓦上的主按鈕：屋瓦文字色的底、屋瓦色的字。
 pub fn primary_button(id: impl Into<ElementId>, cx: &App) -> Button {
     let p = palette(cx);
@@ -173,10 +193,14 @@ pub fn primary_button(id: impl Into<ElementId>, cx: &App) -> Button {
 #[cfg(test)]
 mod tests {
     // 不以 glob 匯入：gpui_kit 在 test-support 下含同名的 test 巨集，會遮蔽 #[test]
+    use std::cell::Cell;
+    use std::rc::Rc;
+
     use super::{Roof, button, primary_button};
     use gpui_kit::prelude::*;
     use gpui_kit::{
-        Context, TestAppContext, VisualTestContext, Window, WindowOptions, div, px, size,
+        Context, Modifiers, MouseButton, TestAppContext, VisualTestContext, Window, WindowOptions,
+        div, point, px, size,
     };
 
     struct Long;
@@ -211,5 +235,51 @@ mod tests {
         assert!(b.right() <= px(800.), "{b:?}");
         assert!(b.left() >= px(400.), "{b:?}");
         assert!(b.size.width > px(30.), "{b:?}");
+    }
+
+    struct Pressed(Rc<Cell<u32>>);
+
+    impl Render for Pressed {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let count = self.0.clone();
+            div()
+                .size_full()
+                .on_mouse_down(MouseButton::Left, move |_, _, _| count.set(count.get() + 1))
+                .child(
+                    Roof::new().right(
+                        div()
+                            .debug_selector(|| "roof-right".into())
+                            .child(button("new", cx).label("新增任務")),
+                    ),
+                )
+        }
+    }
+
+    /// 失敗代表 Windows 上標題列的按鈕按了沒反應（見 [`super::control`]），
+    /// 或空白處的事件也被攔下，無法拖曳視窗。
+    #[gpui_kit::test]
+    fn press_on_controls_does_not_reach_the_system(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let count = Rc::new(Cell::new(0));
+        let view = count.clone();
+        let window = cx.update(|cx| {
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|_| Pressed(view))
+            })
+        });
+        let (window, _) = cx.foreground_executor().block_test(window).unwrap();
+        let mut cx = VisualTestContext::from_window(window, cx);
+        cx.simulate_resize(size(px(800.), px(600.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let button = cx.debug_bounds("roof-right").unwrap().center();
+        cx.simulate_mouse_down(button, MouseButton::Left, Modifiers::default());
+        assert_eq!(count.get(), 0);
+        cx.simulate_mouse_up(button, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_down(
+            point(px(300.), button.y),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        assert_eq!(count.get(), 1);
     }
 }

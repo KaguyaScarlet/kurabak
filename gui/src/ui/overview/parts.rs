@@ -39,6 +39,7 @@ fn row_button(id: impl Into<ElementId>, plain: bool, cx: &App) -> Button {
 
 impl Overview {
     pub(super) fn job_name(ix: usize, row: &JobRow, cx: &mut Context<Self>) -> AnyElement {
+        let full = row.name.clone();
         h_flex()
             .child(
                 div()
@@ -49,6 +50,7 @@ impl Overview {
                     .cursor_pointer()
                     .hover(|s| s.underline())
                     .child(row.name.clone())
+                    .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
                     .on_click(cx.listener(Self::go(Screen::Job(row.name.clone())))),
             )
             .into_any_element()

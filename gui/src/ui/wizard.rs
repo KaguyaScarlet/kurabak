@@ -762,10 +762,12 @@ impl WizardView {
         };
         Roof::new()
             .left(
-                roof::button("to-overview", cx)
-                    .label("← 總覽")
-                    .disabled(self.creating)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(NavEvent::Go(Screen::Overview)))),
+                roof::disabled(
+                    roof::button("to-overview", cx).label("← 總覽"),
+                    self.creating,
+                    cx,
+                )
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(NavEvent::Go(Screen::Overview)))),
             )
             .title(title)
             .notice(self.notice.clone())

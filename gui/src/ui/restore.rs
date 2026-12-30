@@ -618,9 +618,7 @@ impl RestoreView {
     pub fn title_bar(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Roof {
         Roof::new()
             .left(
-                roof::button("back", cx)
-                    .label("← 返回")
-                    .disabled(self.restoring)
+                roof::disabled(roof::button("back", cx).label("← 返回"), self.restoring, cx)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(RestoreEvent::Back))),
             )
             .title(format!("{}：還原檔案", self.job))

@@ -1,4 +1,4 @@
-//! job 頁（設計 §5.5）的資料：概況各欄的文字與最近任務。
+//! 任務頁的資料：「排程與設定」各欄的文字與最近執行。
 
 use jiff::civil::DateTime;
 use kurabak_core::paths::Layout;
@@ -12,7 +12,7 @@ use super::tasks::{TaskItem, load_job_items};
 /// 最近任務的筆數。
 pub const RECENT: usize = 10;
 
-/// 概況中來自 rustic profile 的欄位。
+/// 「排程與設定」中來自 rustic profile 的欄位。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub sources: String,
@@ -84,7 +84,7 @@ pub fn keep_text(rules: &[(String, i64)]) -> String {
     }
 }
 
-/// 概況的「空間用量」。
+/// 「排程與設定」的「空間用量」。
 #[derive(Debug, Clone, PartialEq)]
 pub enum UsageText {
     NotQueried,

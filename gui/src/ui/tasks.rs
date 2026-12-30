@@ -637,8 +637,8 @@ impl TasksView {
     pub fn title_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Roof {
         self.sync_job_select(window, cx);
         let back_label = match &self.back {
-            Back::Overview => "← 總覽".to_string(),
-            Back::Job(j) => format!("← {j}"),
+            Back::Overview => "← 總覽",
+            Back::Job(_) => "← 返回",
         };
         let back = self.back.screen();
         Roof::new()
