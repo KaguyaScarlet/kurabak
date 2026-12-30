@@ -13,6 +13,7 @@ pub mod notify_permission;
 pub mod ops;
 pub mod overview;
 pub mod restore;
+pub mod roof;
 pub mod rustic_check;
 pub mod schedule_editor;
 pub mod scheduler;
