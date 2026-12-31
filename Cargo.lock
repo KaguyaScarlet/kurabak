@@ -5471,7 +5471,7 @@ dependencies = [
 
 [[package]]
 name = "kurabak"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -5501,7 +5501,7 @@ dependencies = [
 
 [[package]]
 name = "kurabak-core"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "anyhow",
  "bytesize",
