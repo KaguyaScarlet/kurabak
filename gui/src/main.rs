@@ -6,6 +6,8 @@ mod autostart;
 #[cfg(target_os = "macos")]
 mod disk_access;
 mod instance;
+#[cfg(target_os = "macos")]
+mod menu;
 mod model;
 mod notify;
 mod rustic_version;
@@ -456,6 +458,8 @@ fn main() {
     application.run(move |cx| {
         gpui_kit::init(cx);
         app::bind_quit(cx);
+        #[cfg(target_os = "macos")]
+        menu::install(cx);
         let wake = primary.as_ref().ok().map(|p| p.wake_requests());
         let state = AppState::new(layout, primary, cx);
         let dark = state.settings.dark_mode;
